@@ -1,0 +1,20 @@
+# Godot
+.godot/
+tools/godot/
+*.tmp
+
+# Blender backups
+*.blend1
+*.blend2
+
+# local safety copies and abandoned character drafts (kept on disk only)
+art/characters/*.before_*.blend
+art/characters/*.backup.blend
+art/characters/base1.blend
+art/characters/base_body.blend
+art/characters/explorer*.blend
+art/characters/man2*.blend
+art/characters/*_review.png
+art/characters/explorer_poses.png
+
+__pycache__/

@@ -1,0 +1,257 @@
+extends Node
+## Procedurally synthesised sound bank (no audio assets needed for v1) + narrator TTS.
+
+const RATE := 22050
+var bank := {}
+var _ambient: AudioStreamPlayer
+var _music: AudioStreamPlayer
+var _uk_voice := ""
+
+func _ready() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	bank["ook"] = _make(0.42, func(t, d): return _tone(t, 0.0, 0.16, 520, 780) + _tone(t, 0.2, 0.18, 560, 860))
+	bank["screech"] = _make(0.55, func(t, d): return (sin(TAU * (1400 + 900 * t / d) * t) * 0.6 + rng.randf_range(-0.4, 0.4)) * _env(t, d, 0.02, 0.2))
+	bank["hiss"] = _make(1.1, _hiss.bind(rng))
+	bank["snap"] = _make(0.22, func(t, d): return (rng.randf_range(-1, 1) * exp(-t * 60.0) + sin(TAU * 90 * t) * exp(-t * 18.0)) * 0.9)
+	bank["boom"] = _make(1.3, func(t, d): return sin(TAU * (70 - 15 * t) * t) * (0.6 + 0.4 * sin(TAU * 9 * t)) * _env(t, d, 0.15, 0.4))
+	bank["stomp"] = _make(0.25, func(t, d): return sin(TAU * 55 * t) * exp(-t * 16.0))
+	bank["splash"] = _make(0.7, _splash.bind(rng))
+	bank["hit"] = _make(0.35, func(t, d): return sin(TAU * 80 * t) * exp(-t * 25.0) + sin(TAU * (300 + 500 * t) * t) * 0.35 * exp(-t * 8.0))
+	bank["pickup"] = _make(0.09, func(t, d): return sin(TAU * 880 * t) * _env(t, d, 0.005, 0.05) * 0.5)
+	bank["rec_on"] = _make(0.14, func(t, d): return sin(TAU * 1320 * t) * _env(t, d, 0.005, 0.03) * 0.5)
+	bank["rec_off"] = _make(0.24, func(t, d): return sin(TAU * (1100 if t < 0.1 else 700) * t) * _env(t, d, 0.005, 0.03) * 0.5)
+	bank["horn"] = _make(1.0, func(t, d): return (fmod(440 * t, 1.0) * 2 - 1 + fmod(554 * t, 1.0) * 2 - 1) * 0.35 * _env(t, d, 0.02, 0.1))
+	bank["cash"] = _make(0.6, func(t, d): return (sin(TAU * 1760 * t) * exp(-t * 6) + sin(TAU * 2637 * t) * exp(-max(0.0, t - 0.08) * 6) * float(t > 0.08)) * 0.4)
+	bank["whoosh"] = _make(0.3, func(t, d): return rng.randf_range(-1, 1) * sin(PI * t / d) * 0.3)
+	bank["tape"] = _make(0.35, func(t, d): return (rng.randf_range(-1, 1) * exp(-t * 40) + rng.randf_range(-1, 1) * exp(-abs(t - 0.22) * 60)) * 0.6)
+	bank["chirp"] = _make(0.25, func(t, d): return sin(TAU * (2600 + 1200 * sin(TAU * 18 * t)) * t) * _env(t, d, 0.01, 0.08) * 0.3)
+	bank["ambient"] = _make_ambient(rng)
+	bank["theme"] = _make_theme()
+	var voices := DisplayServer.tts_get_voices_for_language("uk")
+	if voices.size() > 0:
+		_uk_voice = voices[0]
+
+# ---------------------------------------------------------------- synthesis helpers
+func _env(t: float, d: float, a: float, r: float) -> float:
+	if t < a:
+		return t / a
+	if t > d - r:
+		return max(0.0, (d - t) / r)
+	return 1.0
+
+func _tone(t: float, start: float, dur: float, f0: float, f1: float) -> float:
+	var lt := t - start
+	if lt < 0.0 or lt > dur:
+		return 0.0
+	var f := lerpf(f0, f1, lt / dur)
+	return (sin(TAU * f * lt) + 0.3 * sin(TAU * 2.0 * f * lt)) * sin(PI * lt / dur) * 0.6
+
+func _hiss(t: float, d: float, rng: RandomNumberGenerator) -> float:
+	return rng.randf_range(-1, 1) * _env(t, d, 0.08, 0.5) * (0.5 + 0.2 * sin(TAU * 7 * t))
+
+var _lp := 0.0
+func _splash(t: float, d: float, rng: RandomNumberGenerator) -> float:
+	_lp = lerpf(_lp, rng.randf_range(-1, 1), 0.35)
+	return _lp * exp(-t * 5.0) * 1.4
+
+func _make(dur: float, fn: Callable) -> AudioStreamWAV:
+	var n := int(dur * RATE)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var t := float(i) / RATE
+		var v := clampf(float(fn.call(t, dur)), -1.0, 1.0)
+		data.encode_s16(i * 2, int(v * 30000))
+	var s := AudioStreamWAV.new()
+	s.format = AudioStreamWAV.FORMAT_16_BITS
+	s.mix_rate = RATE
+	s.data = data
+	return s
+
+func _make_ambient(rng: RandomNumberGenerator) -> AudioStreamWAV:
+	var dur := 8.0
+	var n := int(dur * RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var lp := 0.0
+	for i in n:
+		lp = lerpf(lp, rng.randf_range(-1, 1), 0.04)
+		var t := float(i) / RATE
+		var insects := rng.randf_range(-1, 1) * 0.04 * (0.6 + 0.4 * sin(TAU * 31 * t)) * (0.5 + 0.5 * sin(TAU * 0.25 * t))
+		buf[i] = lp * 0.5 + insects
+	for k in 14:  # bird calls
+		var st := rng.randf_range(0.0, dur - 0.6)
+		var f := rng.randf_range(1800, 3600)
+		var cd := rng.randf_range(0.08, 0.25)
+		for rep in rng.randi_range(1, 3):
+			var s0 := st + rep * (cd + 0.06)
+			for j in int(cd * RATE):
+				var idx := int(s0 * RATE) + j
+				if idx >= n:
+					break
+				var lt := float(j) / RATE
+				buf[idx] += sin(TAU * (f + 600 * sin(TAU * 12 * lt)) * lt) * sin(PI * lt / cd) * 0.12
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		data.encode_s16(i * 2, int(clampf(buf[i], -1, 1) * 30000))
+	var s := AudioStreamWAV.new()
+	s.format = AudioStreamWAV.FORMAT_16_BITS
+	s.mix_rate = RATE
+	s.data = data
+	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	s.loop_end = n
+	return s
+
+func _make_theme() -> AudioStreamWAV:
+	# Slow, "serious documentary" pad: Am - F - C - G
+	var chords := [[220.0, 261.6, 329.6], [174.6, 220.0, 261.6], [130.8, 196.0, 261.6], [196.0, 246.9, 293.7]]
+	var seg := 3.0
+	var n := int(seg * chords.size() * RATE)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var t := float(i) / RATE
+		var ci := int(t / seg) % chords.size()
+		var lt := fmod(t, seg)
+		var env := minf(1.0, lt / 0.8) * minf(1.0, (seg - lt) / 0.6 + 0.3)
+		var v := 0.0
+		for f in chords[ci]:
+			v += sin(TAU * f * t) * 0.18 + sin(TAU * f * 2.0 * t) * 0.04
+		v += sin(TAU * chords[ci][0] * 0.5 * t) * 0.12
+		data.encode_s16(i * 2, int(clampf(v * env * 0.7, -1, 1) * 30000))
+	var s := AudioStreamWAV.new()
+	s.format = AudioStreamWAV.FORMAT_16_BITS
+	s.mix_rate = RATE
+	s.data = data
+	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	s.loop_end = n
+	return s
+
+# ---------------------------------------------------------------- playback
+func play_at(sname: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, parent: Node = null) -> void:
+	if not bank.has(sname):
+		return
+	if parent == null:
+		parent = get_node_or_null("/root/Main/World")
+	if parent == null or not parent.is_inside_tree():
+		return
+	var p := AudioStreamPlayer3D.new()
+	p.stream = bank[sname]
+	p.volume_db = vol_db
+	p.pitch_scale = pitch * randf_range(0.93, 1.07)
+	p.unit_size = 8.0
+	p.max_distance = 80.0
+	parent.add_child(p)
+	p.global_position = pos
+	p.play()
+	p.finished.connect(p.queue_free)
+
+func ui(sname: String, vol_db := -4.0) -> void:
+	if not bank.has(sname):
+		return
+	var p := AudioStreamPlayer.new()
+	p.stream = bank[sname]
+	p.volume_db = vol_db
+	add_child(p)
+	p.play()
+	p.finished.connect(p.queue_free)
+
+func ambient(on: bool) -> void:
+	if on and _ambient == null:
+		_ambient = AudioStreamPlayer.new()
+		_ambient.stream = bank["ambient"]
+		_ambient.volume_db = -10
+		add_child(_ambient)
+		_ambient.play()
+	elif not on and _ambient:
+		_ambient.queue_free()
+		_ambient = null
+
+func theme(on: bool) -> void:
+	if on and _music == null:
+		_music = AudioStreamPlayer.new()
+		_music.stream = bank["theme"]
+		_music.volume_db = -14
+		add_child(_music)
+		_music.play()
+	elif not on and _music:
+		_music.queue_free()
+		_music = null
+
+## Background music track for menu/lobby. Loaded straight from the file so it works
+## without an editor import step. Pass "" to stop.
+var _bgm: AudioStreamPlayer
+var _bgm_name := ""
+const MUSIC := {"lobby": "res://assets/music/lobby_theme.mp3"}
+
+func music(track: String) -> void:
+	if track == _bgm_name:
+		return
+	_bgm_name = track
+	if _bgm:
+		var old := _bgm
+		var tw := create_tween()
+		tw.tween_property(old, "volume_db", -40.0, 0.8)
+		tw.tween_callback(old.queue_free)
+		_bgm = null
+	if track == "" or not MUSIC.has(track):
+		return
+	var stream: AudioStreamMP3 = AudioStreamMP3.load_from_file(MUSIC[track])
+	if stream == null:
+		return
+	stream.loop = true
+	_bgm = AudioStreamPlayer.new()
+	_bgm.stream = stream
+	_bgm.volume_db = -30.0
+	add_child(_bgm)
+	_bgm.play()
+	create_tween().tween_property(_bgm, "volume_db", -13.0, 1.2)
+
+## Narrator: plays the recorded voice for a line if there is one, otherwise system TTS
+## (only when a Ukrainian voice is installed). Subtitles are always shown by the caller.
+var _narr: AudioStreamPlayer
+var _voice_cache := {}
+
+func _voice_stream(text: String) -> AudioStream:
+	var f := NarrationDB.voice_file(text)
+	if f == "":
+		return null
+	if not _voice_cache.has(f):
+		_voice_cache[f] = AudioStreamMP3.load_from_file(f)
+	return _voice_cache[f]
+
+func narrate(text: String) -> void:
+	hush()
+	var st := _voice_stream(text)
+	if st == null:
+		say(text)
+		return
+	_narr = AudioStreamPlayer.new()
+	_narr.stream = st
+	_narr.volume_db = 0.0
+	add_child(_narr)
+	_narr.play()
+	_narr.finished.connect(_narr.queue_free)
+
+## Seconds the narrator needs for a line (recorded length, or an estimate).
+func narr_len(text: String) -> float:
+	if text == "":
+		return 0.0
+	var st := _voice_stream(text)
+	if st:
+		return st.get_length()
+	return text.length() * 0.06 + 0.6
+
+func say(text: String) -> void:
+	if _uk_voice != "" and text != "":
+		DisplayServer.tts_stop()
+		DisplayServer.tts_speak(text, _uk_voice, 60, 0.85, 0.95)
+
+func hush() -> void:
+	if _narr and is_instance_valid(_narr):
+		_narr.queue_free()
+	_narr = null
+	if _uk_voice != "":
+		DisplayServer.tts_stop()
