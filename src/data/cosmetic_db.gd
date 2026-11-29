@@ -30,18 +30,20 @@ const DEFS := {
 		"skull": {"name": "Фіолетова з черепом", "color": Color("6c3fb0"), "dots": Color("e8ddf7"), "fans": 200},
 	},
 	"shirt": {
-		"khaki": {"name": "Сорочка сафарі", "color": Color("d8c69c"), "trim": Color("7b6a4c"), "vest": false, "fans": 0},
-		"vest": {"name": "Жилет із кишенями", "color": Color("cdbb92"), "trim": Color("55633a"), "vest": true, "fans": 0},
-		"yellow": {"name": "Жовта футболка «Ялинка»", "color": Color("efc83c"), "trim": Color("3f7d3a"), "vest": false, "fans": 0},
+		"khaki": {"name": "Сорочка сафарі", "color": Color("d4c2a0"), "trim": Color("7b6a4c"), "vest": false, "fans": 0},
+		"field_safari": {"name": "Польова сорочка", "color": Color("c5b69d"), "trim": Color("57555b"), "vest": false, "fans": 0},
+		"vest": {"name": "Жилет із кишенями", "color": Color("d5c6ad"), "trim": Color("4d4231"), "vest": true, "fans": 0},
+		"yellow": {"name": "Жовта футболка «Ялинка»", "color": Color("e4b943"), "trim": Color("566845"), "vest": false, "fans": 0},
 		"hawaii": {"name": "Гавайська сорочка", "color": Color("d84a3a"), "trim": Color("f7efe0"), "vest": false, "fans": 50},
 		"raincoat": {"name": "Жовта куртка", "color": Color("e8b230"), "trim": Color("b07c12"), "vest": false, "fans": 120},
 		"hoodie": {"name": "Темне худі", "color": Color("3a3f52"), "trim": Color("23262f"), "vest": false, "fans": 220},
 	},
 	"pants": {
-		"green_shorts": {"name": "Оливкові шорти", "color": Color("5f7340"), "boots": Color("5b3a22"), "shorts": true, "fans": 0},
-		"khaki_cargo": {"name": "Карго хакі", "color": Color("c9b07c"), "boots": Color("d9c08b"), "shorts": false, "fans": 0},
-		"dark": {"name": "Темні штани", "color": Color("34394a"), "boots": Color("4a3222"), "shorts": false, "fans": 0},
-		"navy_boots": {"name": "Шорти й сині кеди", "color": Color("6b5a40"), "boots": Color("2e3a66"), "shorts": true, "fans": 90},
+		"green_shorts": {"name": "Оливкові шорти", "color": Color("5f7340"), "boots": Color("5b3a22"), "footwear": "field", "shorts": true, "fans": 0},
+		"brown_shorts": {"name": "Коричневі шорти", "color": Color("796047"), "boots": Color("785b42"), "footwear": "hiker", "shorts": true, "fans": 0},
+		"khaki_cargo": {"name": "Карго хакі", "color": Color("c9b07c"), "boots": Color("c8aa78"), "footwear": "hiker", "shorts": false, "fans": 0},
+		"dark": {"name": "Темні штани", "color": Color("34394a"), "boots": Color("4a3222"), "footwear": "field", "shorts": false, "fans": 0},
+		"navy_boots": {"name": "Шорти й сині кеди", "color": Color("6b5a40"), "boots": Color("2e3a66"), "footwear": "sneaker", "shorts": true, "fans": 90},
 	},
 	"glasses": {
 		"none": {"name": "Без окулярів", "style": "none", "fans": 0},
@@ -57,6 +59,13 @@ const DEFS := {
 }
 
 const DEFAULT_LOOK := {"body": "man1", "hat": "pith", "bandana": "red", "shirt": "khaki", "pants": "green_shorts", "glasses": "none", "skin": "s0"}
+
+const CONCEPT_LOOKS := [
+	{"body":"man1", "hat":"pith", "bandana":"red", "shirt":"khaki", "pants":"green_shorts", "glasses":"none"},
+	{"body":"man5", "hat":"ranger", "bandana":"green", "shirt":"field_safari", "pants":"dark", "glasses":"none"},
+	{"body":"man3", "hat":"pith_goggles", "bandana":"blue", "shirt":"vest", "pants":"green_shorts", "glasses":"none"},
+	{"body":"man4", "hat":"bucket", "bandana":"white", "shirt":"yellow", "pants":"brown_shorts", "glasses":"round"},
+]
 
 static func ids(slot: String) -> Array:
 	return Content.ids(slot)

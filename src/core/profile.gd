@@ -32,8 +32,10 @@ func info() -> Dictionary:
 	return {"name": player_name, "look": look.duplicate()}
 
 func set_look(slot: String, id: String) -> void:
-	look[slot] = id
-	look = CosmeticDB.sanitize(look)
+	set_outfit({slot: id})
+
+func set_outfit(changes: Dictionary) -> void:
+	look = CosmeticDB.sanitize(look.merged(changes, true))
 	save()
 	changed.emit()
 	Net.push_my_info()

@@ -53,8 +53,14 @@ func _fill() -> void:
 	for c in opts.get_children():
 		opts.remove_child(c)
 		c.queue_free()
-	# generated characters carry their own clothes for now: only the character choice applies
-	var slots: Array = ["body", "hat"] if PlayerModel.has_glb() else CosmeticDB.SLOTS.filter(func(x): return x != "body")
+	var slots: Array = CosmeticDB.SLOTS if PlayerModel.has_glb() else CosmeticDB.SLOTS.filter(func(x): return x != "body")
+	if PlayerModel.has_glb():
+		opts.add_child(UIK.label("Комплекти з концепт-арту", 20, UIK.INK, true))
+		var presets := HFlowContainer.new()
+		for outfit in CosmeticDB.CONCEPT_LOOKS:
+			var name: String = CosmeticDB.get_def("body", outfit["body"])["name"]
+			presets.add_child(UIK.button(name, func(): _pick_outfit(outfit)))
+		opts.add_child(presets)
 	for slot in slots:
 		opts.add_child(UIK.label(CosmeticDB.SLOT_NAMES[slot], 20, UIK.INK, true))
 		var flow := HFlowContainer.new()
@@ -73,5 +79,10 @@ func _fill() -> void:
 
 func _pick(slot: String, id: String) -> void:
 	Profile.set_look(slot, id)
+	preview.set_look(Profile.look)
+	_fill()
+
+func _pick_outfit(outfit: Dictionary) -> void:
+	Profile.set_outfit(outfit)
 	preview.set_look(Profile.look)
 	_fill()

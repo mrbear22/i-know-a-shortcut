@@ -10,16 +10,18 @@ var _plan: RoutePlan
 var _root: Node3D
 var _site: Dictionary
 var _at: float
+var _ground_sample: Callable
 var _rng := RandomNumberGenerator.new()
 var models := {}
 const EXPOSED_ROCKS := ["Rock_1","Rock_2","Rock_4","Rock_5","Rock_6","Rock_7"]
 const MOSS_ROCKS := ["Rock_Moss_1","Rock_Moss_3","Rock_Moss_5","Rock_Moss_6","Rock_Moss_7"]
 
-func _init(plan: RoutePlan, root: Node3D, site: Dictionary) -> void:
+func _init(plan: RoutePlan, root: Node3D, site: Dictionary, ground_sample := Callable()) -> void:
 	_plan = plan
 	_root = root
 	_site = site
 	_at = float(site["obstacle_at"])
+	_ground_sample = ground_sample
 	_rng.seed = int(site["seed"])
 
 func build() -> void:
@@ -60,7 +62,7 @@ func _wetland() -> void:
 				MK.part(_root, MK.sphere(_rng.randf_range(0.22, 0.44), 0.045, 6), MOSS, p)
 
 func _rapids() -> void:
-	_water(25.0, 8.6, 0.15, Color("297d73"), 1.65, 0.92, 0.35)
+	_water(25.0, RoutePlan.RIVER_HALF_WIDTH, RoutePlan.RIVER_SURFACE, Color("297d73"), 1.65, 0.92, 0.42)
 	_waterfall()
 	for side in [-1.0, 1.0]:
 		for i in 14:
@@ -257,13 +259,25 @@ func _water(half_span: float, half_width: float, offset: float, tint: Color, cur
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var level := _plan.grade(_at) + offset
-	for column in 36:
-		var a := _water_bank(lerpf(-half_span, half_span, column / 36.0), half_span, half_width, level, irregularity)
-		var b := _water_bank(lerpf(-half_span, half_span, (column + 1) / 36.0), half_span, half_width, level, irregularity)
-		for i in [0, 1, 2, 2, 1, 3]:
-			var vertex: Vector3 = [a[0], a[1], b[0], b[1]][i]
-			surface.set_uv(Vector2(vertex.x, float(i % 2)))
-			surface.add_vertex(vertex)
+	var columns := ceili(half_span * 4.0)
+	var rows := ceili(half_width * 4.0)
+	var samples := PackedVector4Array()
+	for column in range(columns + 1):
+		var x := lerpf(-half_span, half_span, float(column) / columns)
+		var bank := _water_bank(x, half_span, half_width, level, irregularity)
+		for row in range(rows + 1):
+			var at := bank[0].lerp(bank[1], float(row) / rows)
+			samples.append(Vector4(at.x, at.y, at.z, _water_clearance(at)))
+	var stride := rows + 1
+	var has_water := false
+	for column in columns:
+		for row in rows:
+			var a := column * stride + row
+			var b := a + stride
+			has_water = _clip_water_triangle(surface, [samples[a], samples[a + 1], samples[b]]) or has_water
+			has_water = _clip_water_triangle(surface, [samples[b], samples[a + 1], samples[b + 1]]) or has_water
+	if not has_water:
+		return
 	surface.generate_normals()
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://src/route/route_water.gdshader")
@@ -275,6 +289,27 @@ func _water(half_span: float, half_width: float, offset: float, tint: Color, cur
 	water.mesh = surface.commit()
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_root.add_child(water)
+
+func _water_clearance(at: Vector3) -> float:
+	var ground: float = _ground_sample.call(at) if _ground_sample.is_valid() else NAN
+	if not is_finite(ground):
+		var progress := -at.z
+		ground = _plan.height(progress, at.x - _plan.center_x(progress))
+	return at.y - ground - 0.015
+
+func _clip_water_triangle(surface: SurfaceTool, triangle: Array[Vector4]) -> bool:
+	var polygon: Array[Vector4] = []
+	for i in 3:
+		var from := triangle[i]
+		var to := triangle[(i + 1) % 3]
+		if from.w >= 0.0:
+			polygon.append(from)
+		if (from.w >= 0.0) != (to.w >= 0.0):
+			polygon.append(from.lerp(to, from.w / (from.w - to.w)))
+	for i in range(1, polygon.size() - 1):
+		for point: Vector4 in [polygon[0], polygon[i], polygon[i + 1]]:
+			surface.add_vertex(Vector3(point.x, point.y, point.z))
+	return polygon.size() >= 3
 
 func _water_bank(x: float, half_span: float, half_width: float, y: float, irregularity: float) -> Array[Vector3]:
 	var center := -_at + sin(x * 0.27) * irregularity

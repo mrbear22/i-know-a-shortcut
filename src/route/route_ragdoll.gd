@@ -101,6 +101,22 @@ func _process(delta: float) -> void:
 		var pose: Transform3D = to_skeleton * part.global_transform * binding[2]
 		_skeleton.set_bone_global_pose_override(binding[0], pose, 1.0, true)
 
+func drag_segment(limb: String) -> RigidBody3D:
+	return _segments.get(limb)
+
+func drag_name(collider: Node) -> String:
+	var limb: Variant = _segments.find_key(collider)
+	return limb if limb is String and drag_segment(limb) else ""
+
+func support_throw(height: float, weight: float) -> void:
+	if weight < 0.005:
+		return
+	var error := height - _root.global_position.y
+	var upward := clampf(9.8 + error * 58.0 - _root.linear_velocity.y * 11.0, 0.0, 50.0) * weight
+	for binding: Array in _bindings:
+		var segment: RigidBody3D = binding[1]
+		segment.apply_central_force(Vector3.UP * (segment.mass * upward))
+
 func launch(velocity: Vector3) -> void:
 	for i in range(1, _bindings.size()):
 		var part: RigidBody3D = _bindings[i][1]
@@ -138,6 +154,16 @@ func guide_face_up(helper: Vector3, delta: float) -> void:
 	_root.global_transform = after
 	move_with_root(before,after)
 	chest.angular_velocity *= 0.30
+
+
+## Swivel the ragdoll around the chest while turning the patient face up.
+func turn_at_collar(pivot: Vector3, yaw: float) -> void:
+	var before := _root.global_transform
+	var turn := Basis(Vector3.UP, yaw)
+	var after := Transform3D((turn * before.basis).orthonormalized(),
+		pivot + turn * (before.origin - pivot))
+	_root.global_transform = after
+	move_with_root(before, after)
 
 func poses() -> Array:
 	var data := []

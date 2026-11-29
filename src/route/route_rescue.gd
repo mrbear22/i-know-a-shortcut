@@ -6,8 +6,109 @@ const CHECKPOINT_RADIUS := 7.0
 const CHECKPOINT_LEAD := 37.0
 const CHECKPOINT_SIDE := 10.0
 
+const FIELD_TIME := 2.88
+const FIELD_GRAB_END := 0.75
+const FIELD_PUMPS := [0.90, 1.12, 2.08, 2.35, 2.62]
+const FIELD_SLAPS := [1.62]
+const KNEEL_DISTANCE := 0.62
+
 var bodies := {}
 var lost := {}
+
+static func field_compression(elapsed: float) -> float:
+	var depth := 0.0
+	for pulse in FIELD_PUMPS:
+		var phase: float = elapsed - pulse
+		var down := smoothstep(-0.12, 0.0, phase)
+		depth = maxf(depth, down * (1.0 - smoothstep(0.01, 0.16, phase)))
+	return depth
+
+## Turn the shoulders into the swing while the opposite hand keeps its grip.
+static func field_body_pose(elapsed: float) -> Vector3:
+	for pulse in FIELD_SLAPS:
+		var phase: float = elapsed - pulse
+		if phase >= -0.25 and phase <= 0.23:
+			var turn := 0.44 * smoothstep(-0.25, -0.085, phase)
+			turn -= 0.81 * smoothstep(-0.085, 0.065, phase)
+			turn *= 1.0 - smoothstep(0.065, 0.23, phase)
+			return Vector3(-0.10, turn, turn * 0.48)
+	return Vector3(-0.31 * sin(elapsed * PI / FIELD_GRAB_END), 0.09, 0.0) if elapsed < FIELD_GRAB_END else Vector3(-0.60 * field_compression(elapsed), 0.0, 0.0)
+
+static func pose_field_rescuer(model: PlayerModel, helper: Transform3D, proxy: RouteRagdoll, elapsed: float, delta: float) -> void:
+	var upper := field_body_pose(elapsed)
+	var roll := sin(clampf(elapsed / FIELD_GRAB_END, 0.0, 1.0) * PI)
+	var press := field_compression(elapsed)
+	model.pose_rescue_stance(upper, press + 0.40 * roll, upper.y * 1.7 + press * 0.12)
+	model.pose_grip(field_grip(helper, proxy, elapsed), delta)
+
+## The same timed contact targets drive the host, remote poses and replay cameras.
+static func field_grip(helper: Transform3D, proxy: RouteRagdoll, elapsed: float) -> Dictionary:
+	var chest: RigidBody3D = proxy._segments.get("chest")
+	var head: RigidBody3D = proxy._segments.get("head")
+	if not chest or not head:
+		return {}
+	var right := helper.basis.x.normalized()
+	var front := proxy.chest_front()
+	var collar := chest.global_position.lerp(head.global_position, 0.23) + front * 0.14
+	if elapsed < FIELD_GRAB_END:
+		return {-1: [collar - right * 0.12, front, 0.95], 1: [collar + right * 0.12, front, 0.95]}
+
+	var depth := field_compression(elapsed)
+	var press := chest.global_position + front * (0.22 - 0.12 * depth)
+	for pulse in FIELD_SLAPS:
+		var phase: float = elapsed - pulse
+		if phase < -0.25 or phase > 0.23:
+			continue
+		var outward := right
+		var cheek := head.global_position + outward * 0.105 + Vector3.UP * 0.035
+		var windup := cheek + outward * 0.36 + Vector3.UP * 0.29 + helper.basis.z * 0.19
+		var follow := cheek - outward * 0.23 + Vector3.UP * 0.065
+		var palm := press.lerp(windup, smoothstep(-0.25, -0.085, phase))
+		if phase >= -0.085 and phase < 0.0:
+			palm = windup.lerp(cheek, pow((phase + 0.085) / 0.085, 1.55))
+		elif phase >= 0.0:
+			palm = cheek.lerp(follow, smoothstep(0.0, 0.075, phase))
+			palm = palm.lerp(press, smoothstep(0.075, 0.23, phase))
+		var lifted_collar := collar.lerp(head.global_position + front * 0.10, 0.27)
+		return {-1: [lifted_collar - outward * 0.09, front, 0.83], 1: [palm, outward, 0.0]}
+	return {-1: [press - right * 0.065, front, 0.10], 1: [press + right * 0.065, front, 0.0]}
+
+## Apply this only on the host. Segment transforms and the attempt clock are replicated.
+static func drive_field_rescue(helper: Transform3D, proxy: RouteRagdoll, elapsed: float, delta: float) -> void:
+	var chest: RigidBody3D = proxy._segments.get("chest")
+	var head: RigidBody3D = proxy._segments.get("head")
+	if chest and head and elapsed < FIELD_GRAB_END:
+		proxy.guide_face_up(helper.origin, delta * 2.1)
+		var right := helper.basis.x
+		right.y = 0.0
+		var neck := head.global_position - chest.global_position
+		neck.y = 0.0
+		if neck.length_squared() > 0.006:
+			var yaw := clampf(neck.signed_angle_to(right, Vector3.UP), -delta * 12.0, delta * 12.0)
+			proxy.turn_at_collar(chest.global_position, yaw)
+	if chest and head:
+		for slap in FIELD_SLAPS:
+			var phase: float = elapsed + delta - slap
+			if phase < -0.25 or phase > 0.09:
+				continue
+			var reach := 0.16 * smoothstep(-0.25, -0.095, phase)
+			if phase <= 0.0:
+				var lift := clampf(chest.global_position.y + reach - head.global_position.y, 0.0, 1.6 * delta)
+				head.global_position += Vector3.UP * lift
+				if lift > 0.0:
+					head.linear_velocity.y = maxf(head.linear_velocity.y, 0.0)
+
+	for pulse in FIELD_PUMPS:
+		if chest and elapsed < pulse and elapsed + delta >= pulse:
+			chest.apply_central_impulse(Vector3.DOWN * 2.8)
+	for pulse in FIELD_SLAPS:
+		if chest and head and elapsed < pulse and elapsed + delta >= pulse:
+			var direction := -helper.basis.x.normalized()
+			var contact := -direction * 0.105 + Vector3.UP * 0.035
+			head.apply_impulse(direction * 4.0 + Vector3.UP * 0.39, contact)
+			var snap_axis := Vector3.UP.cross(direction).normalized()
+			head.global_basis = (Basis(snap_axis, 0.36) * head.global_basis).orthonormalized()
+			head.apply_torque_impulse(snap_axis * 0.62)
 
 static func id_for(peer: int) -> String:
 	return PREFIX + str(peer)

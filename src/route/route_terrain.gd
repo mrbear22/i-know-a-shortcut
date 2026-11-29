@@ -647,7 +647,7 @@ func _leaf(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, color: Colo
 		surface.add_vertex(vertex)
 
 func _landmark(root: Node3D, section: Dictionary) -> void:
-	var landmarks := RouteLandmarks.new(plan, root, section)
+	var landmarks := RouteLandmarks.new(plan, root, section, ground_sample_y)
 	landmarks.build()
 	_render_scatter(root, landmarks.models)
 

@@ -17,6 +17,9 @@ static func dimensions(item: RigidBody3D) -> Vector3:
 static func two_handed(item: RigidBody3D, size: Vector3) -> bool:
 	return item.get_meta("kind", "") == "mic" or item.mass >= 7.0 or size[size.max_axis_index()] >= 0.70
 
+static func axial_tool(item: RigidBody3D) -> bool:
+	return item.get_meta("kind", "") in ["shovel", "axe", "paddle"]
+
 static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vector3.ZERO) -> Transform3D:
 	var size := dimensions(item)
 	var both := two_handed(item, size)
@@ -24,6 +27,18 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 	var yaw := PI * 0.5 if long else 0.0
 	var depth := size.x if long else size.z
 	var position := Vector3(0.0 if both else 0.27, 0.95 if both else 0.98, -0.29 - minf(depth * 0.5, 0.34))
+	if axial_tool(item) and long:
+		var pitch := clampf(-rotation.x, -1.05, 1.45)
+		var lift := smoothstep(0.0, 1.35, pitch)
+		var chop := smoothstep(0.0, 1.0, -pitch)
+		var bearing := rotation.y + 0.40 - 0.35 * lift + 0.26 * chop
+		var plane := Basis(Vector3.UP, bearing)
+		var blade_dir := plane * (Basis(Vector3.RIGHT, pitch) * Vector3.FORWARD)
+		var pivot := Vector3(0.12 + 0.16 * lift - 0.18 * chop,
+			1.04 + 0.31 * lift - 0.23 * chop, -0.42 + 0.18 * lift - 0.14 * chop)
+		var grip_center := minf(size.z * 0.19, 0.26)
+		var basis := plane * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.FORWARD, rotation.z)
+		return player * Transform3D(basis, pivot + blade_dir * grip_center)
 	return player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.UP, yaw), position)
 
 static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
@@ -49,6 +64,11 @@ static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
 			off.z = -0.06 + axial_sign*side*0.27
 			normal = radial
 			curl = 0.91
+		elif long and axial_tool(item):
+			off = radial * minf(half.x, half.y) * 0.58
+			off.z = half.z * (0.73 if side > 0 else 0.08)
+			normal = radial
+			curl = 0.93
 		elif long:
 			off.z = axial_sign*side*minf(half.z*0.83,0.30)
 			off.x = radial.x*half.x

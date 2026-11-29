@@ -1,0 +1,4 @@
+Quaternius — CC0 1.0 Universal (Public Domain Dedication).
+ual2.json: selected and retargeted keyframes from Universal Animation Library 2 [Standard].
+../accessories/survival_backpack.glb: Backpack from Survival Pack (September 2020).
+Source archives are in assets/free.

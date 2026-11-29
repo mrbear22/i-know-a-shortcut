@@ -56,12 +56,14 @@ func _run() -> void:
 		print("Journey client: spawn, physical camera, and smoothed movement passed")
 		var peer := Net.my_id()
 		var saw_cargo := false
+		var saw_drag := false
 		var saw_revived := false
 		var saw_limbs := false
 		for frame in 420:
 			if not is_instance_valid(main.journey):
 				break
 			var body: RigidBody3D = journey.rescue.bodies.get(peer)
+			saw_drag = saw_drag or (journey._drags.get(1) == "forearm.L" and body != null and body.collision_layer == 2)
 			if body and body.collision_layer == RouteVehicle.CARGO_LAYER:
 				saw_cargo = true
 				saw_limbs = RouteRescue.ragdoll(body)._targets.size() == 14
@@ -69,8 +71,8 @@ func _run() -> void:
 				saw_revived = true
 				break
 			await get_tree().physics_frame
-		if not saw_revived or not saw_limbs:
-			push_error("Cargo and revival did not replicate")
+		if not saw_revived or not saw_limbs or not saw_drag:
+			push_error("Dragging, cargo physics or revival did not replicate")
 			get_tree().quit(1)
 			return
 		print("Journey client: transported body and checkpoint revival passed")
@@ -134,13 +136,24 @@ func _run() -> void:
 		var before := downed.global_transform
 		downed.position = host.position + Vector3.UP * 0.7
 		RouteRescue.ragdoll(downed).move_with_root(before, downed.global_transform)
-		journey.command(1, "carry")
-		if journey.held.get(1) != RouteRescue.id_for(friend):
-			push_error("Host could not pick up a friend")
+		var body_id := RouteRescue.id_for(friend)
+		journey.command(1, "carry", body_id + "|forearm.L")
+		if journey.held.get(1) != body_id or journey._drags.get(1) != "forearm.L" or downed.freeze:
+			push_error("Host could not start a physical drag at the selected forearm")
 			get_tree().quit(1)
 			return
+		for frame in 12:
+			await get_tree().physics_frame
+		journey.command(1, "carry")
+		if journey.held.has(1) or journey._drags.has(1) or downed.freeze:
+			push_error("Releasing the limb changed its physics state")
+			get_tree().quit(1)
+			return
+		# Place the fixture directly in the bed to test physical transport in isolation.
+		before = downed.global_transform
+		journey.jeep.load_cargo(downed)
+		RouteRescue.ragdoll(downed).move_with_root(before, downed.global_transform)
 		host.position = journey.jeep.to_global(Vector3(1.9, 0, 1.5))
-		journey.command(1, "place")
 		journey.command(1, "seat")
 		for frame in 24:
 			await get_tree().physics_frame
@@ -188,7 +201,7 @@ func _run() -> void:
 			push_error("An adjacent teammate could not start field resuscitation")
 			get_tree().quit(1)
 			return
-		await get_tree().create_timer(RouteJourney.FIELD_RESCUE_TIME+0.45).timeout
+		await get_tree().create_timer(RouteRescue.FIELD_TIME+0.45).timeout
 		if journey.rescue.down(friend) or not journey.walkers.get(friend,false):
 			push_error("The field resuscitation did not revive the patient")
 			get_tree().quit(1)

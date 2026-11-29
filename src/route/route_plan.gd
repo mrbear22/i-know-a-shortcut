@@ -6,6 +6,8 @@ const WIDTH := 36.0
 const ROAD_HALF := 2.25
 const FALLS_X := 24.9
 const FALLS_HEIGHT := 5.35
+const RIVER_SURFACE := 0.15
+const RIVER_HALF_WIDTH := 6.1
 const THEMES := {
 	"arrival": {"challenge": "bridge", "jungle_cover": 0.9, "title": "Стартовий табір", "edge": 2.0, "palette": ["567343", "aa855a"], "plants": ["CommonTree_2", "Bush_1", "Grass_2"]},
 	"canopy": {"jungle_cover": 1.4, "title": "Густі джунглі", "edge": 7.5, "palette": ["42653b", "996b45"], "plants": ["PalmTree_1", "CommonTree_4", "Plant_2", "Plant_4"], "challenge": "debris"},
@@ -163,6 +165,9 @@ func height(s: float, lateral: float) -> float:
 				var riverbed := grade(float(section["obstacle_at"])) + lerpf(-0.91, FALLS_HEIGHT - 0.14, rim)
 				riverbed += smoothstep(2.14, 5.8, d) * (0.37 + absf(crags) * 1.4)
 				h = lerpf(h, riverbed, gorge)
+			var bank_band := smoothstep(4.8, 6.5, d) * (1.0 - smoothstep(8.0, 12.0, d))
+			bank_band *= smoothstep(3.1, 6.4, absf(lateral)) * (1.0 - smoothstep(19.0, 24.1, absf(lateral)))
+			h = lerpf(h, maxf(h, grade(float(section["obstacle_at"])) + 0.43), bank_band)
 
 	return h
 
@@ -183,7 +188,9 @@ func current_at(world: Vector3) -> float:
 	var level := grade(at)
 	if lateral >= FALLS_X and lateral < 34.2 and distance < 2.15 and absf(world.y - level - FALLS_HEIGHT) < 0.45:
 		return 3.4
-	if distance >= 4.1 or absf(lateral) > FALLS_X or world.y > level - 0.11 or world.y < level - 1.6:
+	if distance >= 4.1 or absf(lateral) > FALLS_X or world.y > level + RIVER_SURFACE - 0.11 or world.y < level - 1.6:
+		return 0.0
+	if height(s, lateral) >= level + RIVER_SURFACE:
 		return 0.0
 	return 1.2 + smoothstep(7.0, 22.0, lateral) * 1.62
 

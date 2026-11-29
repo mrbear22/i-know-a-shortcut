@@ -1,6 +1,6 @@
 """Rig an image-to-3D character (one fused sculpt, arms down) so it deforms cleanly.
 
-blender -b -P tools/blender/rig_generated.py -- IN.glb OUT.blend [--faces 30000] [--height 1.45] [--turn 0]
+blender -b -P tools/blender/rig_generated.py -- IN.glb OUT.blend [--faces 30000] [--height 1.45] [--turn 0] [--atlas-prefix NAME]
 
 Why not plain auto-weights: the generated mesh is not manifold and arms/clothes are fused, so
 Blender's bone heat fails or bleeds. We therefore:
@@ -17,7 +17,7 @@ from mathutils import Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 SRC, OUT = argv[0], argv[1]
-opts = {"--faces": 30000, "--height": 1.45, "--turn": 0.0, "--neck": 0.58, "--tpose": 0, "--analytic": 0}
+opts = {"--faces": 30000, "--height": 1.45, "--turn": 0.0, "--neck": 0.58, "--tpose": 0, "--analytic": 0, "--atlas-prefix": ""}
 for i, a in enumerate(argv):
 	if a in opts and i + 1 < len(argv):
 		opts[a] = type(opts[a])(argv[i + 1])
@@ -74,7 +74,9 @@ bm.to_mesh(obj.data)
 bm.free()
 print("debris trimmed", len(kill), "limit", lim)
 bpy.ops.object.shade_smooth()
-for img in bpy.data.images:
+for index, img in enumerate(bpy.data.images):
+	if opts["--atlas-prefix"]:
+		img.name = f'{opts["--atlas-prefix"]}_{index}'
 	if img.size[0] > 1024:
 		img.scale(1024, 1024)
 		img.pack()
@@ -89,14 +91,19 @@ NECK = opts["--neck"] * H   # head (+hat) starts here
 TPOSE = bool(opts["--tpose"])
 if TPOSE:
 	# measure the arms on the actual mesh: torso edge, arm height, fingertip reach
-	band = [v.co for v in obj.data.vertices if 0.25 * H < v.co.z < 0.45 * H]
+	waist_top = min(0.45 * H, NECK - 0.155 * H)
+	band = [v.co for v in obj.data.vertices if 0.23 * H < v.co.z < waist_top]
+	if not band:
+		raise RuntimeError("Cannot identify a torso below the arms in this T-pose")
 	TORSO = max(abs(p.x) for p in band)
 	arm_pts = [v.co for v in obj.data.vertices if abs(v.co.x) > TORSO + 0.05 and v.co.z > 0.35 * H and v.co.z < 0.85 * H]
+	if not arm_pts:
+		raise RuntimeError("No arm landmarks found. Check that the model has a front-facing T-pose.")
 	REACH = max(abs(p.x) for p in arm_pts)
 	ARM_Z = sum(p.z for p in arm_pts) / len(arm_pts)
 	# debris check in the arm zone: arms are thin, nothing there should be far off the arm axis in depth
 	import bmesh
-	arm_y = sorted(v.co.y for v in obj.data.vertices if abs(v.co.x) > TORSO * 1.2)
+	arm_y = sorted(p.y for p in arm_pts if abs(p.x) > (TORSO + REACH) * 0.5) or sorted(p.y for p in arm_pts)
 	my = arm_y[len(arm_y) // 2]
 	bm = bmesh.new()
 	bm.from_mesh(obj.data)
@@ -184,6 +191,8 @@ if opts["--analytic"] and TPOSE:
 	wr_x = sh_x + (REACH - sh_x) * 0.8
 	hipz = CROTCH + 0.04 * H
 	kneez = hipz * 0.5
+	head_half_width = max(half_width(0.82 * H, 0.92 * H, side) for side in (-1, 1))
+	neck_width = max(head_half_width + 0.015, TORSO * 0.83)
 	for v in obj.data.vertices:
 		p = v.co
 		side = "L" if p.x > 0 else "R"
@@ -218,6 +227,10 @@ if opts["--analytic"] and TPOSE:
 			w["foot." + side] = l * kn * ft
 		# head
 		hd = ss(NECK - 0.03 * H, NECK + 0.03 * H, p.z)
+		# On short, large-headed bodies the shoulder can overlap the neck's
+		# height. Limit the neck blend to its central footprint at that level.
+		outside_neck = ss(neck_width, neck_width + 0.065 * H, ax)
+		hd *= 1 - outside_neck * (1 - ss(ARM_Z + 0.065 * H, ARM_Z + 0.11 * H, p.z))
 		if hd > 0:
 			for n in list(w):
 				w[n] *= (1 - hd)

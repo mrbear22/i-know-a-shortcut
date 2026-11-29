@@ -13,7 +13,26 @@ var _aim_initialized := false
 var _orbit_yaw := 0.0
 var _orbit_pitch := 0.0
 
-func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: float, seated: bool, speed: float, running: bool, grounded: bool, delta: float) -> void:
+var _impact := 0.0
+var _impact_time := 0.0
+var _ride_time := 0.0
+var _ride_strength := 0.0
+
+func impact(strength: float) -> void:
+	_impact = clampf(_impact + strength, 0.0, 1.0)
+	if _impact_time > 0.60:
+		_impact_time = 0.0
+
+static func shake(camera: Camera3D, phase: float, strength: float) -> void:
+	var sway := 0.70 * sin(phase * 13.0) + 0.30 * sin(phase * 23.0 + 0.78)
+	var rise := 0.75 * sin(phase * 17.0 + 0.4) + 0.25 * sin(phase * 27.0)
+	camera.h_offset += sway * strength * 0.16
+	camera.v_offset += rise * strength * 0.21
+	camera.rotate_object_local(Vector3.RIGHT, rise * strength * 0.047)
+	camera.rotate_object_local(Vector3.UP, sway * strength * 0.031)
+	camera.rotate_object_local(Vector3.FORWARD, sin(phase*11.0) * strength * 0.052)
+
+func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: float, seated: bool, speed: float, running: bool, grounded: bool, delta: float, ride := 0.0) -> void:
 	if not _aim_initialized or position.distance_to(eye) > 12.0:
 		_orbit_yaw = yaw
 		_orbit_pitch = pitch
@@ -63,6 +82,12 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 	v_offset = (cos(_bob * 2.0) - 1.0) * 0.5 * _amplitude
 	h_offset = sin(_bob) * _amplitude * 0.45
 	rotate_object_local(Vector3.FORWARD, sin(_bob) * _amplitude * 0.16)
+	_ride_strength = lerpf(_ride_strength, ride, 1.0 - exp(-delta * 11.0))
+	_ride_time += delta * (0.87 + _ride_strength * 0.38)
+	shake(self, _ride_time, _ride_strength)
+	shake(self, _impact_time, _impact * (0.55 if camera_aim else 1.0))
+	_impact_time += delta
+	_impact *= exp(-delta * 6.8)
 	var target_fov := lens_fov(optical_zoom) if camera_aim else 68.0 + (9.0 if running and moving else 0.0)
 	fov = lerpf(fov,target_fov,1.0-exp(-delta*11.0))
 

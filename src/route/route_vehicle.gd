@@ -4,10 +4,10 @@ const TOP_SPEED := 4.65
 const GEAR_LIMITS := {-1: 2.8, 0: 0.0, 1: 4.65, 2: 8.5, 3: 13.0}
 const PARTS := {
 	"hood": ["Капот",Vector3(2.43,0.29,0.78),6.0,Vector3.ZERO,48.0],
-	"wheel_fl": ["Переднє ліве колесо",Vector3(0.40,0.97,0.97),8.0,Vector3.ZERO,66.0],
-	"wheel_fr": ["Переднє праве колесо",Vector3(0.40,0.97,0.97),8.0,Vector3.ZERO,66.0],
-	"wheel_rl": ["Заднє ліве колесо",Vector3(0.40,0.97,0.97),8.0,Vector3.ZERO,66.0],
-	"wheel_rr": ["Заднє праве колесо",Vector3(0.40,0.97,0.97),8.0,Vector3.ZERO,66.0],
+	"wheel_fl": ["Переднє ліве колесо",Vector3(0.57,1.21,1.21),8.0,Vector3.ZERO,66.0],
+	"wheel_fr": ["Переднє праве колесо",Vector3(0.57,1.21,1.21),8.0,Vector3.ZERO,66.0],
+	"wheel_rl": ["Заднє ліве колесо",Vector3(0.57,1.21,1.21),8.0,Vector3.ZERO,66.0],
+	"wheel_rr": ["Заднє праве колесо",Vector3(0.57,1.21,1.21),8.0,Vector3.ZERO,66.0],
 	"door_0": ["Передні ліві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
 	"door_1": ["Передні праві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
 	"door_2": ["Задні ліві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
@@ -23,10 +23,11 @@ var gear := 1:
 			_gear_display.text = "R" if gear < 0 else ("N" if gear == 0 else str(gear))
 var _gear_display: Label3D
 var falling_speed := 0.0
-const SIZE := Vector3(2.76, 1.72, 5.13)
+const SIZE := Vector3(2.48, 1.89, 4.39)
 const CABIN_CAPACITY := 6
-const SEATS := [Vector3(-0.87,0.51,-0.48), Vector3(0.87,0.51,-0.48), Vector3(0,0.51,-0.48),
-	Vector3(0.87,0.51,0.66), Vector3(-0.87,0.51,0.66), Vector3(0,0.51,0.66)]
+const SEAT_ORDER := [0, 1, 3, 4, 2, 5]
+const SEATS := [Vector3(-0.64,1.11,-0.24), Vector3(0.64,1.11,-0.24), Vector3(0,1.11,-0.24),
+	Vector3(1.13,1.67,1.54), Vector3(-1.13,1.67,1.54), Vector3(0,1.11,0.48)]
 var progress := 5.0
 var speed := 0.0
 var lateral := 0.0
@@ -45,9 +46,65 @@ var _front_wheels: Array[Node3D] = []
 var _last_wheel_position := Vector3.ZERO
 var _wheel_position_known := false
 var _bed: AnimatableBody3D
-const BED_CENTER := Vector3(0.0, 0.97, 1.97)
+const BED_CENTER := Vector3(0.0, 1.49, 1.49)
 const BED_LAYER := 4
 const CARGO_LAYER := 8
+const WHEEL_ART := preload("res://assets/route/jeep_wheel.glb")
+const BODY_ART := preload("res://assets/route/jeep_body.glb")
+const FINISH := preload("res://src/route/route_vehicle_finish.gdshader")
+const BRUSH_MASKS := preload("res://assets/route/ground_brush_masks.png")
+static var _finishes: Dictionary = {}
+
+static func _finish(paint: Color, grime: float, rubber := false) -> ShaderMaterial:
+	var key := [paint, grime, rubber]
+	if not _finishes.has(key):
+		var material := ShaderMaterial.new()
+		material.shader = FINISH
+		material.set_shader_parameter("brush_masks", BRUSH_MASKS)
+		material.set_shader_parameter("paint", paint)
+		material.set_shader_parameter("grime", grime)
+		material.set_shader_parameter("rubber", rubber)
+		_finishes[key] = material
+	return _finishes[key]
+
+func _panel(parent: Node3D, size: Vector3, paint: Color, at: Vector3, grime: float) -> MeshInstance3D:
+	var mesh := MK.part(parent, MK.box(size), paint, at)
+	mesh.material_override = _finish(paint, grime)
+	mesh.set_instance_shader_parameter("variation", (at.x * 0.27 + at.z * 0.19))
+	return mesh
+
+func _mount_wheel(parent: Node3D, side: float) -> void:
+	var art := WHEEL_ART.instantiate() as Node3D
+	parent.add_child(art)
+	if side < 0.0:
+		art.rotation.y = PI
+	for child in art.find_children("*", "MeshInstance3D", true, false):
+		var mesh := child as MeshInstance3D
+		for surface in mesh.get_surface_override_material_count():
+			var raw := mesh.mesh.surface_get_material(surface)
+			var steel := raw and raw.resource_name == "PressedSteel"
+			mesh.set_surface_override_material(surface, _finish(Color("67675a") if steel else Color("30322d"),
+				0.30 if steel else 0.52, not steel))
+
+func _build_body(paint: Color, dark: Color) -> void:
+	var body := BODY_ART.instantiate() as Node3D
+	_visual.add_child(body)
+	for child in body.find_children("*", "MeshInstance3D", true, false):
+		var mesh := child as MeshInstance3D
+		if mesh.name == "OriginalHood":
+			_part_meshes["hood"] = mesh
+		for surface in mesh.mesh.get_surface_count():
+			var material_name := mesh.mesh.surface_get_material(surface).resource_name
+			match material_name:
+				"Lamp":
+					mesh.set_surface_override_material(surface, MK.mat(Color("f0dca0"), 0.64))
+				"TailLamp":
+					mesh.set_surface_override_material(surface, MK.mat(Color("934832"), 0.71))
+				"DarkSteel":
+					mesh.set_surface_override_material(surface, _finish(dark, 0.24))
+				_:
+					var grime := 0.02 if mesh.name == "OriginalHood" else 0.24
+					mesh.set_surface_override_material(surface, _finish(paint, grime))
 
 func _ready() -> void:
 	collision_layer = 0
@@ -56,60 +113,29 @@ func _ready() -> void:
 	var box := BoxShape3D.new()
 	box.size = SIZE
 	shape.shape = box
-	shape.position = Vector3(0, 0.96, 0.56)
+	shape.position = Vector3(0, 1.01, 0.0)
 	add_child(shape)
 	_visual = Node3D.new()
 	add_child(_visual)
-	var olive := Color("7c8050")
-	var dark := Color("30352b")
-	MK.part(_visual, MK.box(Vector3(2.71, 0.32, 5.0)), olive, Vector3(0, 0.64, 0.56))
-	_part_meshes["hood"] = MK.part(_visual,MK.box(PARTS["hood"][1]),olive.lightened(0.10),Vector3(0,0.98,-1.53))
-	MK.part(_visual, MK.box(Vector3(2.62, 0.12, 2.32)), Color("9c9068"), Vector3(0, 2.54, -0.05))
-	_glass = MK.part(_visual, MK.box(Vector3(2.48, 1.22, 0.028)), Color("83b6ad"), Vector3(0, 1.90, -1.13))
+	var paint := Color("be953e")
+	var dark := Color("414344")
+	_build_body(paint, dark)
+	_glass = MK.part(_visual, MK.box(Vector3(2.23, 0.78, 0.028)), Color("83b6ad"), Vector3(0, 2.53, -0.72))
 	var glass := StandardMaterial3D.new()
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass.albedo_color = Color(0.63, 0.81, 0.79, 0.16)
 	_glass.material_override = glass
-	MK.part(_visual, MK.box(Vector3(2.53, 0.20, 0.31)), dark, Vector3(0, 1.19, -1.03))
-	for x in [-0.98, -0.75, -0.54]:
-		var dial := Vector3(x, 1.27, -0.86)
-		MK.part(_visual, MK.cyl(0.071, 0.076, 0.015, 16), Color("ad9b6f"), dial, Vector3(90, 0, 0))
-		MK.part(_visual, MK.cyl(0.055, 0.057, 0.020, 16), Color("26312b"), dial + Vector3.BACK * 0.008, Vector3(90, 0, 0))
-		MK.part(_visual, MK.box(Vector3(0.012, 0.055, 0.013)), Color("ebc887"), dial + Vector3.BACK * 0.024, Vector3(0, 0, -38))
-	for z in [-1.16, 0.98]:
-		MK.part(_visual, MK.box(Vector3(2.60, 0.055, 0.055)), dark, Vector3(0, 2.45, z))
-	for x in [-1.28, 1.28]:
-		for z in [-1.16, 0.94]:
-			MK.part(_visual, MK.box(Vector3(0.065, 1.54, 0.065)), dark, Vector3(x, 1.74, z))
-		for z in [-1.29, 2.24]:
-			var wheel := MK.pivot(_visual, Vector3(x, 0.46, z))
-			var part := ("wheel_f" if z < 0.0 else "wheel_r") + ("l" if x < 0.0 else "r")
+	_glass.rotation_degrees.x = 13.0
+	for side in [-1.0, 1.0]:
+		for z in [-1.416, 1.410]:
+			var wheel := MK.pivot(_visual, Vector3(side * 1.26, 0.585, z))
+			var part := ("wheel_f" if z < 0.0 else "wheel_r") + ("l" if side < 0.0 else "r")
 			_part_meshes[part] = wheel
-			MK.part(wheel, MK.cyl(0.48, 0.48, 0.36, 14), dark, Vector3.ZERO, Vector3(0, 0, 90))
-			var axle := Vector3(signf(x) * 0.184, 0, 0)
-			MK.part(wheel,MK.cyl(0.23,0.23,0.033,10),Color("67614c"),axle,Vector3(0,0,90))
-			for lug in 5:
-				var angle := float(lug) * TAU / 5.0
-				MK.part(wheel,MK.sphere(0.024,-1.0,6),Color("99876b"),
-					axle + Vector3(signf(x)*0.027,0.13*cos(angle),0.13*sin(angle)))
+			_mount_wheel(wheel, side)
 			if z < 0.0:
 				_front_wheels.append(wheel)
 			else:
 				_rear_wheels.append(wheel)
-		MK.part(_visual, MK.sphere(0.15, -1.0, 10), Color("f5df9f"), Vector3(x * 0.83, 0.97, -1.96))
-		MK.part(_visual, MK.box(Vector3(0.18, 0.13, 0.08)), Color("a73f31"), Vector3(x * 0.85, 0.83, 3.05))
-	for seat in SEATS:
-		MK.part(_visual, MK.box(Vector3(0.81, 0.13, 0.70)), Color("695b43"), seat + Vector3(0, 0.33, 0))
-		MK.part(_visual, MK.box(Vector3(0.78, 0.66, 0.15)), Color("695b43"), seat + Vector3(0, 0.60, 0.29))
-	MK.part(_visual, MK.torus(0.19, 0.226), dark, Vector3(-0.87, 1.27, -0.88), Vector3(68, 0, 0))
-	MK.part(_visual, MK.box(Vector3(0.38, 0.054, 0.054)), dark, Vector3(-0.87, 1.27, -0.88))
-	MK.part(_visual, MK.box(Vector3(2.72, 0.17, 0.18)), dark, Vector3(0, 0.53, -2.02))
-	MK.part(_visual, MK.box(Vector3(2.72, 0.15, 0.22)), dark, Vector3(0, 0.55, 3.07))
-	MK.part(_visual, MK.box(Vector3(2.6, 0.37, 0.12)), olive, Vector3(0, 0.9, 3.04))
-	MK.part(_visual, MK.cyl(0.34, 0.34, 0.23, 12), dark, Vector3(0.05, 1.0, 3.15), Vector3(90, 0, 0))
-	MK.part(_visual, MK.box(Vector3(0.74, 0.36, 0.12)), Color("363b34"), Vector3(0, 0.79, -1.94))
-	for x in range(-3, 4):
-		MK.part(_visual, MK.box(Vector3(0.028, 0.31, 0.13)), Color("777862"), Vector3(x * 0.087, 0.79, -1.95))
 
 	_gear_display = _dash_label("1",Vector3(-0.39,1.43,-1.01),34)
 	_dash_label("W / S   газ / гальмо\nA / D   кермо\nZ / X   передачі",Vector3(-0.68,1.45,-1.01),16)
@@ -120,27 +146,26 @@ func _ready() -> void:
 	_bed.collision_mask = 0
 	_bed.sync_to_physics = false
 	add_child(_bed)
-	_bed_box(Vector3(2.61, 0.10, 2.10), BED_CENTER - Vector3.UP * 0.05)
+	_bed_box(Vector3(2.04, 0.10, 1.33), BED_CENTER - Vector3.UP * 0.05)
 	for side in [-1.0, 1.0]:
-		var rail := Vector3(side * 1.29, 1.14, 1.97)
-		_bed_box(Vector3(0.11, 0.38, 2.12), rail)
-		MK.part(_visual, MK.box(Vector3(0.11, 0.38, 2.12)), olive, rail)
-	_bed_box(Vector3(2.60, 0.30, 0.12), Vector3(0, 1.12, 3.04))
-	_bed_box(Vector3(2.60, 0.36, 0.12), Vector3(0, 1.15, 0.91))
-	MK.part(_visual, MK.box(Vector3(2.60, 0.36, 0.12)), olive, Vector3(0, 1.15, 0.91))
-	_glass_shape = _bed_box(Vector3(2.48, 1.22, 0.04), Vector3(0, 1.90, -1.13))
-	_bed_box(Vector3(2.54, 0.12, 2.10), Vector3(0, 0.59, -0.08))
-	_bed_box(Vector3(2.53, 0.21, 0.28), Vector3(0, 1.17, -1.05))
+		_bed_box(Vector3(0.11, 0.35, 1.47), Vector3(side * 1.15, 1.73, BED_CENTER.z))
+	_bed_box(Vector3(2.38, 0.34, 0.12), Vector3(0, 1.73, 2.06))
+	_bed_box(Vector3(2.38, 0.32, 0.12), Vector3(0, 1.72, 0.89))
+	_glass_shape = _bed_box(Vector3(2.23, 0.78, 0.04), _glass.position)
+	_glass_shape.rotation = _glass.rotation
+	_bed_box(Vector3(2.32, 0.12, 1.70), Vector3(0, 1.40, 0.0))
 	for row in 2:
 		for side in [-1.0, 1.0]:
 			var hinge := Node3D.new()
 			_visual.add_child(hinge)
-			hinge.position = Vector3(side * 1.28, 0.93, -1.09 + row * 1.08)
-			MK.part(hinge, MK.box(Vector3(0.08, 0.41, 0.88)), olive, Vector3(0, 0, 0.44))
+			hinge.position = Vector3(side * 1.22, 1.47, -0.81 + row * 0.82)
+			var door := _panel(hinge, Vector3(0.07, 0.21, 0.88), paint, Vector3(0, 0, 0.44), 0.76)
+			door.set_instance_shader_parameter("variation", row * 0.38 + side * 0.23)
+			_panel(hinge, Vector3(0.022,0.11,0.69), paint.lightened(0.07), Vector3(side * 0.044,-0.01,0.45), 0.69)
 			MK.part(hinge, MK.box(Vector3(0.097, 0.055, 0.13)), dark, Vector3(0, 0.13, 0.70))
 			_part_meshes["door_%d" % _door_pivots.size()] = hinge
 			_door_pivots.append(hinge)
-			_door_colliders.append(_bed_box(Vector3(0.08, 0.42, 0.87), hinge.position + Vector3(0, 0, 0.44)))
+			_door_colliders.append(_bed_box(Vector3(0.08, 0.22, 0.87), hinge.position + Vector3(0, 0, 0.44)))
 
 func damage_parts(strike: Vector3) -> Array[String]:
 	var severity := strike.length()
@@ -177,6 +202,24 @@ func part_mount(id: String) -> Vector3:
 	var source: Node3D = _part_meshes[id]
 	return source.to_global(PARTS[id][3])
 
+func release_part(body: RigidBody3D, id: String, hit: Vector3, travel: Vector3) -> void:
+	var mount := part_mount(id)
+	var outward := ((mount - global_position) * Vector3(1, 0, 1)).normalized()
+	body.global_transform = Transform3D(_visual.global_basis, mount + outward * 0.32 + Vector3.UP * 0.18)
+	if not body.freeze:
+		body.linear_velocity = travel + hit * 0.36 + outward * 2.3 + Vector3.UP * 2.0
+		body.angular_velocity = _visual.global_basis * Vector3(5.5, 0.9, 1.8)
+	set_part_missing(id, true)
+
+static func wheel_crosses_player(from: Vector3, to: Vector3, feet: Vector3, center_height := 0.90) -> bool:
+	var core := feet + Vector3.UP * center_height
+	var nearest := Geometry3D.get_closest_point_to_segment(core, from, to)
+	var person := nearest
+	person.y = clampf(nearest.y, feet.y + 0.25, feet.y + center_height + 0.24)
+	person.x = core.x
+	person.z = core.z
+	return nearest.distance_squared_to(person) <= 0.59 * 0.59
+
 func make_loose_part(id: String, authority: bool) -> RigidBody3D:
 	var body := RigidBody3D.new()
 	var data: Array = PARTS[id]
@@ -186,6 +229,7 @@ func make_loose_part(id: String, authority: bool) -> RigidBody3D:
 	body.continuous_cd = true
 	body.freeze = not authority
 	body.set_meta("kind","vehicle_part")
+	body.set_meta("wheel", id.begins_with("wheel_"))
 	var source: Node3D = _part_meshes[id]
 	var visual := source.duplicate(0) as Node3D
 	visual.visible = true
@@ -236,8 +280,11 @@ func animate_doors(open_doors: Array, delta: float) -> void:
 		if collision.disabled != (opened or missing):
 			collision.set_deferred("disabled", opened or missing)
 
+static func seat_yaw(slot: int) -> float:
+	return PI * 0.5 if slot == 3 else (-PI * 0.5 if slot == 4 else 0.0)
+
 func seat_pose(slot: int) -> Transform3D:
-	return _visual.global_transform * Transform3D(Basis.IDENTITY, SEATS[slot] + cabin_motion)
+	return _visual.global_transform * Transform3D(Basis(Vector3.UP, seat_yaw(slot)), SEATS[slot] + cabin_motion)
 
 func seat_eye(slot: int, eye_height: float) -> Vector3:
 	var seat := seat_pose(slot)
@@ -245,11 +292,17 @@ func seat_eye(slot: int, eye_height: float) -> Vector3:
 
 func steering_grip() -> Dictionary:
 	return {
-		-1: [_visual.to_global(Vector3(-1.052, 1.28, -0.88)), _visual.global_basis.z, 0.71],
-		1: [_visual.to_global(Vector3(-0.688, 1.28, -0.88)), _visual.global_basis.z, 0.71],
+		-1: [_visual.to_global(Vector3(-0.78, 1.93, -0.48)), _visual.global_basis.z, 0.71],
+		1: [_visual.to_global(Vector3(-0.40, 1.93, -0.48)), _visual.global_basis.z, 0.71],
 	}
 
 func passenger_grip(slot: int) -> Dictionary:
+	if slot == 3 or slot == 4:
+		var at: Vector3 = SEATS[slot]
+		var side := 1 if at.x > 0.0 else -1
+		var rail := _visual.to_global(Vector3(side * 1.17, 1.975, at.z + 0.28))
+		var normal := (_visual.global_basis * Vector3(-side * 0.32, 0.95, 0.0)).normalized()
+		return {-side: [rail, normal, 0.91, 0.021]}
 	var pose := seat_pose(slot)
 	return {
 		-1: [pose * Vector3(-0.235, 0.58, -0.31), pose.basis.y, 0.19],
@@ -272,11 +325,14 @@ func settle_cabin(delta: float) -> void:
 
 func in_bed(world: Vector3) -> bool:
 	var local := _bed.to_local(world) - BED_CENTER
-	return absf(local.x) < 1.44 and absf(local.z) < 1.25 and local.y > -0.12 and local.y < 0.87
+	return absf(local.x) < 1.16 and absf(local.z) < 0.68 and local.y > -0.12 and local.y < 0.87
 
 func loading_spot(world: Vector3) -> bool:
 	var local := to_local(world)
 	return absf(local.x) < 2.5 and local.z > 0.60 and local.z < 3.9
+
+func cargo_throw_target() -> Vector3:
+	return _bed.to_global(BED_CENTER + Vector3.UP * 0.32)
 
 func load_cargo(item: RigidBody3D) -> void:
 	var side := clampf(to_local(item.position).x, -0.48, 0.48)
@@ -294,7 +350,7 @@ func update_cargo(item: RigidBody3D) -> void:
 			return
 		item.collision_layer = CARGO_LAYER
 	var local := _bed.to_local(item.global_position) - BED_CENTER
-	if absf(local.x) > 1.57 or absf(local.z) > 1.48 or local.y < -0.23 or local.y > 1.0:
+	if absf(local.x) > 1.30 or absf(local.z) > 0.93 or local.y < -0.23 or local.y > 1.0:
 		item.collision_layer = 2
 		return
 	var offset := Vector3(local.x, 0.0, local.z)
@@ -315,7 +371,7 @@ func place(plan: RoutePlan, s: float, x: float, deck: bool) -> void:
 	if _wheel_position_known:
 		var traveled := (position - _last_wheel_position).dot(-basis.z)
 		if absf(traveled) < 7.0:
-			var spin := -traveled / 0.48
+			var spin := -traveled / 0.604
 			spin_rear_wheels(spin)
 			for wheel in _front_wheels:
 				wheel.rotate_object_local(Vector3.RIGHT,spin)
