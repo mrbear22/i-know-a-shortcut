@@ -26,7 +26,7 @@ func _ready() -> void:
 	column.add_child(UIK.button("Спорядження", _open.bind("res://src/ui/board.gd")))
 	column.add_child(UIK.button("Магазин", _open.bind("res://src/ui/shop.gd")))
 	column.add_child(UIK.button("Гардероб", _open.bind("res://src/ui/wardrobe.gd")))
-	column.add_child(UIK.button("Голосовий чат", _open.bind("res://src/ui/voice_panel.gd")))
+	column.add_child(UIK.button("Налаштування", _open.bind("res://src/ui/settings_panel.gd")))
 	if Net.is_server():
 		var seed_field := LineEdit.new()
 		seed_field.placeholder_text = "Seed (???????? ? ??????????)"

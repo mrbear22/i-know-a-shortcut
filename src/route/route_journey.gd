@@ -28,6 +28,7 @@ var _physics_clock := 0.0
 var _progress_label: Label
 var _hint_label: Label
 var _leave_button: Button
+var _pause_menu: Control
 var _camera: ExpeditionView
 var _stamina_bar: ProgressBar
 var _voice_label: Label
@@ -135,10 +136,30 @@ func _build_hud() -> void:
 	_stamina_bar.custom_minimum_size = Vector2(155.0, 7.0)
 	_stamina_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	box.add_child(_stamina_bar)
-	_leave_button = UIK.button("Завершити маршрут", func(): get_parent().end_journey())
-	_leave_button.position = Vector2(25, 126)
-	_leave_button.hide()
-	layer.add_child(_leave_button)
+	# Esc menu: the expedition keeps running for the rest of the crew, so it is not a pause
+	_pause_menu = Control.new()
+	_pause_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.theme = UIK.theme()
+	_pause_menu.hide()
+	layer.add_child(_pause_menu)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.04, 0.02, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.add_child(center)
+	var card := UIK.card()
+	center.add_child(card)
+	var menu := UIK.vbox(12)
+	card.add_child(menu)
+	var title := UIK.label("Меню", 34, UIK.INK, true)
+	title.add_theme_font_override("font", UIK.display())
+	menu.add_child(title)
+	menu.add_child(UIK.button("Продовжити", _toggle_pointer, 320))
+	menu.add_child(UIK.button("Налаштування", func(): get_parent().open_panel(preload("res://src/ui/settings_panel.gd").new()), 320))
+	_leave_button = UIK.button("Завершити маршрут", func(): get_parent().end_journey(), 320)
+	menu.add_child(_leave_button)
 	_voice_label = UIK.label("", 18, Color.WHITE)
 	_voice_label.add_theme_color_override("font_shadow_color", Color.BLACK)
 	_voice_label.add_theme_constant_override("shadow_offset_x", 2)
@@ -154,7 +175,7 @@ func _build_hud() -> void:
 
 func _toggle_pointer() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
-	_leave_button.visible = Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
+	_pause_menu.visible = Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
 
 func _update_roster() -> void:
 	for peer in Net.players:
@@ -215,8 +236,10 @@ func _update_voice_hud() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_yaw -= event.relative.x * 0.003
-		_pitch = clampf(_pitch - event.relative.y * 0.0024, -1.05, 0.47)
+		var sensitivity := float(Settings.get_value("mouse_sensitivity"))
+		var invert := -1.0 if Settings.get_value("invert_y") else 1.0
+		_yaw -= event.relative.x * 0.003 * sensitivity
+		_pitch = clampf(_pitch - event.relative.y * 0.0024 * sensitivity * invert, -1.05, 0.47)
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_ESCAPE:
