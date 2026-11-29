@@ -30,12 +30,11 @@ var _send_in := 0.0
 var _snapshot_in := 0.0
 var _physics_clock := 0.0
 var _progress_label: Label
-var _hint_label: Label
+var _hud: Control
+var _aimed_item := ""
 var _leave_button: Button
 var _pause_menu: Control
 var _camera: ExpeditionView
-var _stamina_bar: ProgressBar
-var _health_bar: ProgressBar
 var _capture := preload("res://src/route/expedition_camera.gd").new()
 var _recording := false
 var _rec_label: Label
@@ -135,26 +134,11 @@ func _environment() -> void:
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	var box := VBoxContainer.new()
-	box.position = Vector2(26, 25)
-	box.add_theme_constant_override("separation", 7)
-	layer.add_child(box)
-	_health_bar = _meter(Color("e5776d"), 182.0, 8.0)
-	_health_bar.max_value = MAX_HEALTH
-	box.add_child(_health_bar)
-	_stamina_bar = _meter(Color("dfc689"), 143.0, 4.0)
-	box.add_child(_stamina_bar)
+	_hud = preload("res://src/route/route_hud.gd").new()
+	layer.add_child(_hud)
 	_progress_label = UIK.label("", 20, Color("f4ede0"))
 	_progress_label.position = Vector2(26, 62)
 	layer.add_child(_progress_label)
-	_hint_label = UIK.label("", 20, Color("f4ede0"))
-	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint_label.add_theme_color_override("font_outline_color", Color("1e231a"))
-	_hint_label.add_theme_constant_override("outline_size", 4)
-	_hint_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	_hint_label.offset_top = -105
-	_hint_label.offset_bottom = -60
-	layer.add_child(_hint_label)
 	_rec_label = UIK.label("● REC", 17, Color("ed7869"), true)
 	_rec_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_rec_label.offset_left = -94
@@ -192,29 +176,14 @@ func _build_hud() -> void:
 	menu.add_child(UIK.button("Налаштування", func(): get_parent().open_panel(preload("res://src/ui/settings_panel.gd").new()), 320))
 	menu.add_child(UIK.button("Повернутися до табору", func(): get_parent().end_journey(), 320))
 	_voice_box = UIK.vbox(4)
-	_voice_box.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	_voice_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_voice_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_voice_box.grow_vertical = Control.GROW_DIRECTION_END
 	_voice_box.offset_left = 25
-	_voice_box.offset_bottom = -23
+	_voice_box.offset_top = 23
 	layer.add_child(_voice_box)
 	Voice.speaking_changed.connect(_on_voice_speaking)
 	Voice.settings_changed.connect(_update_voice_hud)
 	_update_voice_hud()
-
-func _meter(tint: Color, width: float, height: float) -> ProgressBar:
-	var bar := ProgressBar.new()
-	bar.max_value = 1.0
-	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(width,height)
-	bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	var track := StyleBoxFlat.new()
-	track.bg_color = Color(0.07,0.10,0.07,0.68)
-	track.set_corner_radius_all(4)
-	var fill := track.duplicate() as StyleBoxFlat
-	fill.bg_color = tint
-	bar.add_theme_stylebox_override("background",track)
-	bar.add_theme_stylebox_override("fill",fill)
-	return bar
 
 func _toggle_pointer() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
@@ -326,17 +295,18 @@ func _unhandled_input(event: InputEvent) -> void:
 func _send_action(action: String) -> void:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
+	var target := _aimed_item if action == "carry" else ""
 	if Net.is_server():
-		command(Net.my_id(), action)
+		command(Net.my_id(), action,target)
 	else:
-		_receive_action.rpc_id(1, seed_value, action)
+		_receive_action.rpc_id(1,seed_value,action,target)
 
 @rpc("any_peer", "reliable")
-func _receive_action(token: int, action: String) -> void:
+func _receive_action(token: int, action: String, target: String) -> void:
 	if Net.is_server() and token == seed_value:
-		command(multiplayer.get_remote_sender_id(), action)
+		command(multiplayer.get_remote_sender_id(),action,target)
 
-func command(peer: int, action: String) -> void:
+func command(peer: int, action: String, aimed: Variant = null) -> void:
 	if not _peers.has(peer):
 		return
 	var body: CharacterBody3D = _peers[peer]
@@ -364,8 +334,8 @@ func command(peer: int, action: String) -> void:
 			if held.has(peer):
 				_drop(peer)
 				return
-			var id := _find_carryable(body.position + Vector3.UP * 0.7)
-			if not id.is_empty():
+			var id := _find_carryable(body.position+Vector3.UP*0.7) if aimed == null else String(aimed)
+			if _pickable(id,body) and (aimed == null or _has_pickup_reach(id,body)):
 				var item := _held_item(id)
 				item.freeze = true
 				item.collision_layer = 0
@@ -404,6 +374,7 @@ func command(peer: int, action: String) -> void:
 			_drop(peer)
 			if on_foot:
 				body.position = _walking_point(plan.point(jeep.progress - 4.0, 2.6))
+				body.set_meta("safe_ground",body.position)
 				body.velocity = Vector3.ZERO
 
 		"recover_materials":
@@ -532,6 +503,35 @@ func _drop(peer: int, impulse := Vector3.ZERO) -> void:
 func _held_item(id: String) -> RigidBody3D:
 	return rescue.body_for(id) if id.begins_with(RouteRescue.PREFIX) else resources.active.get(id)
 
+func _pickable(id: String, player: CharacterBody3D) -> bool:
+	if id.is_empty() or id in held.values():
+		return false
+	var item := _held_item(id)
+	return item != null and item.collision_layer in [2,RouteVehicle.CARGO_LAYER] and item.position.distance_squared_to(player.position+Vector3.UP*0.7) < 3.4*3.4
+
+func _aimed_pickup(player: CharacterBody3D) -> String:
+	var origin := _camera.global_position
+	var ray := PhysicsRayQueryParameters3D.create(origin, origin-_camera.global_basis.z*10.0,63)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	var collider := hit.get("collider") as Node
+	if collider == null:
+		return ""
+	var prop: Variant = resources.active.find_key(collider)
+	var id := String(prop) if prop != null else ""
+	if id.is_empty():
+		if collider.get_parent() is RouteRagdoll:
+			collider = collider.get_parent().get_parent()
+		var peer: Variant = rescue.bodies.find_key(collider)
+		if peer != null:
+			id = RouteRescue.id_for(peer)
+	return id if _pickable(id,player) and _has_pickup_reach(id,player) else ""
+
+func _has_pickup_reach(id: String, player: CharacterBody3D) -> bool:
+	# The orbit camera can see around a corner. The explorer still needs reach.
+	var item := _held_item(id)
+	var reach := PhysicsRayQueryParameters3D.create(player.position+Vector3.UP*0.75,item.position,17)
+	return get_world_3d().direct_space_state.intersect_ray(reach).is_empty()
+
 func _find_carryable(where: Vector3) -> String:
 	var within := 3.4
 	var best := resources.find_near(where, within, held)
@@ -647,6 +647,17 @@ func _receive_input(token: int, motion: Vector2, yaw: float, sprint := false) ->
 	if Net.is_server() and token == seed_value and _peers.has(peer) and motion.is_finite() and is_finite(yaw):
 		_inputs[peer] = [motion.limit_length(), wrapf(yaw, -PI, PI), _physics_clock, sprint]
 
+func _stream_ground(progress: float) -> void:
+	var occupied := PackedFloat32Array()
+	for peer in _peers:
+		if walkers.get(peer,false):
+			occupied.append(-_peers[peer].position.z)
+	for body: RigidBody3D in rescue.bodies.values():
+		occupied.append(-body.position.z)
+	var local: CharacterBody3D = _peers.get(Net.my_id())
+	var view_at := -local.position.z if local and walkers.get(Net.my_id(),false) else progress
+	terrain.stream(progress,occupied,view_at)
+
 func _physics_process(delta: float) -> void:
 	if not plan or not Net.online():
 		return
@@ -668,7 +679,7 @@ func _physics_process(delta: float) -> void:
 		for peer in _seat_slots:
 			if not _seat_steps.has(peer):
 				_update_seated(peer, delta)
-		terrain.stream(jeep.progress)
+		_stream_ground(jeep.progress)
 		resources.stream(jeep.progress, held)
 		resources.recover(jeep.progress, held)
 		for item in resources.active.values():
@@ -676,6 +687,14 @@ func _physics_process(delta: float) -> void:
 		for friend: RigidBody3D in rescue.bodies.values():
 			jeep.update_cargo(friend)
 			if not friend.freeze and friend.collision_layer == 2:
+				var floor_y := terrain.ground_sample_y(friend.position)
+				var penetration := floor_y-friend.position.y
+				if is_finite(floor_y) and penetration > 0.72 and penetration < 8.0:
+					var before := friend.global_transform
+					friend.position.y = floor_y+0.32
+					var proxy := RouteRescue.ragdoll(friend)
+					proxy.move_with_root(before,friend.global_transform)
+					friend.linear_velocity.y = maxf(0.0,friend.linear_velocity.y)
 				var current := plan.current_at(friend.position)
 				if current > 0.0:
 					var push := Vector3.LEFT * current - friend.linear_velocity * Vector3(0.38, 0.0, 0.76)
@@ -731,26 +750,29 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 	var previous := body.position
 	body.move_and_slide()
 	s = -body.position.z
-	var lateral := absf(body.position.x - plan.center_x(s))
-	var ground := terrain.ground_surface_y(body.position)
-	var below_surface := ground - body.position.y
-	if lateral >= RoutePlan.WIDTH - 0.48 or below_surface > 1.45:
-		_drop(peer)
-		var safe: Vector3 = body.get_meta("safe_ground", _walking_point(plan.point(jeep.progress-3.0, 2.6)))
+	var ground := terrain.ground_sample_y(body.position)
+	var previous_ground := terrain.ground_sample_y(previous)
+	if is_nan(ground) or ground - body.position.y > 1.45:
+		var safe: Vector3 = body.get_meta("safe_ground",previous)
+		var safe_ground := terrain.ground_sample_y(safe)
+		if is_nan(safe_ground):
+			safe = _walking_point(plan.point(jeep.progress-3.0,2.6))
+		else:
+			safe.y = safe_ground + 0.22
 		body.position = safe
 		body.velocity = Vector3.ZERO
 		body.reset_physics_interpolation()
 		return
-	if below_surface > 0.08:
-		var previous_ground := terrain.ground_surface_y(previous)
-		if ground - previous_ground > 0.20:
+	var below_surface := ground - body.position.y
+	if below_surface > 0.06:
+		if not is_nan(previous_ground) and ground - previous_ground > 0.20 and previous.y >= previous_ground - 0.06:
 			body.position = previous
 			body.velocity = Vector3(0,-0.4,0)
 			return
 		body.position.y = ground + 0.035
-		body.velocity.y = maxf(body.velocity.y, -0.5)
-	if body.is_on_floor() and absf(body.position.y-ground) < 0.30 and lateral < RoutePlan.WIDTH - 2.0:
-		body.set_meta("safe_ground",body.position + Vector3.UP*0.25)
+		body.velocity.y = maxf(body.velocity.y,-0.5)
+	if absf(body.position.y-ground) < 0.24 and body.velocity.y <= 0.0:
+		body.set_meta("safe_ground",Vector3(body.position.x,ground+0.22,body.position.z))
 	if fall_speed < -9.0 and (body.is_on_floor() or below_surface > 0.08):
 		_hurt(peer,clampf((-fall_speed-8.0)*3.7,6.0,95.0),Vector3(body.velocity.x,0.2,body.velocity.z),fall_speed < -13.0)
 		return
@@ -886,7 +908,7 @@ func _snapshot(token: int, vehicle: Array, poses: Dictionary, seats: Dictionary,
 	held = carried
 	rescue.receive(downed, Net.players)
 	resources.sockets = repairs
-	terrain.stream(vehicle[0])
+	_stream_ground(vehicle[0])
 	resources.stream(vehicle[0], held)
 	for peer in poses:
 		if _peers.has(peer):
@@ -927,7 +949,12 @@ func _interpolate_network(delta: float) -> void:
 		var target: Transform3D = _pose_targets[peer]
 		if walkers.get(peer, false):
 			target.origin += body.velocity * Vector3(1, 0 if _remote_grounded.get(peer, true) else 1, 1) * lookahead
-		body.transform = target if body.position.distance_to(target.origin) > 3.8 else body.transform.interpolate_with(target, weight)
+		var pose := target if body.position.distance_to(target.origin) > 3.8 else body.transform.interpolate_with(target, weight)
+		if walkers.get(peer,false) and _remote_grounded.get(peer,false):
+			var surface := terrain.ground_sample_y(pose.origin)
+			if not is_nan(surface) and pose.origin.y < surface:
+				pose.origin.y = surface+0.035
+		body.transform = pose
 	for id in _object_targets.keys():
 		var item: RigidBody3D = resources.active.get(id)
 		if not item:
@@ -953,8 +980,7 @@ func _update_camera_recording(peer: int, delta: float) -> void:
 	elif _recording:
 		finish_capture()
 	_rec_label.visible = active
-	_health_bar.visible = not active
-	_stamina_bar.visible = not active
+	_hud.visible = not active
 	_recording = active
 
 func _update_view(delta: float) -> void:
@@ -993,8 +1019,6 @@ func _update_view(delta: float) -> void:
 		distance = 4.2
 	_update_camera_recording(me,delta)
 	_camera.follow(focus, eye, orientation, view_pitch, distance, seated, speed_m, running, grounded, delta)
-	_stamina_bar.visible = on_foot and not _recording
-	_stamina_bar.value = state.stamina if state else 1.0
 	for peer in _peers:
 		var body: CharacterBody3D = _peers[peer]
 		var in_cabin := _seat_slots.has(peer)
@@ -1019,28 +1043,27 @@ func _update_view(delta: float) -> void:
 		if in_cabin and not _seat_steps.has(peer):
 			grip = jeep.steering_grip() if peer == driver else jeep.passenger_grip(int(_seat_slots[peer]))
 		model.pose_grip(grip, delta)
-	_health_bar.value = float(health.get(me,MAX_HEALTH))
 	_progress_label.text = "Експедицію провалено" if failed else ("Ви дісталися цивілізації" if finished else "")
 	# the Esc menu has its own way back; this one is for a failed or finished route
 	_leave_button.visible = (failed or finished) and not _pause_menu.visible
 	if failed or finished:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	_hint_label.text = ""
-	if failed or finished or seated or _recording or rescue.down(me) or not local:
-		return
-	var hints := PackedStringArray()
-	if held.has(me):
-		if _holds_camera(me):
-			hints.append("ЛКМ  Запис")
-		hints.append("G  Покласти в кузов" if jeep.loading_spot(local.position) else "G  Укласти")
-		hints.append("Q  Кинути")
-	else:
-		var nearby := _find_carryable(local.position+Vector3.UP*0.7)
-		if not nearby.is_empty():
-			var label := resources.item_name(nearby)
-			hints.append("F  Підняти " + ("напарника" if label.is_empty() else label))
-		if local.position.distance_to(jeep.position) < 4.4 and absf(jeep.speed) < 0.8:
-			hints.append("E  Сісти в джип")
-	if RouteRescue.nearest_station(plan,local.position) >= 0:
-		hints.append("H  Відпочити")
-	_hint_label.text = "    ·    ".join(hints)
+	_aimed_item = ""
+	var hints := []
+	var can_aim := on_foot and not failed and not finished and not rescue.down(me) and not _recording and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	if can_aim:
+		if held.has(me):
+			if _holds_camera(me):
+				hints.append(["ЛКМ","Запис"])
+			hints.append(["G","У кузов" if jeep.loading_spot(local.position) else "Укласти"])
+			hints.append(["Q","Кинути"])
+		else:
+			_aimed_item = _aimed_pickup(local)
+			if not _aimed_item.is_empty():
+				var label := resources.item_name(_aimed_item)
+				hints.append(["F","Підняти " + ("напарника" if label.is_empty() else label)])
+			elif local.position.distance_to(jeep.position) < 4.4 and absf(jeep.speed) < 0.8:
+				hints.append(["E","Сісти в джип"])
+		if hints.is_empty() and RouteRescue.nearest_station(plan,local.position) >= 0:
+			hints.append(["H","Відпочити"])
+	_hud.update_status(float(health.get(me,MAX_HEALTH))/MAX_HEALTH,state.stamina if state else 1.0,on_foot,can_aim,not _aimed_item.is_empty(),hints,delta)

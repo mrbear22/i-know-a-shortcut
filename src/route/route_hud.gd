@@ -1,0 +1,103 @@
+extends Control
+
+const IVORY := Color("f5eee0")
+const SHADOW := Color(0.06,0.09,0.08,0.90)
+const HEART := Color("ed817c")
+const ENERGY := Color("ead18f")
+var _health := 1.0
+var _stamina := 1.0
+var _shown_health := 1.0
+var _shown_stamina := 1.0
+var _show_stamina := true
+var _reticle := false
+var _target := false
+var _last_hints: Array = []
+var _hints: HBoxContainer
+
+func _ready() -> void:
+	mouse_filter = MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hints = HBoxContainer.new()
+	_hints.mouse_filter = MOUSE_FILTER_IGNORE
+	_hints.alignment = BoxContainer.ALIGNMENT_CENTER
+	_hints.add_theme_constant_override("separation", 26)
+	_hints.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_hints.offset_top = -119
+	_hints.offset_bottom = -83
+	add_child(_hints)
+
+func update_status(health_ratio: float, stamina: float, on_foot: bool, reticle: bool, target: bool, hints: Array, delta: float) -> void:
+	_health = health_ratio
+	_stamina = stamina
+	_show_stamina = on_foot
+	_reticle = reticle
+	_target = target
+	_shown_health = move_toward(_shown_health,_health,delta*1.7)
+	_shown_stamina = move_toward(_shown_stamina,_stamina,delta*3.6)
+	if hints != _last_hints:
+		_last_hints = hints
+		_rebuild_hints()
+	queue_redraw()
+
+func _rebuild_hints() -> void:
+	for child in _hints.get_children():
+		_hints.remove_child(child)
+		child.queue_free()
+	for entry in _last_hints:
+		var row := HBoxContainer.new()
+		row.mouse_filter = MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 8)
+		_hints.add_child(row)
+		var cap := UIK.label(entry[0], 15, Color("29251d"), true)
+		cap.mouse_filter = MOUSE_FILTER_IGNORE
+		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		cap.custom_minimum_size = Vector2(31 if String(entry[0]).length() <= 1 else 52,29)
+		var key := StyleBoxFlat.new()
+		key.bg_color = IVORY
+		key.border_color = Color("c5bdb0")
+		key.border_width_bottom = 3
+		key.set_corner_radius_all(6)
+		cap.add_theme_stylebox_override("normal", key)
+		row.add_child(cap)
+		var title := UIK.label(entry[1],17,IVORY)
+		title.mouse_filter = MOUSE_FILTER_IGNORE
+		title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		title.add_theme_constant_override("outline_size",4)
+		title.add_theme_color_override("font_outline_color",SHADOW)
+		row.add_child(title)
+
+func _draw() -> void:
+	var origin := Vector2(29, size.y-75)
+	_symbol(origin+Vector2(10,8),false,HEART)
+	_meter(origin+Vector2(30,8),170,7,_shown_health,HEART)
+	if _show_stamina:
+		_symbol(origin+Vector2(10,31),true,ENERGY)
+		_meter(origin+Vector2(30,31),144,4,_shown_stamina,ENERGY)
+	if not _reticle:
+		return
+	var center := size*0.5
+	var tint := ENERGY if _target else Color(IVORY,0.82)
+	var gap := 4.0 if _target else 5.0
+	var reach := 10.0 if _target else 9.0
+	for axis in [Vector2.RIGHT,Vector2.LEFT,Vector2.UP,Vector2.DOWN]:
+		draw_line(center+axis*gap,center+axis*reach,Color(0.03,0.05,0.04,0.82),4.0,true)
+		draw_line(center+axis*gap,center+axis*reach,tint,1.6,true)
+	draw_circle(center,1.7,SHADOW,true)
+	draw_circle(center,0.95,tint,true)
+
+func _meter(at: Vector2, length: float, width: float, amount: float, tint: Color) -> void:
+	draw_line(at,at+Vector2(length,0),SHADOW,width+4.0,true)
+	draw_line(at,at+Vector2(length,0),Color(0.52,0.54,0.49,0.47),width,true)
+	if amount > 0.005:
+		draw_line(at,at+Vector2(length * clampf(amount,0.0,1.0),0),tint,width,true)
+
+func _symbol(at: Vector2, bolt: bool, tint: Color) -> void:
+	var points := PackedVector2Array()
+	if bolt:
+		points = PackedVector2Array([at+Vector2(1,-8),at+Vector2(-5,1),at+Vector2(-0.5,1),at+Vector2(-2,8),at+Vector2(6,-2),at+Vector2(1,-2)])
+	else:
+		points = PackedVector2Array([at+Vector2(-7,-4),at+Vector2(-3,-6),at+Vector2(0,-3),at+Vector2(3,-6),at+Vector2(7,-4),at+Vector2(7,0),at+Vector2(0,7),at+Vector2(-7,0)])
+	draw_colored_polygon(points,tint)
+	points.append(points[0])
+	draw_polyline(points,SHADOW,1.3,true)
