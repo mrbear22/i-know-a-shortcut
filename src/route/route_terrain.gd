@@ -215,21 +215,7 @@ func _build(index: int) -> Node3D:
 		var side := -1.0 if (row + index) % 2 else 1.0
 		if section["id"] not in ["ridge", "grove", "canopy", "bluffs"] or _at_checkpoint(at, side * 3.9, section):
 			continue
-		var obstacle := Node3D.new()
-		root.add_child(obstacle)
-		obstacle.position = plan.point(at, side * 3.92)
-		obstacle.position.y = _ground_height(obstacle.position, grid)
 		_plant(roadside_trees, "CommonTree_2", at, side * 3.92, 0.72, float(row))
-		var collider := StaticBody3D.new()
-		collider.collision_layer = 16
-		obstacle.add_child(collider)
-		var shape := CollisionShape3D.new()
-		var trunk := CylinderShape3D.new()
-		trunk.radius = 0.32
-		trunk.height = 3.9
-		shape.shape = trunk
-		shape.position.y = 1.83
-		collider.add_child(shape)
 
 	if challenge_at >= from and challenge_at < to and section["id"] not in ["arrival", "exit"]:
 		_landmark(root, section)
@@ -427,6 +413,8 @@ func _render_scatter(root: Node3D, points: Dictionary, shadows: bool = true, gri
 				if flooded and (support < plan.grade(crossing)+0.26 or ground-support > 0.52):
 					continue
 				placement.origin.y = support - 0.28 * trunk_scale
+				if shadows:
+					_tree_collider(root, placement, id, trunk_scale)
 			var at := placement.origin
 			var cell := Vector2i(floori(at.x / SCATTER_CELL),floori(at.z / SCATTER_CELL))
 			if not cells.has(cell):
@@ -449,6 +437,20 @@ func _render_scatter(root: Node3D, points: Dictionary, shadows: bool = true, gri
 					batch.visibility_range_end_margin = 12.0
 					batch.extra_cull_margin = 0.22
 				root.add_child(batch)
+
+func _tree_collider(root: Node3D, placement: Transform3D, id: String, scale_factor: float) -> void:
+	var trunk := CylinderShape3D.new()
+	trunk.radius = (0.19 if id.begins_with("Palm") else 0.39) * scale_factor
+	trunk.height = float(HEIGHTS[id]) * scale_factor * 0.56
+	var shape := CollisionShape3D.new()
+	shape.shape = trunk
+	shape.position.y = trunk.height * 0.5
+	var body := StaticBody3D.new()
+	body.collision_layer = 16
+	body.collision_mask = 0
+	root.add_child(body)
+	body.transform = Transform3D(placement.basis.orthonormalized(), placement.origin)
+	body.add_child(shape)
 
 func _jungle_layers(points: Dictionary, rng: RandomNumberGenerator, from: float, to: float, section: Dictionary) -> void:
 	var cover := float(RoutePlan.THEMES[section["id"]].get("jungle_cover", 0.78))

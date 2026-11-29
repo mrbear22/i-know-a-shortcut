@@ -2,6 +2,7 @@
 
 const PORT := 24749
 const SEED := 1642
+const Clips := preload("res://src/route/expedition_camera.gd")
 var main: Node
 
 func _ready() -> void:
@@ -45,6 +46,10 @@ func _run() -> void:
 			push_error("Remote motion did not advance smoothly between packets")
 			get_tree().quit(1)
 			return
+		var image := Image.create_empty(16,16,false,Image.FORMAT_RGB8)
+		image.fill(Color("6f8e49"))
+		var jpg := image.save_jpg_to_buffer()
+		main.share_clip([jpg,jpg,jpg])
 		print("Journey client: spawn, physical camera, and smoothed movement passed")
 		var peer := Net.my_id()
 		var saw_cargo := false
@@ -92,6 +97,11 @@ func _run() -> void:
 			get_tree().quit(1)
 			return
 		await get_tree().create_timer(0.45).timeout
+		var clips := Clips.latest()
+		if clips.is_empty() or Clips.load_clip(clips[0]).size() < 3:
+			push_error("Host did not receive the client's television clip")
+			get_tree().quit(1)
+			return
 		var host: CharacterBody3D = journey._peers[1]
 		var downed := journey._knock_out(friend)
 		var before := downed.global_transform
