@@ -4,6 +4,8 @@ extends Node
 ## through a generator on the "Voice" bus; RouteJourney anchors it to the speaker's body so
 ## voices come from the characters during an expedition. Settings are local, like Profile.
 
+signal recording_input(samples: PackedFloat32Array, audible: bool)
+
 signal speaking_changed(peer: int, speaking: bool)
 signal settings_changed
 signal packet_received(peer: int)
@@ -143,6 +145,8 @@ func _wants_to_talk() -> bool:
 
 func _send(block: PackedFloat32Array) -> void:
 	var talk := _wants_to_talk() and filter.active
+	if recording_input.has_connections():
+		recording_input.emit(block,talk)
 	if talk:
 		_outgoing.append_array(block)
 	if _outgoing.size() >= VoiceCodec.PACKET or (not talk and not _outgoing.is_empty()):

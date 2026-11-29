@@ -135,7 +135,7 @@ func _build_camp() -> void:
 	mirror.add_child(glass)
 	_spot("mirror", mirror.position + Vector3(0, 0, 0.6).rotated(Vector3.UP, 0.35), "Гардероб")
 	# TV with the expedition recordings
-	_tv = ClipScreen.new()
+	_tv = ClipScreen.new(true)
 	_tv.position = Vector3(5.6, 0, -3.4)
 	_tv.rotation.y = -0.55
 	add_child(_tv)

@@ -162,11 +162,11 @@ func _close_journey() -> void:
 	if DisplayServer.get_name() != "headless":
 		Sfx.music("lobby")
 
-func share_clip(clip: Array) -> void:
+func share_clip(clip: Variant) -> void:
 	if clip.is_empty():
 		return
 	if Net.is_server():
-		_route_frames += clip.size()
+		_route_frames += _frames_in(clip)
 	if Net.players.size() < 2:
 		return
 	if Net.is_server():
@@ -175,23 +175,31 @@ func share_clip(clip: Array) -> void:
 		_receive_clip.rpc_id(1,clip)
 
 @rpc("any_peer", "call_remote", "reliable", 7)
-func _receive_clip(clip: Array) -> void:
+func _receive_clip(clip: Variant) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not Net.is_server() or not Net.players.has(sender):
 		return
 	if Clips.save_clip(clip):
 		if is_instance_valid(journey):
-			_route_frames += clip.size()
+			_route_frames += _frames_in(clip)
 		_send_clip(clip,sender)
 		_refresh_screen_clip()
 
-func _send_clip(clip: Array, author: int) -> void:
+## Video frames in a shared recording (sound-only recordings have none).
+static func _frames_in(clip: Variant) -> int:
+	if clip is Array:
+		return clip.size()
+	if clip is Dictionary and clip.get("frames") is Array:
+		return clip["frames"].size()
+	return 0
+
+func _send_clip(clip: Variant, author: int) -> void:
 	for peer in Net.players:
 		if peer != 1 and peer != author:
 			_store_shared_clip.rpc_id(peer,clip)
 
 @rpc("authority", "call_remote", "reliable", 7)
-func _store_shared_clip(clip: Array) -> void:
+func _store_shared_clip(clip: Variant) -> void:
 	if Clips.save_clip(clip):
 		_refresh_screen_clip()
 

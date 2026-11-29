@@ -2,6 +2,9 @@ class_name RouteResources extends Node3D
 
 signal impact_sound(cue: String, at: Vector3, volume: float)
 
+const PROP_MODELS := {"log":"WoodLog_Moss", "branch":"WoodLog", "stone":"Rock_Moss_5",
+	"crate":"FirstAidKit_Hard", "barrel":"PropaneTank", "shovel":"Shovel", "axe":"Axe",
+	"torch":"Torch", "paddle":"Raft_Paddle"}
 const MATERIALS := {
 	"log": {"size": Vector3(0.47, 0.48, 4.1), "mass": 18.0, "color": "745033"},
 	"plank": {"size": Vector3(0.93, 0.15, 6.0), "mass": 8.0, "color": "a47946"},
@@ -9,6 +12,10 @@ const MATERIALS := {
 	"stone": {"size": Vector3(0.46, 0.38, 0.60), "mass": 6.0, "color": "858174", "grip_surface": "ellipsoid"},
 	"crate": {"size": Vector3(0.82, 0.62, 0.64), "mass": 4.0, "color": "99724d"},
 	"barrel": {"size": Vector3(0.55, 0.72, 0.55), "mass": 5.0, "color": "956752", "grip_surface": "cylinder"},
+	"shovel": {"size":Vector3(0.23,0.14,1.32),"mass":3.3,"color":"8c8977"},
+	"axe": {"size":Vector3(0.24,0.11,0.82),"mass":2.8,"color":"857866"},
+	"torch": {"size":Vector3(0.16,0.17,0.32),"mass":0.8,"color":"73693b","grip_surface":"cylinder"},
+	"paddle": {"size":Vector3(0.25,0.10,1.75),"mass":2.8,"color":"8e724c"},
 }
 
 var plan: RoutePlan
@@ -45,13 +52,14 @@ func _init(route: RoutePlan, authority: bool, stash_count: int = 8, verge_count:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = int(section["seed"])
 		for j in clampi(stash_count, 0, 8):
-			var kind: String = ["branch", "stone", "crate", "plank", "log", "barrel"][rng.randi_range(0, 5)]
+			var pool := ["branch","stone","crate","plank","log","barrel","shovel","axe","torch","paddle"]
+			var kind: String = pool[rng.randi_range(0,pool.size()-1)]
 			var s := branch_at - 6.0 + j * 2.6
 			var x := side * (plan.branch_width(s, section) + rng.randf_range(4.3, 6.5))
 			_define(i, "stash%d" % j, kind, s, x, rng.randf_range(-PI, PI))
 		for j in clampi(verge_count, 0, 7):
 			var pocket := float(section["start"]) + 54.0 + j * 46.0
-			_define(i, "pocket%d" % j, ["branch","plank","stone","crate","barrel","log","branch"][j], pocket, side * 5.2, float(j)*0.7)
+			_define(i, "pocket%d" % j, ["branch","plank","shovel","crate","barrel","log","paddle"][j], pocket, side * 5.2, float(j)*0.7)
 		for j in clampi(verge_count, 0, 7):
 			var s := at - 23.0 - j * 8.0
 			var kinds := ["plank", "crate", "log", "branch", "stone", "barrel", "plank"]
@@ -75,7 +83,11 @@ func load_equipment(jeep: RouteVehicle, loadout: Dictionary) -> void:
 			body.collision_layer = RouteVehicle.CARGO_LAYER
 			body.collision_mask = 15
 			var model := ItemModels.build(id)
-			body.add_child(model[0])
+			var shell: Node3D = model[0]
+			if id == "medkit" and _add_pack_model(body,"FirstAidKit_Hard",model[1]):
+				shell.free()
+			else:
+				body.add_child(shell)
 			var shape := BoxShape3D.new()
 			shape.size = (model[1] as Vector3).max(Vector3(0.09,0.09,0.09))
 			var collision := CollisionShape3D.new()
@@ -96,7 +108,7 @@ func item_name(id: String) -> String:
 		return String(Content.definition("item", equipment[id]).get("name",equipment[id]))
 	if not specs.has(id):
 		return ""
-	var names := {"plank":"дошку", "log":"колоду", "branch":"гілку", "crate":"ящик", "barrel":"бочку", "stone":"камінь"}
+	var names := {"plank":"дошку", "log":"колоду", "branch":"гілку", "crate":"кейс", "barrel":"балон", "stone":"камінь", "shovel":"лопату", "axe":"сокиру", "torch":"ліхтар", "paddle":"весло"}
 	return names.get(specs[id][1], "")
 
 func _define(index: int, label: String, kind: String, s: float, x: float, yaw: float) -> void:
@@ -157,20 +169,7 @@ func _spawn(id: String) -> void:
 	collision.shape = shape
 	body.add_child(collision)
 	var color := Color(MATERIALS[kind]["color"])
-	var art := {"log": "WoodLog_Moss", "stone": "Rock_Moss_5"}
-	if art.has(kind) and asset_parts.is_valid():
-		var parts: Array = asset_parts.call(art[kind])
-		var shell := Node3D.new()
-		shell.scale = Vector3(size.z * 0.78,size.y/0.53,size.x * 0.87) if kind == "log" else Vector3(size.x,size.y,size.z)
-		shell.position.y = -size.y*0.5
-		shell.rotation.y = PI*0.5 if kind == "log" else 0.0
-		body.add_child(shell)
-		for part in parts:
-			var mesh := MeshInstance3D.new()
-			mesh.mesh = part[0]
-			shell.add_child(mesh)
-			mesh.transform = part[1]
-	else:
+	if not _add_pack_model(body,PROP_MODELS.get(kind,""),size):
 		match kind:
 			"log", "branch":
 				MK.part(body, MK.cyl(size.x * 0.5, size.x * 0.45, size.z, 8), color, Vector3.ZERO, Vector3(90, 0, 0))
@@ -202,6 +201,34 @@ func _spawn(id: String) -> void:
 		body.contact_monitor = true
 		body.max_contacts_reported = 2
 		body.body_entered.connect(_wood_contact.bind(body,kind))
+
+func _add_pack_model(parent: Node3D, id: String, size: Vector3) -> bool:
+	if id.is_empty() or not asset_parts.is_valid():
+		return false
+	var parts: Array = asset_parts.call(id)
+	if parts.is_empty():
+		return false
+	var bounds := AABB()
+	for index in parts.size():
+		var part: Array = parts[index]
+		var mesh: Mesh = part[0]
+		var basis: Transform3D = part[1]
+		var box := basis*mesh.get_aabb()
+		bounds = box if index == 0 else bounds.merge(box)
+	var turn := Basis.IDENTITY
+	if size.z > maxf(size.x,size.y)*1.85:
+		match bounds.size.max_axis_index():
+			Vector3.AXIS_X: turn = Basis(Vector3.UP,PI*0.5)
+			Vector3.AXIS_Y: turn = Basis(Vector3.RIGHT,PI*0.5)
+	var measured := Transform3D(turn,Vector3.ZERO)*bounds
+	var conversion := Basis.from_scale(size/measured.size.max(Vector3.ONE*0.01))
+	var setup := Transform3D(conversion*turn,-(conversion*measured.get_center()))
+	for part in parts:
+		var instance := MeshInstance3D.new()
+		instance.mesh = part[0]
+		parent.add_child(instance)
+		instance.transform = setup*part[1]
+	return true
 
 func _wood_contact(_surface: Node, body: RigidBody3D, kind: String) -> void:
 	if body.freeze or body.sleeping:

@@ -28,7 +28,9 @@ camp = "--camp" in sys.argv
 source = next(Path("assets/free").glob("Survival Pack*.zip" if camp else "Ultimate Nature*.zip"))
 if camp:
     MODELS = ("Tent", "Bonfire_Fire")
-    if "--set-dressing" in sys.argv:
+    if "--interactives" in sys.argv:
+        MODELS = ("Shovel", "Axe", "Torch", "PropaneTank", "Raft_Paddle")
+    elif "--set-dressing" in sys.argv:
         MODELS = ("FirstAidKit_Hard", "GasCan", "Radio", "Pot", "WaterBottle_2", "Backpack")
     PALETTE.update({"Tent": "ada778", "Canvas": "ada778", "Cloth": "ada778",
                     "Fire": "f0833d", "Flame": "f4ae4c", "Stone": "817c70", "Brown": "6f4f3b"})

@@ -1,18 +1,25 @@
 class_name ClipScreen extends Node3D
-## Camp TV on a wooden stand that loops the latest expedition recordings (newest first).
-## The origin is on the ground under the stand; the screen faces +Z.
+## Camp TV on a wooden stand that loops the latest expedition recordings (newest first),
+## with their sound. Sound-only microphone recordings show a title card instead of pictures.
+## The origin is on the ground under the stand; the screen faces +Z. In the walkable camp the
+## sound comes from the TV itself (`positional`); in the menu diorama it plays flat.
 
 const Clips := preload("res://src/route/expedition_camera.gd")
 const SCREEN_SIZE := Vector2(2.06, 1.15)
 
+var positional := false
 var _screen: StandardMaterial3D
 var _screen_texture: ImageTexture
 var _caption: Label3D
+var _speaker: Node
 var _frames: Array = []
 var _index := -1
 var _cursor := -1
 var _time := 0.0
 var _count := 0
+
+func _init(sound_from_screen := false) -> void:
+	positional = sound_from_screen
 
 func _ready() -> void:
 	MK.part(self, MK.box(Vector3(2.65, 0.14, 0.9)), Color("725336"), Vector3(0.03, 0.69, -0.02))
@@ -38,7 +45,24 @@ func _ready() -> void:
 	_caption.width = (SCREEN_SIZE.x - 0.2) / _caption.pixel_size
 	_caption.modulate = Color("e9e2c8")
 	add_child(_caption)
+	if positional:
+		var speaker := AudioStreamPlayer3D.new()
+		speaker.position = Vector3(0.0, 1.5, 0.2)
+		speaker.unit_size = 4.0
+		speaker.max_distance = 30.0
+		_speaker = speaker
+	else:
+		var speaker := AudioStreamPlayer.new()
+		speaker.volume_db = -3.0
+		_speaker = speaker
+	_speaker.bus = "SFX"
+	add_child(_speaker)
+	visibility_changed.connect(_sync_audio)
 	next_clip()
+
+func _exit_tree() -> void:
+	if _speaker:
+		_speaker.stop()
 
 ## Rescans the recordings, e.g. after a teammate shared a new one, and starts the newest.
 func refresh() -> void:
@@ -48,24 +72,46 @@ func refresh() -> void:
 func next_clip() -> void:
 	var paths := Clips.latest()
 	_count = paths.size()
+	_speaker.stop()
+	_speaker.stream = null
 	if paths.is_empty():
 		_frames = []
 		_caption.text = "Записів ще немає.\nЛКМ у експедиції — запис камерою."
 		return
 	_index = (_index + 1) % paths.size()
-	_frames = Clips.load_clip(paths[_index])
+	var clip := Clips.load_clip(paths[_index])
+	_frames = clip.get("frames", [])
+	_speaker.stream = Clips.audio_stream(clip.get("audio", PackedByteArray()))
+	var sound_only: bool = clip.get("sound_only", false)
+	_caption.text = "ЗАПИС МІКРОФОНА" if sound_only else ""
+	if sound_only or _screen_texture == null:
+		_screen.albedo_texture = null
+		_screen.albedo_color = Color("263d34")
+	else:
+		_screen.albedo_texture = _screen_texture
+		_screen.albedo_color = Color.WHITE
 	_cursor = -1
 	_time = 0.0
-	_caption.text = ""
+	_sync_audio()
 
 func clip_label() -> String:
 	return "Запис %d з %d" % [_index + 1, _count] if _count > 0 else "Записів немає"
+
+func _sync_audio() -> void:
+	# headless servers and tests have no audio output; a stream still playing at exit leaks
+	if is_visible_in_tree() and _speaker.stream and DisplayServer.get_name() != "headless":
+		if not _speaker.playing:
+			_speaker.play()
+	else:
+		_speaker.stop()
 
 func _process(delta: float) -> void:
 	if _frames.is_empty() or not is_visible_in_tree():
 		return
 	_time += delta
-	var frame := int(_time * Clips.FRAME_RATE) % _frames.size()
+	# pictures follow the sound when there is any, so lips and footsteps stay in sync
+	var clock: float = _speaker.get_playback_position() if _speaker.playing else _time
+	var frame := int(clock * Clips.FRAME_RATE) % _frames.size()
 	if frame == _cursor:
 		return
 	_cursor = frame

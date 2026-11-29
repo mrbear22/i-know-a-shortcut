@@ -4,6 +4,7 @@ class_name ExpeditionView extends Camera3D
 var first_person := false
 var camera_aim := false
 var optical_zoom := 1.0
+var selfie := false
 var _blend := 0.0
 var _obstruction := 0.0
 var _bob := 0.0
@@ -18,7 +19,7 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 		_orbit_pitch = pitch
 		_aim_initialized = true
 	else:
-		var rate := 24.0 if camera_aim else (19.0 if seated else 10.0)
+		var rate := 8.0 if camera_aim else (22.0 if seated else 18.0)
 		var turn := 1.0 - exp(-delta*rate)
 		_orbit_yaw = lerp_angle(_orbit_yaw,yaw,turn)
 		_orbit_pitch = lerpf(_orbit_pitch,pitch,turn)
@@ -37,11 +38,20 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 			first_person = false
 	_blend = move_toward(_blend, 1.0 if first_person else 0.0, delta * 4.8)
 	var target := open.lerp(eye, smoothstep(0.0, 1.0, _blend))
-	var smooth := 1.0 - exp(-delta * (25.0 if seated else 13.0))
+	var smooth := 1.0 - exp(-delta * (24.0 if seated else (10.0 if camera_aim else 18.0)))
 	var step := target if position.distance_to(target) > 8.0 else position.lerp(target, smooth)
-	position = step if seated and _blend > 0.95 else _clear_position(focus, step)
+	if not (camera_aim and selfie):
+		position = step if seated and _blend > 0.95 else _clear_position(focus, step)
 	var forward := -angles.z
-	look_at(global_position + forward)
+	if camera_aim and selfie:
+		var anchor := eye-Vector3.UP*0.23
+		var selfie_position := anchor + forward*1.76 + Vector3.UP*0.15 + angles.x*0.23
+		var clear := _clear_position(anchor,selfie_position)
+		position = clear if position.distance_to(clear) > 8.0 else position.lerp(clear,1.0-exp(-delta*12.0))
+		if position.distance_squared_to(anchor) > 0.008:
+			look_at(anchor)
+	else:
+		look_at(global_position + forward)
 	# Original Expedition footstep timing, dip, sway and roll.
 	var moving := grounded and not seated and speed > 0.4
 	if moving:
