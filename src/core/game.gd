@@ -58,6 +58,24 @@ func _handle(peer: int, command: String, args: Array) -> void:
 		if id != 1:
 			send_snapshot(id)
 
+## Host: settles the expedition that just ended and tells the crew how it went.
+func complete_route(route: Dictionary) -> void:
+	if not Net.is_server() or not _save_supported:
+		return
+	var candidate := state.duplicate(true)
+	var report := TeamRules.finish_route(candidate, route)
+	candidate["schema_version"] = SAVE_VERSION
+	var error := JsonStore.write(SAVE_PATH, candidate)
+	if error != OK:
+		push_warning("Team save failed: " + error_string(error))
+	state = candidate
+	state_changed.emit()
+	var message := TeamRules.describe(report)
+	for id in Net.players:
+		if id != 1:
+			send_snapshot(id)
+		_notify(id, message)
+
 func _notify(peer: int, message: String) -> void:
 	if peer == 1:
 		notice.emit(message)

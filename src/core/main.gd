@@ -1,16 +1,22 @@
 extends Node
+## Screen flow: main menu (UI) -> camp lobby (3D, shared by the session) -> expedition -> lobby.
+## Main always exists on every peer, so cross-scene RPCs (lobby poses, clips, route end) live here.
 
 const Clips := preload("res://src/route/expedition_camera.gd")
+
+signal panel_closed
 
 var ui_layer: CanvasLayer
 var screen: Control
 var panel: Control
 var journey: RouteJourney
+var lobby: Node3D
 var expedition_loadout := {}
+var _route_frames := 0
 
 func _ready() -> void:
 	ui_layer = CanvasLayer.new()
-	# above the expedition HUD, so settings opened from a journey are on top
+	# above the expedition and lobby HUDs, so panels opened from them are on top
 	ui_layer.layer = 10
 	add_child(ui_layer)
 	Net.joined.connect(_show_team)
@@ -28,10 +34,12 @@ func _set_screen(next: Control) -> void:
 	if is_instance_valid(screen):
 		screen.queue_free()
 	screen = next
-	ui_layer.add_child(screen)
+	if next:
+		ui_layer.add_child(screen)
 
 func show_main_menu() -> void:
 	_remove_journey()
+	_remove_lobby()
 	_set_screen(preload("res://src/ui/main_menu.gd").new())
 
 func start_host(port := Net.DEFAULT_PORT) -> int:
@@ -52,8 +60,21 @@ func _disconnected() -> void:
 	show_main_menu()
 	screen.set_status("З’єднання з хостом втрачено.")
 
+## The team's camp: a walkable 3D lobby that replaces the menu while in a session.
 func _show_team() -> void:
-	_set_screen(preload("res://src/ui/team_screen.gd").new())
+	_set_screen(null)
+	_remove_lobby()
+	lobby = preload("res://src/lobby/lobby.gd").new()
+	lobby.name = "Lobby"
+	add_child(lobby)
+
+func _remove_lobby() -> void:
+	if is_instance_valid(lobby):
+		lobby.hide()
+		lobby.process_mode = Node.PROCESS_MODE_DISABLED
+		lobby.name = "RetiredLobby"
+		lobby.queue_free()
+	lobby = null
 
 func open_panel(next: Control) -> void:
 	close_panel()
@@ -61,18 +82,35 @@ func open_panel(next: Control) -> void:
 	ui_layer.add_child(panel)
 
 func close_panel() -> void:
-	if is_instance_valid(panel):
+	var had := is_instance_valid(panel)
+	if had:
 		panel.queue_free()
 	panel = null
+	if had:
+		panel_closed.emit()
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		close_panel()
 
+# ---------------------------------------------------------------- lobby replication
+## Each peer owns its own walker in camp; poses are cosmetic, so they go straight to everyone.
+func send_lobby_pose(pose: Array) -> void:
+	if Net.online() and Net.players.size() > 1:
+		_lobby_pose.rpc(pose)
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 2)
+func _lobby_pose(pose: Array) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if Net.players.has(peer) and is_instance_valid(lobby) and pose.size() == 4:
+		lobby.remote_pose(peer, pose)
+
+# ---------------------------------------------------------------- expedition
 func start_journey(run_seed: int) -> void:
 	if not Net.is_server() or is_instance_valid(journey):
 		return
 	expedition_loadout = Game.state.get("loadout", {}).duplicate()
+	_route_frames = 0
 	for peer in Net.players:
 		if peer != 1:
 			_launch_journey.rpc_id(peer, run_seed, expedition_loadout)
@@ -86,33 +124,50 @@ func _sync_journey(peer: int) -> void:
 func _launch_journey(run_seed: int, loadout := {}) -> void:
 	_remove_journey()
 	close_panel()
-	if is_instance_valid(screen):
-		screen.hide()
+	_set_screen(null)
+	_remove_lobby()
 	journey = RouteJourney.new()
 	journey.name = "Journey"
 	add_child(journey)
 	journey.setup(run_seed, loadout)
 	Sfx.music("journey")
 
+## Host: everyone returns to camp and the route is settled. A client asks the host, which
+## agrees once the route is over (a client cannot end a running expedition for the crew).
 func end_journey() -> void:
 	if not Net.is_server():
-		quit_to_menu()
+		_request_end_journey.rpc_id(1)
 		return
+	if not is_instance_valid(journey):
+		return
+	# the host's own running recording counts too
+	journey.finish_capture()
+	var route := journey.report()
+	route["footage"] = _route_frames / Clips.FRAME_RATE
 	for peer in Net.players:
 		if peer != 1:
 			_close_journey.rpc_id(peer)
 	_close_journey()
+	Game.complete_route(route)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_end_journey() -> void:
+	if Net.is_server() and Net.players.has(multiplayer.get_remote_sender_id()) and is_instance_valid(journey) and (journey.failed or journey.finished):
+		end_journey()
 
 @rpc("authority", "reliable")
 func _close_journey() -> void:
 	_remove_journey()
-	if is_instance_valid(screen):
-		screen.show()
+	_show_team()
 	if DisplayServer.get_name() != "headless":
 		Sfx.music("lobby")
 
 func share_clip(clip: Array) -> void:
-	if clip.is_empty() or Net.players.size() < 2:
+	if clip.is_empty():
+		return
+	if Net.is_server():
+		_route_frames += clip.size()
+	if Net.players.size() < 2:
 		return
 	if Net.is_server():
 		_send_clip(clip,1)
@@ -125,6 +180,8 @@ func _receive_clip(clip: Array) -> void:
 	if not Net.is_server() or not Net.players.has(sender):
 		return
 	if Clips.save_clip(clip):
+		if is_instance_valid(journey):
+			_route_frames += clip.size()
 		_send_clip(clip,sender)
 		_refresh_screen_clip()
 
@@ -139,8 +196,8 @@ func _store_shared_clip(clip: Array) -> void:
 		_refresh_screen_clip()
 
 func _refresh_screen_clip() -> void:
-	if is_instance_valid(screen) and screen.has_method("_refresh_tv"):
-		screen._refresh_tv()
+	if is_instance_valid(lobby):
+		lobby.refresh_tv()
 
 func _remove_journey() -> void:
 	if is_instance_valid(journey):

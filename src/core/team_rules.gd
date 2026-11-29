@@ -13,6 +13,7 @@ const START_STATE := {
 	"research": {},
 	"seen": {},
 	"history": [],
+	"last_report": {},
 }
 
 static func restore(saved: Dictionary) -> Dictionary:
@@ -63,34 +64,78 @@ static func quantity(value: Variant) -> int:
 ## Returns the rejection reason, or an empty string on success.
 static func apply(state: Dictionary, command: String, args: Array) -> String:
 	if args.is_empty() or not args[0] is String:
-		return "?????????? ???????."
+		return "Невідома команда."
 	var id: String = args[0]
 	match command:
 		"buy":
 			var item := Content.definition("item", id)
 			if not item.get("shop", false) or state["fans"] < item.get("fans", 0):
-				return "?? ??????????? ??????????."
+				return "Цей товар ще недоступний."
 			var price := int(item["price"])
 			if state["money"] < price:
-				return "??????????? ??????."
+				return "Недостатньо грошей."
 			if quantity(state["owned"].get(id)) >= 1000000:
-				return "????? ??????????."
+				return "Склад переповнений."
 			state["money"] -= price
 			state["owned"][id] = quantity(state["owned"].get(id)) + 1
 			state["loadout"][id] = quantity(state["loadout"].get(id)) + 1
 		"loadout":
 			if args.size() != 2 or not args[1] is int or not ItemDB.is_gear(id):
-				return "?????????? ???????????."
+				return "Неправильна кількість спорядження."
 			state["loadout"][id] = mini(quantity(args[1]), quantity(state["owned"].get(id)))
 		"contract":
 			if id not in state["offers"]:
-				return "???????? ???????????."
+				return "Це завдання зараз недоступне."
 			state["contract"] = id
 		"team":
 			id = id.strip_edges().left(28)
 			if id.is_empty():
-				return "??????? ????? ???????."
+				return "Назва каналу не може бути порожньою."
 			state["team"] = id
 		_:
-			return "???????? ???????."
+			return "Невідома команда."
 	return ""
+
+## Settles a finished expedition: pays the chosen task if the route report meets it, moves to
+## the next day and offers fresh tasks. Returns the report stored as state["last_report"].
+static func finish_route(state: Dictionary, route: Dictionary) -> Dictionary:
+	var id: String = state.get("contract", "")
+	var task := Content.definition("contract", id) if not id.is_empty() else {}
+	var done := not task.is_empty() and ContractDB.met(task.get("need", {}), route)
+	var report := {
+		"day": int(state["day"]),
+		"contract": id,
+		"name": str(task.get("name", "")),
+		"done": done,
+		"reward": int(task.get("reward", 0)) if done else 0,
+		"fans": int(task.get("fans", 0)) if done else 0,
+		"finished": bool(route.get("finish", false)),
+		"distance": roundi(float(route.get("distance", 0.0))),
+		"camps": int(route.get("camps", 0)),
+		"footage": snappedf(float(route.get("footage", 0.0)), 0.1),
+		"intact": bool(route.get("intact", false)),
+	}
+	state["money"] = int(state["money"]) + report["reward"]
+	state["fans"] = int(state["fans"]) + report["fans"]
+	state["day"] = int(state["day"]) + 1
+	state["history"] = (state["history"] as Array).slice(-19) + [report]
+	state["last_report"] = report
+	if done:
+		state["offers"] = []
+		state["contract"] = ""
+		var fresh := restore(state)
+		state["offers"] = fresh["offers"]
+		state["contract"] = fresh["contract"]
+	return report
+
+## One-line summary of a route report for notices.
+static func describe(report: Dictionary) -> String:
+	if report.is_empty():
+		return ""
+	var head := "Маршрут пройдено" if report.get("finished", false) else "Експедиція повернулася"
+	var stats := "%d м · таборів: %d · відео: %d с" % [int(report.get("distance", 0)), int(report.get("camps", 0)), int(report.get("footage", 0))]
+	if str(report.get("name", "")).is_empty():
+		return "%s. %s." % [head, stats]
+	if report.get("done", false):
+		return "%s. Завдання «%s» виконано: +%s, +%d підписників. %s." % [head, report["name"], UIK.money(int(report["reward"])), int(report["fans"]), stats]
+	return "%s. Завдання «%s» не виконано. %s." % [head, report["name"], stats]

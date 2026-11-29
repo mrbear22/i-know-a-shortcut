@@ -20,9 +20,9 @@ tools/godot/Godot_v4.7.2-stable_win64_console.exe --headless --path . --import
 APPDATA=<tmp> tools/godot/Godot_v4.7.2-stable_win64_console.exe --headless --path . res://tests/route_test.tscn
 ```
 
-- Однопроцесні: `content_test`, `wardrobe_test`, `expedition_grip_test`, `route_test` (`-- --seed=N` змінює seed маршруту), `voice_test`.
+- Однопроцесні: `content_test`, `wardrobe_test`, `expedition_grip_test`, `route_test` (`-- --seed=N` змінює seed маршруту), `voice_test`, `lobby_test` (табір, автоповернення після провалу, оплата завдання).
 - Мережеві `team_session_test` (порт 24739) і `route_session_test` потребують двох процесів з різною `APPDATA`: спершу хост без аргументів, через кілька секунд клієнт з `-- --client`. Обидва мають вийти з кодом 0. Окремо перевіряйте лог на `leaked`: витоки на виході не змінюють код виходу.
-- Коди виходу 127/139 у Git Bash для вікон Godot (не headless) бувають і без падіння гри; справжній код перевіряйте через PowerShell `Start-Process -Wait -PassThru`.
+- Вікна Godot (не headless) на цій машині іноді падають на старті з `0xC0000374`, ще до першого кадру. Так було й у початковій версії репозиторію, незалежно від D3D12/Vulkan і аудіо. Справжній код виходу перевіряйте через PowerShell `Start-Process -Wait -PassThru`: Git Bash показує його як 127/139. Скрипти для знімків повторюйте, якщо вони впали без жодного виводу.
 - У headless Godot використовує аудіодрайвер Dummy, тож мікрофона немає. Голос у тестах подається через `Voice.inject()`. Справжній мікрофон можна перевірити лише у вікні.
 
 Моделі персонажів: правити `art/characters/man{1,3,4,5}_hats.blend`, потім `tools/export_characters.cmd` — експортує в `assets/characters/man*.glb` через `tools/blender/export_glb.py` і перезапускає імпорт. Шлях до Blender береться зі змінної `BLENDER` або зі стандартних місць Steam/Program Files. Інші скрипти в `tools/blender/` — одноразові проходи над `.blend` (риг, одяг, капелюхи), запускаються як `blender -b file.blend -P script.py`.
@@ -38,6 +38,8 @@ APPDATA=<tmp> tools/godot/Godot_v4.7.2-stable_win64_console.exe --headless --pat
 **Контент і моди.** `src/data/*_db.gd` містять вбудовані визначення (предмети, контракти, косметика, озвучка). `Content` зливає їх із паками `user://mods/<id>/manifest.json`: записи модів успадковують вбудований шаблон через `base` і можуть перевизначати лише поля з `OVERRIDES`; ID модів мають namespace `pack:id`. Вбудовані ID стабільні — на них посилаються збереження. Помилка в одному записі відхиляє весь пак.
 
 **Експедиція (`src/route/`).** `RoutePlan` детерміновано за seed будує рельєф, 10 тем сегментів і перешкоди (`route_test` перевіряє детермінізм, шви рельєфу й ухил дороги для seed −64..63). `RouteTerrain` підвантажує колізії й рослинність блоками. `RouteJourney` — центральний вузол: місця в джипі, табори, нокаути, переноска предметів і синхронізація; ввід клієнта йде через `_receive_action`, хост виконує `command()`. Хост симулює джип (`RouteVehicle`) і ragdoll-тіла (`RouteRagdoll`), клієнти отримують пози окремими знімками.
+
+**Табір (лобі).** У сесії замість UI-екрана команди `Main` створює 3D-табір `src/lobby/lobby.gd`, а після експедиції пересоздає його. Пози гравців у таборі передаються RPC `Main._lobby_pose`: міжсценові RPC тримайте в `Main`, бо лобі й маршрут на різних пірах з'являються не одночасно. Завдання (`ContractDB`) перевіряються за звітом `RouteJourney.report()` у `Game.complete_route()`. Нова умова — це нова гілка в `ContractDB.met()` і поле у звіті.
 
 **Налаштування.** `Settings` (`src/core/settings.gd`) зберігає `user://settings.json` (екран, звук, миша, остання адреса) і застосовує все одразу через `set_value`. Він створює аудіошини `Music`, `SFX`, `Narration`; кожен новий `AudioStreamPlayer*` має отримати одну з них (або `Voice`), інакше повзунок гучності на нього не впливатиме. TTS оповідача йде повз мікшер, тому гучність для нього береться з `Settings.tts_volume()`. Панель `src/ui/settings_panel.gd` відкривається з меню, командного екрана й Esc-меню експедиції.
 

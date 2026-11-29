@@ -73,7 +73,15 @@ func _run() -> void:
 		print("Journey client: transported body and checkpoint revival passed")
 		while is_instance_valid(main.journey):
 			await get_tree().process_frame
-		print("Journey client: returned to team screen")
+		for i in 60:
+			if not Game.state.get("last_report", {}).is_empty():
+				break
+			await get_tree().process_frame
+		if not is_instance_valid(main.lobby) or Game.state.get("last_report", {}).is_empty():
+			push_error("Client did not return to the camp with the route report")
+			get_tree().quit(1)
+			return
+		print("Journey client: returned to the camp, report: %s" % TeamRules.describe(Game.state["last_report"]))
 		main.quit_to_menu()
 		get_tree().quit()
 	else:
@@ -140,8 +148,14 @@ func _run() -> void:
 			get_tree().quit(1)
 			return
 		await get_tree().create_timer(0.35).timeout
+		var day := int(Game.state["day"])
 		main.end_journey()
-		print("Journey host: transported and revived client")
+		var report: Dictionary = Game.state.get("last_report", {})
+		if not is_instance_valid(main.lobby) or int(Game.state["day"]) != day + 1 or int(report.get("distance", 0)) < 9 or report.get("footage", 0) < 0.2:
+			push_error("Route was not settled into the camp: %s" % report)
+			get_tree().quit(1)
+			return
+		print("Journey host: transported and revived client, settled %s" % TeamRules.describe(report))
 		await get_tree().create_timer(0.4).timeout
 		main.quit_to_menu()
 		get_tree().quit()

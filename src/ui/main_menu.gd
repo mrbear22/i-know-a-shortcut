@@ -1,81 +1,71 @@
 extends Control
-## Title screen: menu on the left, a card on the right that switches between
-## "how to play", hosting and joining. Settings open as a panel over it.
+## Title screen over the camp diorama (the TV loops expedition recordings). The card on the
+## right switches between the menu, hosting, joining and a short how-to-play page.
 
-const MENU_WIDTH := 380.0
+const CARD_WIDTH := 460.0
 
 var name_e: LineEdit
 var ip_e: LineEdit
 var port_e: LineEdit
 var status_l: Label
 var card_body: VBoxContainer
-var _menu_buttons := {}
 var _page := ""
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	theme = UIK.theme()
-	var bg := ColorRect.new()
-	bg.color = Color("2f5a2e")
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-	var deco := Control.new()
-	deco.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	deco.draw.connect(_draw_deco.bind(deco))
-	deco.resized.connect(deco.queue_redraw)
-	add_child(deco)
+	if DisplayServer.get_name() != "headless":
+		var camp: Control = preload("res://src/ui/team_camp.gd").new()
+		camp.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		camp.tooltip_text = "Клацніть, щоб показати наступний запис"
+		add_child(camp)
+	else:
+		var bg := ColorRect.new()
+		bg.color = Color("2f5a2e")
+		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		add_child(bg)
+	var shade := ColorRect.new()
+	shade.color = Color(0.04, 0.06, 0.03, 0.45)
+	shade.anchor_left = 0.6
+	shade.anchor_right = 1.0
+	shade.anchor_bottom = 1.0
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shade)
 
-	var layout := HBoxContainer.new()
-	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	layout.offset_left = 90
-	layout.offset_right = -90
-	layout.offset_top = 60
-	layout.offset_bottom = -60
-	layout.add_theme_constant_override("separation", 70)
-	add_child(layout)
-
-	var menu := UIK.vbox(14)
-	menu.custom_minimum_size.x = MENU_WIDTH
-	menu.alignment = BoxContainer.ALIGNMENT_CENTER
-	layout.add_child(menu)
-	var logo := UIK.label("WILD CREW", 92, UIK.ORANGE, true)
+	var side := CenterContainer.new()
+	side.anchor_left = 0.6
+	side.anchor_right = 1.0
+	side.anchor_bottom = 1.0
+	add_child(side)
+	var column := UIK.vbox(16)
+	column.custom_minimum_size.x = CARD_WIDTH
+	side.add_child(column)
+	var logo := UIK.label("WILD CREW", 84, UIK.ORANGE, true)
 	logo.add_theme_font_override("font", UIK.display())
-	logo.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.35))
+	logo.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
 	logo.add_theme_constant_override("shadow_offset_y", 5)
-	menu.add_child(logo)
-	var sub := UIK.label("EXPEDITION", 34, UIK.CREAM, true)
+	logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(logo)
+	var sub := UIK.label("EXPEDITION", 32, UIK.CREAM, true)
 	sub.add_theme_font_override("font", UIK.display())
-	menu.add_child(sub)
-	var tagline := UIK.label("Кооперативні зйомки дикої природи.\nЩо може піти не так?", 18, Color(UIK.CREAM, 0.8))
-	menu.add_child(tagline)
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 24
-	menu.add_child(gap)
-	_menu_button(menu, "host", "Створити гру", func(): _show("host"))
-	_menu_button(menu, "join", "Приєднатися", func(): _show("join"))
-	_menu_button(menu, "settings", "Налаштування", _open_settings)
-	_menu_button(menu, "quit", "Вийти", func(): get_tree().quit())
-
-	var right := CenterContainer.new()
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	layout.add_child(right)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(sub)
 	var card := UIK.card()
-	card.custom_minimum_size = Vector2(600, 0)
-	right.add_child(card)
+	column.add_child(card)
 	var pad := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		pad.add_theme_constant_override("margin_" + side, 14)
+	for edge in ["left", "right", "top", "bottom"]:
+		pad.add_theme_constant_override("margin_" + edge, 12)
 	card.add_child(pad)
-	var card_v := UIK.vbox(14)
+	var card_v := UIK.vbox(12)
 	pad.add_child(card_v)
 	card_body = UIK.vbox(12)
 	card_v.add_child(card_body)
 	status_l = UIK.label("", 16, UIK.RED)
 	status_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_l.custom_minimum_size.x = 530
+	status_l.custom_minimum_size.x = CARD_WIDTH - 48
 	card_v.add_child(status_l)
 
-	var version := UIK.label("Протокол %d" % Net.PROTOCOL_VERSION, 14, Color(UIK.CREAM, 0.55))
+	var version := UIK.label("Протокол %d" % Net.PROTOCOL_VERSION, 14, Color(UIK.CREAM, 0.6))
 	version.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	version.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	version.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -91,38 +81,22 @@ func _ready() -> void:
 	ip_e.text = str(Settings.get_value("last_address"))
 	port_e = LineEdit.new()
 	port_e.text = str(int(Settings.get_value("last_port")))
-	port_e.custom_minimum_size.x = 120
+	port_e.custom_minimum_size.x = 110
 	for field in [name_e, ip_e, port_e]:
 		field.custom_minimum_size.y = 44
 	name_e.text_submitted.connect(func(_t): _primary())
 	ip_e.text_submitted.connect(func(_t): _join())
 	port_e.text_submitted.connect(func(_t): _primary())
 	Net.join_failed.connect(_on_join_failed)
-	_show("welcome")
+	_show("menu")
 
 func _exit_tree() -> void:
 	for field in [name_e, ip_e, port_e]:
 		if is_instance_valid(field) and not field.is_inside_tree():
 			field.queue_free()
 
-func _menu_button(menu: VBoxContainer, id: String, text: String, cb: Callable) -> void:
-	var b := UIK.button(text, cb, int(MENU_WIDTH))
-	b.custom_minimum_size.y = 58
-	b.add_theme_font_override("font", UIK.display())
-	b.add_theme_font_size_override("font_size", 26)
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_menu_buttons[id] = b
-	menu.add_child(b)
-
 func _show(page: String) -> void:
 	_page = page
-	for id in _menu_buttons:
-		var active: bool = id == page
-		var b: Button = _menu_buttons[id]
-		if active:
-			b.add_theme_stylebox_override("normal", UIK.sb(UIK.ORANGE.darkened(0.25), 14, UIK.CREAM, 3, 12))
-		else:
-			b.remove_theme_stylebox_override("normal")
 	# the input fields survive page switches so typed text is kept
 	for field in [name_e, ip_e, port_e]:
 		if field.get_parent():
@@ -136,8 +110,8 @@ func _show(page: String) -> void:
 			_title("Створити гру")
 			_field("Ваше ім'я", name_e)
 			_field("Порт", port_e)
-			_note("Напарники вводять ваш IP і цей порт. Для гри через інтернет відкрийте UDP-порт або використовуйте Radmin VPN, ZeroTier чи Tailscale.")
-			_action("Створити", _host)
+			_note("Напарники вводять ваш IP і цей порт. Для гри через інтернет відкрийте UDP-порт або скористайтеся Radmin VPN, ZeroTier чи Tailscale.")
+			_actions("Створити", _host)
 			name_e.grab_focus.call_deferred()
 		"join":
 			_title("Приєднатися")
@@ -148,16 +122,30 @@ func _show(page: String) -> void:
 			row.add_child(port_e)
 			_field("Адреса хоста і порт", row)
 			_note("Версія гри й моди мають збігатися з хостом.")
-			_action("Приєднатися", _join)
+			_actions("Приєднатися", _join)
 			ip_e.grab_focus.call_deferred()
-		_:
+		"help":
 			_title("Як грати")
-			_note("Команда знімальної групи вирушає в джунглі. Один гравець створює гру, решта приєднуються за його IP.")
-			_note("На командному екрані купуйте спорядження й обирайте вигляд, потім хост натискає «Вирушити». Ви стартуєте пішки в таборі: сідайте в джип, долайте перешкоди й активуйте табори, щоб не загубити напарників.")
-			_note("Esc у експедиції показує курсор і меню. Клавіші й чутливість миші — у Налаштуваннях.")
+			_note("Один гравець створює гру, решта приєднуються за його IP. Команда з'являється в таборі: тут можна ходити, дивитися записи експедицій на телевізорі, обрати завдання на дошці та спорядження на складі.")
+			_note("Хост вирушає біля вказівника «До джунглів». У джунглях сідайте в джип, долайте перешкоди й активуйте табори. Після маршруту команда повертається в табір, а за виконане завдання платять.")
+			_note("Клавіші й чутливість миші — у Налаштуваннях.")
+			_actions("", Callable())
+		_:
+			_menu_button("Створити гру", func(): _show("host"))
+			_menu_button("Приєднатися", func(): _show("join"))
+			_menu_button("Як грати", func(): _show("help"))
+			_menu_button("Налаштування", _open_settings)
+			_menu_button("Вийти", func(): get_tree().quit())
+
+func _menu_button(text: String, cb: Callable) -> void:
+	var b := UIK.button(text, cb)
+	b.custom_minimum_size.y = 54
+	b.add_theme_font_override("font", UIK.display())
+	b.add_theme_font_size_override("font_size", 24)
+	card_body.add_child(b)
 
 func _title(text: String) -> void:
-	var t := UIK.label(text, 34, UIK.INK, true)
+	var t := UIK.label(text, 32, UIK.INK, true)
 	t.add_theme_font_override("font", UIK.display())
 	card_body.add_child(t)
 
@@ -170,24 +158,24 @@ func _field(caption: String, control: Control) -> void:
 func _note(text: String) -> void:
 	var l := UIK.label(text, 16, UIK.MUTED)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size.x = 530
+	l.custom_minimum_size.x = CARD_WIDTH - 48
 	card_body.add_child(l)
 
-func _action(text: String, cb: Callable) -> void:
-	var b := UIK.button(text, cb, 220)
-	b.custom_minimum_size.y = 52
-	b.size_flags_horizontal = Control.SIZE_SHRINK_END
-	card_body.add_child(b)
+## "Назад" on the left and an optional primary action on the right.
+func _actions(text: String, cb: Callable) -> void:
+	var row := UIK.hbox(10)
+	row.add_child(UIK.button("Назад", func(): _show("menu"), 130))
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(gap)
+	if not text.is_empty():
+		var b := UIK.button(text, cb, 200)
+		b.custom_minimum_size.y = 48
+		row.add_child(b)
+	card_body.add_child(row)
 
 func _open_settings() -> void:
 	get_node("/root/Main").open_panel(preload("res://src/ui/settings_panel.gd").new())
-
-func _draw_deco(deco: Control) -> void:
-	var s := deco.size
-	for k in 18:
-		var x := fmod(k * 173.0, s.x)
-		deco.draw_circle(Vector2(x, s.y + 40), 180 + (k % 5) * 40, Color("3f7a33").lerp(Color("5e9a3a"), (k % 3) / 3.0))
-	deco.draw_rect(Rect2(0, 0, s.x, 6), UIK.ORANGE)
 
 func set_status(t: String) -> void:
 	if status_l:
