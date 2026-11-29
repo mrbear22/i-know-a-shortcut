@@ -22,6 +22,7 @@ var plan: RoutePlan
 var density := 1.0
 var _chunks := {}
 var _ground_grids := {}
+var _ground_bodies := {}
 var _horizon := {}
 var _horizon_noise := FastNoiseLite.new()
 var _assets := {}
@@ -38,18 +39,40 @@ func _init(route: RoutePlan, visual_density: float = 1.0) -> void:
 	_terrain_material.shader = preload("res://src/route/route_ground.gdshader")
 	_terrain_material.set_shader_parameter("brush_masks",preload("res://assets/route/ground_brush_masks.png"))
 
-func stream(s: float) -> void:
+func stream(s: float, occupied := PackedFloat32Array(), view_at := NAN) -> void:
 	var center := clampi(floori(s / CHUNK), 0, CHUNKS - 1)
-	_stream_horizon(center)
-	for index in range(maxi(0, center - 2), mini(CHUNKS, center + 4)):
+	var view := center if is_nan(view_at) else clampi(floori(view_at/CHUNK),0,CHUNKS-1)
+	var visible := {}
+	var support := {}
+	for index in range(maxi(0, center-2), mini(CHUNKS, center+4)):
+		support[index] = true
+		visible[index] = true
+	for index in range(maxi(0,view-2),mini(CHUNKS,view+4)):
+		visible[index] = true
+		support[index] = true
+	for progress in occupied:
+		var index := clampi(floori(progress / CHUNK), 0, CHUNKS - 1)
+		for near in range(maxi(0,index-1),mini(CHUNKS,index+2)):
+			support[near] = true
+	for index in support:
+		if not _ground_bodies.has(index):
+			_build_ground_collision(index)
+	_stream_horizon(view)
+	for index in visible:
 		if not _chunks.has(index):
 			_chunks[index] = _build(index)
 	for index in _chunks.keys():
-		if index < center - 2 or index > center + 3:
+		if not visible.has(index):
 			var node: Node3D = _chunks[index]
 			remove_child(node)
 			node.queue_free()
 			_chunks.erase(index)
+	for index in _ground_bodies.keys():
+		if not support.has(index):
+			var body: StaticBody3D = _ground_bodies[index]
+			remove_child(body)
+			body.queue_free()
+			_ground_bodies.erase(index)
 			_ground_grids.erase(index)
 
 func _stream_horizon(center: int) -> void:
@@ -153,10 +176,7 @@ func _vista(s: float, x: float) -> float:
 		return 0.0
 	return 1.0 - smoothstep(12.0, 88.0, absf(s - float(section["branch_at"])))
 
-func _build(index: int) -> Node3D:
-	var root := Node3D.new()
-	root.name = "Chunk%d" % index
-	add_child(root)
+func _build_ground_collision(index: int) -> void:
 	var from := index * CHUNK
 	var to := from + CHUNK
 	var rows: Array[float] = []
@@ -175,12 +195,50 @@ func _build(index: int) -> Node3D:
 			if sample > from and sample < to:
 				rows.append(sample)
 	rows.sort()
+	var clean_rows: Array[float] = []
+	for row in rows:
+		if clean_rows.is_empty() or row - clean_rows.back() > 0.0001:
+			clean_rows.append(row)
 	var vertices := PackedVector3Array()
-	for s in rows:
-		for x in SECTIONS:
-			vertices.append(plan.point(s, x))
-	var grid := [rows, SECTIONS, vertices]
-	_ground_grids[index] = grid
+	for distance in clean_rows:
+		for lateral in SECTIONS:
+			vertices.append(plan.point(distance,lateral))
+	_ground_grids[index] = [clean_rows, SECTIONS, vertices]
+	var stride := SECTIONS.size()
+	var faces := PackedVector3Array()
+	for row in range(clean_rows.size()-1):
+		for col in range(stride-1):
+			var a := row * stride + col
+			var b := a+1
+			var d := a+stride
+			var c := d+1
+			for corner in [a,c,b,a,d,c]:
+				faces.append(vertices[corner])
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	shape.backface_collision = true
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	var body := StaticBody3D.new()
+	body.name = "TerrainCollision%d" % index
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.add_child(collider)
+	add_child(body)
+	_ground_bodies[index] = body
+
+func _build(index: int) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Chunk%d" % index
+	add_child(root)
+	var from := index * CHUNK
+	var to := from + CHUNK
+	var grid: Array = _ground_grids[index]
+	var rows: Array = grid[0]
+	var vertices: PackedVector3Array = grid[2]
+	var section := plan.segments[plan.index_at(from+0.1)]
+	var challenge_at := float(section["obstacle_at"])
+	var branch_at := float(section["branch_at"])
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var stride := SECTIONS.size()
@@ -203,11 +261,6 @@ func _build(index: int) -> Node3D:
 	ground.mesh = mesh
 	ground.material_override = _terrain_material
 	root.add_child(ground)
-	var body := StaticBody3D.new()
-	root.add_child(body)
-	var collision := CollisionShape3D.new()
-	collision.shape = mesh.create_trimesh_shape()
-	body.add_child(collision)
 	_scatter(root, index, from, to, section, grid)
 	var roadside_trees := {}
 	for row in range(9, 78, 13):
@@ -287,36 +340,48 @@ func _asset(id: String) -> Array:
 	return parts
 
 func ground_surface_y(position: Vector3) -> float:
-	var index := floori(-position.z / CHUNK)
-	return _ground_height(position, _ground_grids[index]) if _ground_grids.has(index) else position.y
+	var height := ground_sample_y(position)
+	return position.y if is_nan(height) else height
 
-# Sample the two triangles of the actual mesh cell, including at the horizon.
+func ground_sample_y(position: Vector3) -> float:
+	var index := clampi(floori(-position.z / CHUNK),0,CHUNKS-1)
+	return _sample_grid(position,_ground_grids[index]) if _ground_grids.has(index) else NAN
+
 func _ground_height(position: Vector3, grid: Array) -> float:
+	var height := _sample_grid(position,grid)
+	return position.y if is_nan(height) else height
+
+# Intersect the triangles in plan view, where each row has the same world Z.
+# Use the projected row edges, rather than recomputing the curved centerline.
+func _sample_grid(position: Vector3, grid: Array) -> float:
 	var rows: Array = grid[0]
-	var columns: Array = grid[1]
+	var stride: int = grid[1].size()
 	var vertices: PackedVector3Array = grid[2]
-	var s := -position.z
-	var lateral := position.x - plan.center_x(clampf(s, 0.0, RoutePlan.LENGTH))
-	var row := clampi(rows.bsearch(s, false)-1, 0, rows.size()-2)
-	var column := clampi(columns.bsearch(lateral, false)-1, 0, columns.size()-2)
-	var a := row * columns.size() + column
-	var b := a + 1
-	var d := a + columns.size()
-	var c := d + 1
-	var highest := maxf(maxf(vertices[a].y, vertices[b].y), maxf(vertices[c].y, vertices[d].y))
-	var ray := Vector3(position.x, highest + 1.0, position.z)
-	var hit = Geometry3D.ray_intersects_triangle(ray, Vector3.DOWN, vertices[a], vertices[c], vertices[b])
-	if hit == null:
-		hit = Geometry3D.ray_intersects_triangle(ray, Vector3.DOWN, vertices[a], vertices[d], vertices[c])
-	if hit == null:
-		# A curved chunk centerline can move the projected cell edge sideways.
-		var adjacent := column + (1 if ray.x > lerpf(vertices[a].x,vertices[d].x,inverse_lerp(rows[row],rows[row+1],s)) else -1)
-		if adjacent >= 0 and adjacent < columns.size()-1:
-			var shift := adjacent-column
-			hit = Geometry3D.ray_intersects_triangle(ray, Vector3.DOWN, vertices[a+shift], vertices[c+shift], vertices[b+shift])
-			if hit == null:
-				hit = Geometry3D.ray_intersects_triangle(ray, Vector3.DOWN, vertices[a+shift], vertices[d+shift], vertices[c+shift])
-	return position.y if hit == null else hit.y
+	var distance := -position.z
+	if distance < float(rows.front()) or distance > float(rows.back()):
+		return NAN
+	var row := clampi(rows.bsearch(distance)-1,0,rows.size()-2)
+	var t := inverse_lerp(rows[row],rows[row+1],distance)
+	var offset := row*stride
+	var left := vertices[offset].lerp(vertices[offset+stride],t)
+	var right := vertices[offset+stride-1].lerp(vertices[offset+2*stride-1],t)
+	if position.x < left.x or position.x > right.x:
+		return NAN
+	var lo := 0
+	var hi := stride-1
+	while hi-lo > 1:
+		var column := (lo+hi) >> 1
+		var edge := vertices[offset+column].lerp(vertices[offset+stride+column],t)
+		if position.x < edge.x:
+			hi = column
+			right = edge
+		else:
+			lo = column
+			left = edge
+	var diagonal := vertices[offset+lo].lerp(vertices[offset+stride+hi],t)
+	var a := left if position.x < diagonal.x else diagonal
+	var b := diagonal if position.x < diagonal.x else right
+	return lerpf(a.y,b.y,inverse_lerp(a.x,b.x,position.x)) if b.x-a.x > 0.00001 else a.y
 
 func _paint_tree(mesh: Mesh) -> Mesh:
 	var painted := mesh.duplicate() as ArrayMesh

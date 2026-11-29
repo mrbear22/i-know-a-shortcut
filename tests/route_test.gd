@@ -64,6 +64,8 @@ func _run() -> void:
 	await _check_movement_and_crash()
 	await _check_driving_controls()
 	await _check_light_camera_and_ground()
+	await _check_detached_ground()
+	await _check_aimed_pickup()
 	await _check_cargo_and_rescue()
 	var stopped := {}
 	var elapsed := 0.0
@@ -278,6 +280,47 @@ func _check_light_camera_and_ground() -> void:
 	journey._walk(1,Vector2.ZERO,0.0,1.0/60.0)
 	check(player.position.y >= journey.terrain.ground_surface_y(player.position)-0.08,
 		"The player remained inside a sloped terrain triangle")
+
+func _check_detached_ground() -> void:
+	var seam := RouteTerrain.CHUNK * 6.0
+	journey.terrain.stream(5.0,PackedFloat32Array([seam]))
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	for ds in [-0.19,0.0,0.19]:
+		for x in [-33.1,-11.4,0.0,24.7,33.1]:
+			var point := journey.plan.point(seam+ds,x)
+			var sample := journey.terrain.ground_sample_y(point)
+			var ray := PhysicsRayQueryParameters3D.create(point+Vector3.UP*30.0,point-Vector3.UP*30.0,1)
+			var hit := journey.get_world_3d().direct_space_state.intersect_ray(ray)
+			check(not hit.is_empty() and is_finite(sample) and absf(sample-float(hit.get("position",point).y)) < 0.06,
+				"Unloaded or mismatched ground across a remote chunk seam")
+	check(is_nan(journey.terrain.ground_sample_y(journey.plan.point(seam,RoutePlan.WIDTH+0.25))),
+		"Ground sampler reported support past the terrain edge")
+	journey.terrain.stream(5.0)
+
+func _check_aimed_pickup() -> void:
+	var player: CharacterBody3D = journey._peers[1]
+	var base := journey.plan.point(25.0,1.0)+Vector3.UP*2.0
+	player.position = base
+	for label: String in ["aim_left","aim_right"]:
+		journey.resources._define(0,label,"crate",25.0,1.0,0.0)
+		var id := "0/"+label
+		journey.resources._spawn(id)
+		journey.resources.active[id].position = base+Vector3(-0.75 if label == "aim_left" else 0.70,0.65,-1.6)
+	var camera := journey._camera
+	camera.position = base+Vector3(0,1.25,1.45)
+	camera.look_at(journey.resources.active["0/aim_right"].position)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var aimed := journey._aimed_pickup(player)
+	check(aimed == "0/aim_right","The reticle selected something other than the item under it")
+	journey.command(1,"carry",aimed)
+	check(journey.held.get(1) == aimed,"The interaction picked up a different item from the reticle")
+	journey.command(1,"carry",aimed)
+	for id in ["0/aim_left","0/aim_right"]:
+		journey.resources.active[id].queue_free()
+		journey.resources.active.erase(id)
+		journey.resources.specs.erase(id)
 
 func _check_cargo_and_rescue() -> void:
 	var host: CharacterBody3D = journey._peers[1]
