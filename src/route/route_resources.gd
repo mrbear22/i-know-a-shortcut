@@ -1,4 +1,6 @@
-﻿class_name RouteResources extends Node3D
+class_name RouteResources extends Node3D
+
+signal impact_sound(cue: String, at: Vector3, volume: float)
 
 const MATERIALS := {
 	"log": {"size": Vector3(0.47, 0.48, 4.1), "mass": 18.0, "color": "745033"},
@@ -15,6 +17,9 @@ var active := {}
 var saved := {}
 var sockets := {}
 var specs := {}
+var equipment := {}
+var asset_parts: Callable
+var surface_height: Callable
 var _window := -999
 
 func _init(route: RoutePlan, authority: bool, stash_count: int = 8, verge_count: int = 5) -> void:
@@ -32,6 +37,11 @@ func _init(route: RoutePlan, authority: bool, stash_count: int = 8, verge_count:
 			_define(i, "repair_a", plank_kind, at - 10.0, side * 4.7, 0.0)
 			_define(i, "repair_b", plank_kind, at - 15.0, -side * 4.7, 0.0)
 		var branch_at := float(section["branch_at"])
+		if plan.side_gap(section) > 0.0:
+			var near := branch_at - 6.0
+			var far := branch_at + 5.8
+			_define(i, "spur_plank", "plank", near, side*plan.branch_width(near, section), 0.15)
+			_define(i, "spur_reward", "crate", far, side*plan.branch_width(far, section), 0.7)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = int(section["seed"])
 		for j in clampi(stash_count, 0, 8):
@@ -40,14 +50,58 @@ func _init(route: RoutePlan, authority: bool, stash_count: int = 8, verge_count:
 			var x := side * (plan.branch_width(s, section) + rng.randf_range(4.3, 6.5))
 			_define(i, "stash%d" % j, kind, s, x, rng.randf_range(-PI, PI))
 		for j in clampi(verge_count, 0, 7):
-			var s := at - 45.0 - j * 8.0
-			_define(i, "verge%d" % j, "branch" if j % 2 else "stone", s, (5.5 + j * 0.4) * side, 0.2 * j)
+			var pocket := float(section["start"]) + 54.0 + j * 46.0
+			_define(i, "pocket%d" % j, ["branch","plank","stone","crate","barrel","log","branch"][j], pocket, side * 5.2, float(j)*0.7)
+		for j in clampi(verge_count, 0, 7):
+			var s := at - 23.0 - j * 8.0
+			var kinds := ["plank", "crate", "log", "branch", "stone", "barrel", "plank"]
+			_define(i, "verge%d" % j, kinds[j], s, (3.7 + j * 0.4) * side, 0.2 * j)
+
+func load_equipment(jeep: RouteVehicle, loadout: Dictionary) -> void:
+	var slot := 0
+	for id in loadout:
+		var def := Content.definition("item", id)
+		if def.is_empty():
+			continue
+		# Identical surplus units travel as a single stack once the bed is crowded.
+		var count := TeamRules.quantity(loadout[id])
+		for unit in mini(count, 5):
+			var key := "gear/%s/%d" % [id, unit]
+			var body := RigidBody3D.new()
+			body.set_meta("kind", id)
+			body.set_meta("quantity", count-4 if unit == 4 else 1)
+			body.mass = float(def.get("mass", 1.0))
+			body.continuous_cd = true
+			body.collision_layer = RouteVehicle.CARGO_LAYER
+			body.collision_mask = 15
+			var model := ItemModels.build(id)
+			body.add_child(model[0])
+			var shape := BoxShape3D.new()
+			shape.size = (model[1] as Vector3).max(Vector3(0.09,0.09,0.09))
+			var collision := CollisionShape3D.new()
+			collision.shape = shape
+			body.add_child(collision)
+			add_child(body)
+			var bed := Vector3((slot % 4 - 1.5) * 0.55, 1.25 + floori(slot / 12.0) * 0.40, 1.35 + (floori(slot / 4.0) % 3) * 0.55)
+			body.global_transform = Transform3D(jeep.global_basis, jeep.to_global(bed))
+			body.freeze = not authoritative
+			active[key] = body
+			equipment[key] = id
+			slot += 1
+
+func item_name(id: String) -> String:
+	if equipment.has(id):
+		return String(Content.definition("item", equipment[id]).get("name",equipment[id]))
+	if not specs.has(id):
+		return ""
+	var names := {"plank":"дошку", "log":"колоду", "branch":"гілку", "crate":"ящик", "barrel":"бочку", "stone":"камінь"}
+	return names.get(specs[id][1], "")
 
 func _define(index: int, label: String, kind: String, s: float, x: float, yaw: float) -> void:
 	var size: Vector3 = MATERIALS[kind]["size"]
 	var origin := plan.point(s, x)
 	var basis := Basis(Vector3.UP, yaw + plan.heading(s))
-	if label.begins_with("stash") or label.begins_with("verge"):
+	if label.begins_with("stash") or label.begins_with("verge") or label.begins_with("pocket"):
 		var tangent := basis.z * size.z * 0.45
 		var a := _floor_at(origin - tangent)
 		var b := _floor_at(origin + tangent)
@@ -86,11 +140,13 @@ func _spawn(id: String) -> void:
 	var body := RigidBody3D.new()
 	body.name = id.replace("/", "_")
 	body.set_meta("kind", kind)
+	body.set_meta("place_length",minf(float(MATERIALS[kind]["size"].z)*0.55,2.7))
 	body.set_meta("grip_surface", MATERIALS[kind].get("grip_surface", "box"))
 	body.can_sleep = true
 	body.mass = MATERIALS[kind]["mass"]
 	body.collision_layer = 2
 	body.collision_mask = 15
+	body.continuous_cd = true
 	body.freeze = not authoritative or not id.ends_with("/blocker")
 	var size: Vector3 = MATERIALS[kind]["size"]
 	var collision := CollisionShape3D.new()
@@ -99,28 +155,62 @@ func _spawn(id: String) -> void:
 	collision.shape = shape
 	body.add_child(collision)
 	var color := Color(MATERIALS[kind]["color"])
-	match kind:
-		"log", "branch":
-			MK.part(body, MK.cyl(size.x * 0.5, size.x * 0.45, size.z, 8), color, Vector3.ZERO, Vector3(90, 0, 0))
-			for z in [-size.z * 0.498, size.z * 0.498]:
-				MK.part(body, MK.cyl(size.x * 0.42, size.x * 0.42, 0.016, 8), color.lightened(0.27), Vector3(0, 0, z), Vector3(90, 0, 0))
-		"stone":
-			MK.part(body, MK.sphere(0.5, 1.0, 7), color, Vector3.ZERO, Vector3.ZERO, size)
-		"barrel":
-			MK.part(body, MK.cyl(size.x * 0.46, size.x * 0.5, size.y, 9), color)
-			for y in [-0.21, 0.21]:
-				MK.part(body, MK.cyl(size.x * 0.52, size.x * 0.52, 0.055, 9), Color("4b5141"), Vector3(0, y, 0))
-		_:
-			MK.part(body, MK.box(size), color)
-			if kind == "crate":
-				for x in [-0.26, 0.26]:
-					MK.part(body, MK.box(Vector3(0.09, size.y + 0.02, size.z + 0.026)), color.darkened(0.16), Vector3(x, 0, 0))
+	var art := {"log": "WoodLog_Moss", "stone": "Rock_Moss_5"}
+	if art.has(kind) and asset_parts.is_valid():
+		var parts: Array = asset_parts.call(art[kind])
+		var shell := Node3D.new()
+		shell.scale = Vector3(size.z * 0.78,size.y/0.53,size.x * 0.87) if kind == "log" else Vector3(size.x,size.y,size.z)
+		shell.position.y = -size.y*0.5
+		shell.rotation.y = PI*0.5 if kind == "log" else 0.0
+		body.add_child(shell)
+		for part in parts:
+			var mesh := MeshInstance3D.new()
+			mesh.mesh = part[0]
+			shell.add_child(mesh)
+			mesh.transform = part[1]
+	else:
+		match kind:
+			"log", "branch":
+				MK.part(body, MK.cyl(size.x * 0.5, size.x * 0.45, size.z, 8), color, Vector3.ZERO, Vector3(90, 0, 0))
+				for z in [-size.z * 0.498, size.z * 0.498]:
+					MK.part(body, MK.cyl(size.x * 0.42, size.x * 0.42, 0.016, 8), color.lightened(0.27), Vector3(0, 0, z), Vector3(90, 0, 0))
+			"stone":
+				MK.part(body, MK.sphere(0.5, 1.0, 7), color, Vector3.ZERO, Vector3.ZERO, size)
+			"barrel":
+				MK.part(body, MK.cyl(size.x * 0.46, size.x * 0.5, size.y, 9), color)
+				for y in [-0.21, 0.21]:
+					MK.part(body, MK.cyl(size.x * 0.52, size.x * 0.52, 0.055, 9), Color("4b5141"), Vector3(0, y, 0))
+			_:
+				MK.part(body, MK.box(size), color)
+				if kind == "crate":
+					for x in [-0.26, 0.26]:
+						MK.part(body, MK.box(Vector3(0.09, size.y + 0.02, size.z + 0.026)), color.darkened(0.16), Vector3(x, 0, 0))
 	add_child(body)
 	body.transform = saved.get(id, spec[2])
+	if not saved.has(id) and surface_height.is_valid():
+		var origin := body.position
+		var center := origin - Vector3.UP*size.y*0.5
+		var correction: float = surface_height.call(center) - _floor_at(center)
+		body.position.y += correction
 	if _installed(id):
 		_fix_in_place(body)
 	body.sleeping = not id.ends_with("/blocker")
 	active[id] = body
+	if authoritative and kind in ["plank","log","branch","crate","barrel"]:
+		body.contact_monitor = true
+		body.max_contacts_reported = 2
+		body.body_entered.connect(_wood_contact.bind(body,kind))
+
+func _wood_contact(_surface: Node, body: RigidBody3D, kind: String) -> void:
+	if body.freeze or body.sleeping:
+		return
+	var speed := body.linear_velocity.length()
+	var now := Time.get_ticks_msec()
+	if speed < 1.3 or now - int(body.get_meta("last_wood_impact", -300)) < 240:
+		return
+	body.set_meta("last_wood_impact",now)
+	var cue := "plank_snap" if kind == "plank" and speed > 5.4 else "wood_hit"
+	impact_sound.emit(cue,body.position,clampf(-20.0 + speed * 1.8,-17.0,-7.0))
 
 func _installed(id: String) -> bool:
 	for placement in sockets.values():
@@ -147,7 +237,7 @@ func find_near(pos: Vector3, range_m: float = 3.5, held: Dictionary = {}) -> Str
 	return best
 
 func mount(id: String, index: int, pos: Vector3) -> bool:
-	if not active.has(id):
+	if not active.has(id) or not specs.has(id):
 		return false
 	var section := plan.segments[index]
 	var at := float(section["obstacle_at"])
@@ -181,6 +271,8 @@ func repaired(index: int) -> bool:
 
 func recover(s: float, held: Dictionary) -> void:
 	for id in active:
+		if equipment.has(id):
+			continue
 		if _installed(id) or id in held.values():
 			continue
 		var body: RigidBody3D = active[id]

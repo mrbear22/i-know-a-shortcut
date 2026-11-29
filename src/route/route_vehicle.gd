@@ -1,6 +1,9 @@
 class_name RouteVehicle extends CharacterBody3D
 
 const TOP_SPEED := 4.65
+const GEAR_LIMITS := {-1: 2.8, 0: 0.0, 1: 4.65, 2: 8.5, 3: 13.0}
+var gear := 1
+var falling_speed := 0.0
 const SIZE := Vector3(2.76, 1.72, 5.13)
 const CABIN_CAPACITY := 6
 const SEATS := [Vector3(-0.87,0.51,-0.48), Vector3(0.87,0.51,-0.48), Vector3(0,0.51,-0.48),
@@ -220,8 +223,10 @@ func place(plan: RoutePlan, s: float, x: float, deck: bool) -> void:
 	_visual.rotation.z = 0.0 if deck else atan2(plan.height(s, x + 0.85) - plan.height(s, x - 0.85), 1.7)
 	_bed.rotation = _visual.rotation
 
-func advance(plan: RoutePlan, s: float, x: float, deck: bool) -> bool:
+func advance(plan: RoutePlan, s: float, x: float, deck: bool, heading := NAN, height_override := NAN) -> bool:
 	var target := _position(plan, s, x, deck)
+	if not is_nan(height_override):
+		target.y = height_override
 	var collision := move_and_collide(target - position, true, 0.002)
 	blocking_body = collision.get_collider() if collision else null
 	impact = Vector3.ZERO
@@ -236,6 +241,9 @@ func advance(plan: RoutePlan, s: float, x: float, deck: bool) -> bool:
 		speed = 0.0
 		return false
 	place(plan, s, x, deck)
+	position.y = target.y
+	if not is_nan(heading):
+		rotation.y = heading
 	return true
 
 func _position(plan: RoutePlan, s: float, x: float, deck: bool) -> Vector3:

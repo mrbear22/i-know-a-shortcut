@@ -62,6 +62,7 @@ func _run() -> void:
 	await get_tree().physics_frame
 	check(not journey.get_world_3d().direct_space_state.intersect_ray(road_scan).is_empty(), "Terrain ray missed the road")
 	await _check_movement_and_crash()
+	await _check_driving_controls()
 	await _check_cargo_and_rescue()
 	var stopped := {}
 	var elapsed := 0.0
@@ -221,6 +222,27 @@ func _check_camera() -> void:
 	check(not camera.first_person and absf(camera.h_offset) < 0.01, "Open walking view did not recover")
 	camera.follow(focal, focal, 0, 0, 4.2, true, 0.0, false, false, 1.0 / 60.0)
 	check(camera.first_person, "Cabin did not force first person")
+
+func _check_driving_controls() -> void:
+	var host: CharacterBody3D = journey._peers[1]
+	host.position = journey.jeep.to_global(Vector3(2.25,0.0,0.0))
+	_finish_seat_action()
+	journey.command(1, "shift_up")
+	check(journey.jeep.gear == 2, "Driver could not select second gear")
+	for frame in 105:
+		await get_tree().physics_frame
+		journey._drive(Vector2(0.85,1.0), 1.0/60.0)
+	check(absf(journey.jeep.lateral) > 1.1, "Steering still locked the jeep to the trail")
+	journey.jeep.place(journey.plan,5.0,0.0,false)
+	journey.jeep.speed = 0.0
+	journey.jeep.falling_speed = 0.0
+	journey.command(1, "shift_down")
+	journey.command(1, "shift_down")
+	check(journey.jeep.gear == 0, "Driver could not select neutral")
+	journey._drive(Vector2(0.0,1.0), 1.0/60.0)
+	check(is_zero_approx(journey.jeep.speed), "Throttle accelerated in neutral")
+	journey.command(1, "shift_up")
+	_finish_seat_action()
 
 func _check_cargo_and_rescue() -> void:
 	var host: CharacterBody3D = journey._peers[1]

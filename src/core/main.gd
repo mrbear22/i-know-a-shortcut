@@ -4,6 +4,7 @@ var ui_layer: CanvasLayer
 var screen: Control
 var panel: Control
 var journey: RouteJourney
+var expedition_loadout := {}
 
 func _ready() -> void:
 	ui_layer = CanvasLayer.new()
@@ -67,17 +68,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func start_journey(run_seed: int) -> void:
 	if not Net.is_server() or is_instance_valid(journey):
 		return
+	expedition_loadout = Game.state.get("loadout", {}).duplicate()
 	for peer in Net.players:
 		if peer != 1:
-			_launch_journey.rpc_id(peer, run_seed)
-	_launch_journey(run_seed)
+			_launch_journey.rpc_id(peer, run_seed, expedition_loadout)
+	_launch_journey(run_seed, expedition_loadout)
 
 func _sync_journey(peer: int) -> void:
 	if is_instance_valid(journey):
-		_launch_journey.rpc_id(peer, journey.seed_value)
+		_launch_journey.rpc_id(peer, journey.seed_value, expedition_loadout)
 
 @rpc("authority", "reliable")
-func _launch_journey(run_seed: int) -> void:
+func _launch_journey(run_seed: int, loadout := {}) -> void:
 	_remove_journey()
 	close_panel()
 	if is_instance_valid(screen):
@@ -85,8 +87,8 @@ func _launch_journey(run_seed: int) -> void:
 	journey = RouteJourney.new()
 	journey.name = "Journey"
 	add_child(journey)
-	journey.setup(run_seed)
-	Sfx.music("")
+	journey.setup(run_seed, loadout)
+	Sfx.music("journey")
 
 func end_journey() -> void:
 	if not Net.is_server():

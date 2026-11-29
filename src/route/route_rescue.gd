@@ -4,7 +4,7 @@ class_name RouteRescue extends Node3D
 const PREFIX := "friend/"
 const CHECKPOINT_RADIUS := 7.0
 const CHECKPOINT_LEAD := 37.0
-const CHECKPOINT_SIDE := 4.2
+const CHECKPOINT_SIDE := 10.0
 
 var bodies := {}
 var lost := {}
@@ -29,22 +29,11 @@ static func nearest_station(plan: RoutePlan, where: Vector3) -> int:
 
 static func build_checkpoint(root: Node3D, plan: RoutePlan, index: int) -> void:
 	var pos := station_position(plan, index)
-	var pale := Color("e8d6ac")
-	var warm := Color("ee9b48")
-	for offset in [-0.64, 0.64]:
-		MK.part(root, MK.box(Vector3(0.15, 2.25, 0.15)), Color("594638"), pos + Vector3(offset, 0.76, 0))
-	MK.part(root, MK.box(Vector3(1.65, 0.67, 0.16)), Color("634730"), pos + Vector3.UP * 1.68)
-	MK.part(root, MK.box(Vector3(0.35, 0.12, 0.20)), pale, pos + Vector3.UP * 1.68)
-	MK.part(root, MK.box(Vector3(0.12, 0.35, 0.20)), pale, pos + Vector3.UP * 1.68)
-	MK.part(root, MK.box(Vector3(0.70, 0.45, 0.51)), warm, pos + Vector3.UP * 0.24)
-	var signboard := Label3D.new()
-	signboard.text = "Стартовий табір" if index == 0 else "Табір %02d" % index
-	signboard.font_size = 40
-	signboard.pixel_size = 0.0075
-	signboard.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	signboard.outline_size = 7
-	root.add_child(signboard)
-	signboard.position = pos + Vector3.UP * 2.45
+	for offset in [-1.15, 1.15]:
+		var post := pos + Vector3(offset, 0.0, 0.1)
+		MK.part(root, MK.cyl(0.055,0.08,2.25,7), Color("594638"), post + Vector3.UP * 1.02)
+		MK.part(root, MK.sphere(0.13,-1,8), Color("f0ad55"), post + Vector3.UP * 2.03)
+	MK.part(root, MK.box(Vector3(2.45,0.13,0.34)), Color("67543a"), pos + Vector3.UP * 2.15)
 
 func make_body(peer: int, pose: Transform3D, authority: bool, clothes: Dictionary, live: PlayerModel = null) -> RigidBody3D:
 	var body := RigidBody3D.new()

@@ -2,6 +2,14 @@ extends Node
 ## Procedurally synthesised sound bank (no audio assets needed for v1) + narrator TTS.
 
 const RATE := 22050
+const ROUTE_SAMPLES := {
+	"door": ["door"], "engine": ["engine"], "heartbeat": ["heartbeat"],
+	"metal_hit": ["metal_hit"], "slap": ["slap"], "plank_snap": ["plank_snap"],
+	"step_hard": ["step_hard"],
+	"step_dirt": ["step_dirt_1", "step_dirt_2", "step_dirt_3", "step_dirt_4", "step_dirt_5"],
+	"wood_hit": ["wood_hit_1", "wood_hit_2", "wood_hit_3"],
+}
+var _route_samples := {}
 var bank := {}
 var _ambient: AudioStreamPlayer
 var _music: AudioStreamPlayer
@@ -130,19 +138,35 @@ func _make_theme() -> AudioStreamWAV:
 	return s
 
 # ---------------------------------------------------------------- playback
-func play_at(sname: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, parent: Node = null) -> void:
-	if not bank.has(sname):
+func route_sample(name: String) -> AudioStreamWAV:
+	if not _route_samples.has(name):
+		var clips: Array[AudioStreamWAV] = []
+		for stem in ROUTE_SAMPLES.get(name, []):
+			var path := "res://assets/sounds/gameplay/%s.wav" % stem
+			var clip := load(path) as AudioStreamWAV
+			if clip:
+				if name in ["engine", "heartbeat"]:
+					clip.loop_mode = AudioStreamWAV.LOOP_FORWARD
+					clip.loop_end = roundi(clip.get_length() * clip.mix_rate)
+				clips.append(clip)
+		_route_samples[name] = clips
+	var variants: Array = _route_samples[name]
+	return variants.pick_random() if not variants.is_empty() else null
+
+func play_at(sname: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, parent: Node = null, reach := 80.0) -> void:
+	var sample: AudioStream = route_sample(sname) if ROUTE_SAMPLES.has(sname) else bank.get(sname)
+	if not sample:
 		return
 	if parent == null:
 		parent = get_node_or_null("/root/Main/World")
 	if parent == null or not parent.is_inside_tree():
 		return
 	var p := AudioStreamPlayer3D.new()
-	p.stream = bank[sname]
+	p.stream = sample
 	p.volume_db = vol_db
 	p.pitch_scale = pitch * randf_range(0.93, 1.07)
-	p.unit_size = 8.0
-	p.max_distance = 80.0
+	p.unit_size = minf(8.0, reach * 0.28)
+	p.max_distance = reach
 	parent.add_child(p)
 	p.global_position = pos
 	p.play()
@@ -184,7 +208,10 @@ func theme(on: bool) -> void:
 ## without an editor import step. Pass "" to stop.
 var _bgm: AudioStreamPlayer
 var _bgm_name := ""
-const MUSIC := {"lobby": "res://assets/music/lobby_theme.mp3"}
+const MUSIC := {
+	"lobby": ["res://assets/music/lobby_theme.mp3", -13.0],
+	"journey": ["res://assets/music/Stuart Bogie - Strut Funk.mp3", -26.0],
+}
 
 func music(track: String) -> void:
 	if track == _bgm_name:
@@ -198,7 +225,7 @@ func music(track: String) -> void:
 		_bgm = null
 	if track == "" or not MUSIC.has(track):
 		return
-	var stream: AudioStreamMP3 = AudioStreamMP3.load_from_file(MUSIC[track])
+	var stream: AudioStreamMP3 = AudioStreamMP3.load_from_file(MUSIC[track][0])
 	if stream == null:
 		return
 	stream.loop = true
@@ -207,7 +234,7 @@ func music(track: String) -> void:
 	_bgm.volume_db = -30.0
 	add_child(_bgm)
 	_bgm.play()
-	create_tween().tween_property(_bgm, "volume_db", -13.0, 1.2)
+	create_tween().tween_property(_bgm, "volume_db", MUSIC[track][1], 1.2)
 
 ## Narrator: plays the recorded voice for a line if there is one, otherwise system TTS
 ## (only when a Ukrainian voice is installed). Subtitles are always shown by the caller.

@@ -19,20 +19,33 @@ func _run() -> void:
 		if journey.seed_value != SEED or not journey._peers.has(Net.my_id()):
 			get_tree().quit(1)
 			return
+		if not journey.resources.active.has("gear/camera/0"):
+			push_error("Client did not receive the physical camera in the loadout")
+			get_tree().quit(1)
+			return
 		if not journey.walkers.get(Net.my_id(), false):
 			push_error("Client did not spawn on foot")
 			get_tree().quit(1)
 			return
+		var moved_frames := 0
 		for i in 220:
 			if journey.walkers.get(Net.my_id(), false) and journey._peers[Net.my_id()].position.z < -13.5:
 				break
 			journey._receive_input.rpc_id(1, SEED, Vector2(0.0, 1.0), 0.0)
+			var previous: Vector3 = journey._peers[Net.my_id()].position
 			await get_tree().physics_frame
+			var distance: float = journey._peers[Net.my_id()].position.distance_to(previous)
+			if distance > 0.005 and distance < 0.18:
+				moved_frames += 1
 		if not journey.walkers.get(Net.my_id(), false) or journey._peers[Net.my_id()].position.z >= -13.5:
 			push_error("Client movement was not replicated")
 			get_tree().quit(1)
 			return
-		print("Journey client: seed, camp spawn and replicated movement passed")
+		if moved_frames < 6:
+			push_error("Remote motion did not advance smoothly between packets")
+			get_tree().quit(1)
+			return
+		print("Journey client: spawn, physical camera, and smoothed movement passed")
 		var peer := Net.my_id()
 		var saw_cargo := false
 		var saw_revived := false
@@ -63,6 +76,7 @@ func _run() -> void:
 			get_tree().quit(1)
 			return
 		await Net.peer_registered
+		Game.state = TeamRules.restore({})
 		main.start_journey(SEED)
 		var journey: RouteJourney = main.journey
 		var friend := 0

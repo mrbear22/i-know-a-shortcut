@@ -7,7 +7,7 @@ const ROAD_HALF := 2.25
 const FALLS_X := 24.9
 const FALLS_HEIGHT := 5.35
 const THEMES := {
-	"arrival": {"jungle_cover": 0.9, "title": "Стартовий табір", "edge": 2.0, "palette": ["567343", "aa855a"], "plants": ["CommonTree_2", "Bush_1", "Grass_2"]},
+	"arrival": {"challenge": "bridge", "jungle_cover": 0.9, "title": "Стартовий табір", "edge": 2.0, "palette": ["567343", "aa855a"], "plants": ["CommonTree_2", "Bush_1", "Grass_2"]},
 	"canopy": {"jungle_cover": 1.4, "title": "Густі джунглі", "edge": 7.5, "palette": ["42653b", "996b45"], "plants": ["PalmTree_1", "CommonTree_4", "Plant_2", "Plant_4"], "challenge": "debris"},
 	"bog": {"jungle_cover": 0.93, "title": "Торф'яна низина", "edge": 1.5, "palette": ["535641", "725243"], "plants": ["Willow_2", "Lilypad", "Grass_2", "Rock_Moss_4", "WoodLog_Moss", "Plant_3"], "challenge": "traction", "wet": true},
 	"rapids": {"jungle_cover": 0.96, "title": "Річкова переправа", "edge": 3.0, "palette": ["457854", "ae9567"], "plants": ["PalmTree_3", "Grass_2", "Rock_Moss_4", "Plant_2"], "challenge": "ford", "wet": true},
@@ -84,6 +84,12 @@ func grade(s: float) -> float:
 func branch_width(s: float, section: Dictionary) -> float:
 	return 23.0 * (1.0 - smoothstep(0.0, 32.0, absf(s - float(section["branch_at"]))))
 
+func side_gap(section: Dictionary) -> float:
+	match section["id"]:
+		"arrival", "ruins": return 1.55
+		"ridge", "bluffs": return 1.15
+		_: return 0.0
+
 func height(s: float, lateral: float) -> float:
 	var index := index_at(s)
 	var section := segments[index]
@@ -124,6 +130,12 @@ func height(s: float, lateral: float) -> float:
 		var overlook := (1.0 - smoothstep(4.0, 24.0, lookout_distance)) * smoothstep(9.0, 23.0, outward)
 		var ledge := grade(s) + 4.2 - 0.17 * maxf(0.0, outward - 24.0)
 		h = lerpf(h, ledge, overlook)
+	var gap := side_gap(section)
+	if gap > 0.0:
+		var along := absf(s - float(section["branch_at"]))
+		var across := absf(lateral - branch)
+		h -= 2.10 * (1.0-smoothstep(gap,gap+0.65,along)) * (1.0-smoothstep(2.25,4.5,across))
+
 	# A small campsite terrace belongs to the slope. The jeep corridor is outside its blend.
 	if section["id"] != "exit":
 		var camp_distance := absf(local - (SEGMENT - 37.0) - 2.0)
@@ -132,8 +144,8 @@ func height(s: float, lateral: float) -> float:
 		if camp_distance < 11.0:
 			var side := 1.0 if section["id"] == "arrival" and local < 26.0 else float(section["side"])
 			var outward := lateral * side
-			var pad := (1.0 - smoothstep(5.6, 11.0, camp_distance)) * smoothstep(2.35, 4.3, outward) * (1.0 - smoothstep(9.4, 13.0, outward))
-			h = lerpf(h, grade(s) + 0.28 + (outward - 4.0) * 0.045, pad)
+			var pad := (1.0 - smoothstep(5.6, 11.0, camp_distance)) * smoothstep(3.8, 8.0, outward) * (1.0 - smoothstep(14.0, 19.0, outward))
+			h = lerpf(h, grade(s) + 0.28 + (outward - 10.0) * 0.045, pad)
 	match section["challenge"]:
 		"bridge":
 			h -= 4.1 * (1.0 - smoothstep(2.25, 2.7, d)) * (1.0 - smoothstep(7.0, 17.0, absf(lateral)))

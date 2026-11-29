@@ -21,6 +21,7 @@ const HEIGHTS := {
 var plan: RoutePlan
 var density := 1.0
 var _chunks := {}
+var _ground_grids := {}
 var _horizon := {}
 var _horizon_noise := FastNoiseLite.new()
 var _assets := {}
@@ -49,6 +50,7 @@ func stream(s: float) -> void:
 			remove_child(node)
 			node.queue_free()
 			_chunks.erase(index)
+			_ground_grids.erase(index)
 
 func _stream_horizon(center: int) -> void:
 	for index in range(center - HORIZON_CHUNKS, center + HORIZON_CHUNKS + 1):
@@ -166,12 +168,19 @@ func _build(index: int) -> Node3D:
 		var sample := challenge_at + float(offset)
 		if sample > from and sample < to:
 			rows.append(sample)
+	var branch_at := float(section["branch_at"])
+	if plan.side_gap(section) > 0.0:
+		for offset in [-3.0,-2.1,-1.55,-0.7,0.0,0.7,1.55,2.1,3.0]:
+			var sample := branch_at + float(offset)
+			if sample > from and sample < to:
+				rows.append(sample)
 	rows.sort()
 	var vertices := PackedVector3Array()
 	for s in rows:
 		for x in SECTIONS:
 			vertices.append(plan.point(s, x))
 	var grid := [rows, SECTIONS, vertices]
+	_ground_grids[index] = grid
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var stride := SECTIONS.size()
@@ -224,9 +233,12 @@ func _build(index: int) -> Node3D:
 
 	if challenge_at >= from and challenge_at < to and section["id"] not in ["arrival", "exit"]:
 		_landmark(root, section)
-	var branch_at := float(section["branch_at"])
 	if branch_at >= from and branch_at < to:
-		var point := plan.point(branch_at, 23.0 * float(section["side"]))
+		var side := float(section["side"])
+		var gap := plan.side_gap(section)
+		var s := branch_at + (5.2 if gap > 0.0 else 0.0)
+		var offset := plan.branch_width(s, section) * side
+		var point := plan.point(s,offset)
 		match section["id"]:
 			"ridge", "bluffs", "ravine":
 				_lookout(root, point)
@@ -234,6 +246,13 @@ func _build(index: int) -> Node3D:
 				_campsite(root, point)
 			_:
 				_shelter(root, point, index % 2 == 0)
+		var stash := {}
+		_plant(stash, "Radio", s-0.4, offset+0.8, 0.9, 0.25)
+		_plant(stash, "GasCan", s+0.9, offset-1.1, 0.9, -0.6)
+		_plant(stash, "Backpack", s+1.4, offset+1.1, 1.15, 1.1)
+		_plant(stash, "Rock_Moss_3", s-1.5, offset+2.8, 1.3, 1.6)
+		_render_scatter(root,stash)
+
 	var checkpoint := floori(from / RoutePlan.SEGMENT) + 1
 	var checkpoint_at := RouteRescue.checkpoint_s(checkpoint)
 	if checkpoint < plan.segments.size() and checkpoint_at >= from and checkpoint_at < to:
@@ -242,7 +261,6 @@ func _build(index: int) -> Node3D:
 	if index == CHUNKS - 1:
 		_landmark(root, {"id": "exit", "challenge": "", "seed": section["seed"], "obstacle_at": RoutePlan.LENGTH - 19.0})
 		_shelter(root, plan.point(RoutePlan.LENGTH - 7.0, 6.0), true)
-		_marker(root, plan.point(RoutePlan.LENGTH - 3.0, 0.0), "ЦИВІЛІЗАЦІЯ")
 	if index == 0:
 		_checkpoint_camp(root, 0)
 	_render_scatter(root, roadside_trees, true, grid)
@@ -281,6 +299,10 @@ func _asset(id: String) -> Array:
 				part[1] = normalize * part[1]
 	_assets[id] = parts
 	return parts
+
+func ground_surface_y(position: Vector3) -> float:
+	var index := floori(-position.z / CHUNK)
+	return _ground_height(position, _ground_grids[index]) if _ground_grids.has(index) else position.y
 
 # Sample the two triangles of the actual mesh cell, including at the horizon.
 func _ground_height(position: Vector3, grid: Array) -> float:
@@ -471,7 +493,7 @@ func _jungle_layers(points: Dictionary, rng: RandomNumberGenerator, from: float,
 					_plant(points, "Lianas", s + 1.7, trunk_x - side * 2.68, rng.randf_range(0.68, 0.94), rng.randf_range(0, TAU))
 
 func _at_checkpoint(s: float, x: float, section: Dictionary) -> bool:
-	if section["id"] == "arrival" and absf(s - RouteRescue.checkpoint_s(0)) < 8.5 and x > 2.0 and x < 13.0:
+	if section["id"] == "arrival" and absf(s - RouteRescue.checkpoint_s(0)) < 8.5 and x > 5.0 and x < 18.0:
 		return true
 	return section["id"] != "exit" and absf(x - RouteRescue.CHECKPOINT_SIDE * float(section["side"])) < 6.5 and absf(s - float(section["start"]) - RoutePlan.SEGMENT + RouteRescue.CHECKPOINT_LEAD) < 7.0
 
@@ -569,15 +591,6 @@ func _shelter(root: Node3D, position: Vector3, intact: bool) -> void:
 		MK.part(root, MK.box(Vector3(4.5, 0.17, 0.46)), Color("857052"), position + Vector3(0, 2.35, -1.5 + row * 0.49), Vector3(8.0, 0, 0))
 	MK.part(root, MK.box(Vector3(4.2, 0.12, 3.1)), wood, position + Vector3.UP * 0.04)
 
-func _marker(root: Node3D, pos: Vector3, title: String) -> void:
-	var sign := Label3D.new()
-	sign.text = title
-	sign.font_size = 84
-	sign.pixel_size = 0.024
-	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	root.add_child(sign)
-	sign.position = pos + Vector3.UP * 4.0
-
 func _lookout(root: Node3D, position: Vector3) -> void:
 	var timber := Color("997959")
 	for i in 11:
@@ -594,27 +607,29 @@ func _checkpoint_camp(root: Node3D, index: int) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([plan.seed_value, index, "camp"])
 	var decoration := {}
-	var fire_scene := plan.point(s + 2.7, side * 5.6)
-	_plant(decoration, "Bonfire_Fire", s + 2.7, side * 5.6, 1.0, 0.0)
+	var fire_scene := plan.point(s + 2.7, side * 11.6)
+	_plant(decoration, "Bonfire_Fire", s + 2.7, side * 11.6, 1.0, 0.0)
 	for tent in (2 if index == 0 or index % 3 == 0 else 1):
 		var at := s + 4.1 + tent * 3.4 + rng.randf_range(-0.8, 0.8)
-		var offset := side * (6.7 + tent * 1.55 + rng.randf_range(-0.6, 0.6))
+		var offset := side * (12.7 + tent * 1.55 + rng.randf_range(-0.6, 0.6))
 		_plant(decoration, "Tent", at, offset, rng.randf_range(0.91, 1.17), side * rng.randf_range(0.3, 1.8))
-	_plant(decoration, "FirstAidKit_Hard", s-1.12, side*5.16, 1.0, 0.48)
-	_plant(decoration, "Radio", s-0.63, side*5.98, 1.0, 0.29)
-	_plant(decoration, "Backpack", s+3.92, side*5.82, 0.90, 0.64)
-	_plant(decoration, "GasCan", s-1.72, side*3.92, 1.0, 0.87)
-	_plant(decoration, "WaterBottle_2", s+1.1, side*7.32, 1.0, 0.4)
-	_plant(decoration, "Pot", s+2.36, side*6.18, 1.0, -0.2)
+	_plant(decoration, "FirstAidKit_Hard", s-1.12, side*10.00, 1.0, 0.48)
+	_plant(decoration, "Radio", s-0.63, side*10.88, 1.0, 0.29)
+	_plant(decoration, "Backpack", s+3.92, side*12.38, 0.90, 0.64)
+	_plant(decoration, "GasCan", s-1.72, side*9.92, 1.0, 0.87)
+	_plant(decoration, "WaterBottle_2", s+1.1, side*13.32, 1.0, 0.4)
+	_plant(decoration, "Pot", s+2.36, side*12.18, 1.0, -0.2)
+	for i in 4:
+		_plant(decoration, "Rock_Moss_4", s-2.9 + i*0.71, side*(5.5+i*0.86),0.21,0.56*i)
 	_render_scatter(root, decoration)
 	for i in (3 if index == 0 else 2):
 		var angle := TAU * i / 3.0 + rng.randf_range(0.08, 0.72)
 		var at := s + 2.7 + cos(angle) * 1.52
-		var x := side * 5.6 + sin(angle) * 1.62
+		var x := side * 11.6 + sin(angle) * 1.62
 		var location := plan.point(at, x)
 		MK.part(root, MK.cyl(0.20, 0.23, 1.04, 9), Color("74533a"), location + Vector3.UP * 0.16, Vector3(90, rad_to_deg(angle), 0))
 	for i in 3:
-		var x := side * (4.1 + i * 0.34)
+		var x := side * (10.1 + i * 0.34)
 		var at := plan.point(s - 2.55 + i * 0.31, x) + Vector3.UP * 0.24
 		MK.part(root, MK.box(Vector3(0.51, 0.48, 0.49)), Color("96704c").darkened(i * 0.08), at, Vector3(0, i * 14, 0))
 	var warmth := OmniLight3D.new()

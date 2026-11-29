@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://d3kcuc1wyj68y"
+path="res://.godot/imported/Stuart Bogie - Strut Funk.mp3-db9ef0718c139ae342ef833483127e4a.mp3str"
+
+[deps]
+
+source_file="res://assets/music/Stuart Bogie - Strut Funk.mp3"
+dest_files=["res://.godot/imported/Stuart Bogie - Strut Funk.mp3-db9ef0718c139ae342ef833483127e4a.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4
