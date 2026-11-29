@@ -2,6 +2,20 @@ class_name RouteVehicle extends CharacterBody3D
 
 const TOP_SPEED := 4.65
 const GEAR_LIMITS := {-1: 2.8, 0: 0.0, 1: 4.65, 2: 8.5, 3: 13.0}
+const PARTS := {
+	"hood": ["Капот",Vector3(2.43,0.29,0.78),6.0,Vector3.ZERO,48.0],
+	"wheel_fl": ["Переднє ліве колесо",Vector3(0.40,0.97,0.97),8.0,Vector3.ZERO,66.0],
+	"wheel_fr": ["Переднє праве колесо",Vector3(0.40,0.97,0.97),8.0,Vector3.ZERO,66.0],
+	"wheel_rl": ["Заднє ліве колесо",Vector3(0.40,0.97,0.97),8.0,Vector3.ZERO,66.0],
+	"wheel_rr": ["Заднє праве колесо",Vector3(0.40,0.97,0.97),8.0,Vector3.ZERO,66.0],
+	"door_0": ["Передні ліві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
+	"door_1": ["Передні праві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
+	"door_2": ["Задні ліві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
+	"door_3": ["Задні праві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
+}
+var missing_parts: Array[String] = []
+var _part_meshes := {}
+var _part_damage := {}
 var gear := 1:
 	set(value):
 		gear = value
@@ -49,7 +63,7 @@ func _ready() -> void:
 	var olive := Color("7c8050")
 	var dark := Color("30352b")
 	MK.part(_visual, MK.box(Vector3(2.71, 0.32, 5.0)), olive, Vector3(0, 0.64, 0.56))
-	MK.part(_visual, MK.box(Vector3(2.43, 0.29, 0.78)), olive.lightened(0.10), Vector3(0, 0.98, -1.53))
+	_part_meshes["hood"] = MK.part(_visual,MK.box(PARTS["hood"][1]),olive.lightened(0.10),Vector3(0,0.98,-1.53))
 	MK.part(_visual, MK.box(Vector3(2.62, 0.12, 2.32)), Color("9c9068"), Vector3(0, 2.54, -0.05))
 	_glass = MK.part(_visual, MK.box(Vector3(2.48, 1.22, 0.028)), Color("83b6ad"), Vector3(0, 1.90, -1.13))
 	var glass := StandardMaterial3D.new()
@@ -69,6 +83,8 @@ func _ready() -> void:
 			MK.part(_visual, MK.box(Vector3(0.065, 1.54, 0.065)), dark, Vector3(x, 1.74, z))
 		for z in [-1.29, 2.24]:
 			var wheel := MK.pivot(_visual, Vector3(x, 0.46, z))
+			var part := ("wheel_f" if z < 0.0 else "wheel_r") + ("l" if x < 0.0 else "r")
+			_part_meshes[part] = wheel
 			MK.part(wheel, MK.cyl(0.48, 0.48, 0.36, 14), dark, Vector3.ZERO, Vector3(0, 0, 90))
 			var axle := Vector3(signf(x) * 0.184, 0, 0)
 			MK.part(wheel,MK.cyl(0.23,0.23,0.033,10),Color("67614c"),axle,Vector3(0,0,90))
@@ -122,8 +138,73 @@ func _ready() -> void:
 			hinge.position = Vector3(side * 1.28, 0.93, -1.09 + row * 1.08)
 			MK.part(hinge, MK.box(Vector3(0.08, 0.41, 0.88)), olive, Vector3(0, 0, 0.44))
 			MK.part(hinge, MK.box(Vector3(0.097, 0.055, 0.13)), dark, Vector3(0, 0.13, 0.70))
+			_part_meshes["door_%d" % _door_pivots.size()] = hinge
 			_door_pivots.append(hinge)
 			_door_colliders.append(_bed_box(Vector3(0.08, 0.42, 0.87), hinge.position + Vector3(0, 0, 0.44)))
+
+func damage_parts(strike: Vector3) -> Array[String]:
+	var severity := strike.length()
+	var local_hit := global_basis.inverse() * strike.normalized()
+	var side := "r" if local_hit.x >= 0.0 else "l"
+	var candidates: Dictionary
+	if local_hit.y < -0.55:
+		candidates = {"wheel_fl": 0.77,"wheel_rr": 0.64}
+	elif absf(local_hit.x) > 0.55:
+		var door := 1 if side == "r" else 0
+		candidates = {"door_%d" % door: 1.0,"door_%d" % (door+2): 0.64,"wheel_f"+side: 0.72}
+	elif local_hit.z < 0.0:
+		candidates = {"hood": 1.0,"wheel_f"+side: 0.76}
+	else:
+		candidates = {"wheel_r"+side: 1.0,"door_%d" % (3 if side == "r" else 2): 0.67}
+	var torn: Array[String] = []
+	for id: String in candidates:
+		if id in missing_parts:
+			continue
+		_part_damage[id] = float(_part_damage.get(id,0.0)) + severity*severity*float(candidates[id])
+		if _part_damage[id] >= float(PARTS[id][4]):
+			torn.append(id)
+	return torn
+
+func set_part_missing(id: String, missing: bool) -> void:
+	if missing and id not in missing_parts:
+		missing_parts.append(id)
+	elif not missing:
+		missing_parts.erase(id)
+		_part_damage.erase(id)
+	_part_meshes[id].visible = not missing
+
+func part_mount(id: String) -> Vector3:
+	var source: Node3D = _part_meshes[id]
+	return source.to_global(PARTS[id][3])
+
+func make_loose_part(id: String, authority: bool) -> RigidBody3D:
+	var body := RigidBody3D.new()
+	var data: Array = PARTS[id]
+	body.mass = data[2]
+	body.collision_layer = 2
+	body.collision_mask = 15
+	body.continuous_cd = true
+	body.freeze = not authority
+	body.set_meta("kind","vehicle_part")
+	var source: Node3D = _part_meshes[id]
+	var visual := source.duplicate(0) as Node3D
+	visual.visible = true
+	visual.transform = Transform3D(Basis.IDENTITY,-(data[3] as Vector3))
+	body.add_child(visual)
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = data[1]
+	shape.shape = box
+	body.add_child(shape)
+	return body
+
+func drive_condition() -> float:
+	var tires := 0
+	for id in missing_parts:
+		tires += int(id.begins_with("wheel_"))
+	if tires >= 2:
+		return 0.0
+	return (0.39 if tires == 1 else 1.0) * (0.72 if "hood" in missing_parts else 1.0)
 
 func _dash_label(caption: String, at: Vector3, font: int) -> Label3D:
 	var label := Label3D.new()
@@ -147,12 +228,13 @@ func _bed_box(size: Vector3, at: Vector3) -> CollisionShape3D:
 
 func animate_doors(open_doors: Array, delta: float) -> void:
 	for i in _door_pivots.size():
-		var opened := i in open_doors
+		var missing := ("door_%d" % i) in missing_parts
+		var opened := not missing and i in open_doors
 		var target := (1.2 if i % 2 else -1.2) if opened else 0.0
 		_door_pivots[i].rotation.y = move_toward(_door_pivots[i].rotation.y, target, delta * 9.0)
 		var collision := _door_colliders[i]
-		if collision.disabled != opened:
-			collision.set_deferred("disabled", opened)
+		if collision.disabled != (opened or missing):
+			collision.set_deferred("disabled", opened or missing)
 
 func seat_pose(slot: int) -> Transform3D:
 	return _visual.global_transform * Transform3D(Basis.IDENTITY, SEATS[slot] + cabin_motion)

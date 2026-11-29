@@ -66,6 +66,7 @@ func _run() -> void:
 	await _check_light_camera_and_ground()
 	await _check_detached_ground()
 	await _check_aimed_pickup()
+	await _check_vehicle_repairs()
 	await _check_cargo_and_rescue()
 	var stopped := {}
 	var elapsed := 0.0
@@ -195,7 +196,16 @@ func _check_movement_and_crash() -> void:
 	if journey.rescue.bodies.has(1):
 		var downed: RigidBody3D = journey.rescue.bodies[1]
 		check(downed.linear_velocity.dot(journey.jeep.global_basis.x) > 2.5, "Side impact launched in the wrong direction")
+		host.rotation = Vector3(0.29,0.51,-0.40)
 		journey._revive(0, true)
+		check(host.global_basis.y.dot(Vector3.UP) > 0.9999,"Revival left the walking body tilted like the jeep")
+		host.rotation = Vector3(-0.40,-0.73,0.37)
+		var stunned := journey._hurt(1,10.0,Vector3.ZERO,true)
+		stunned.linear_velocity = Vector3.ZERO
+		journey._stunned[1] = journey._physics_clock-1.0
+		journey._recover_stunned()
+		check(journey.walkers[1] and host.global_basis.y.dot(Vector3.UP) > 0.9999,
+			"Getting up from a ragdoll left the player tilted")
 	await get_tree().physics_frame
 	await _check_camera()
 
@@ -224,6 +234,21 @@ func _check_camera() -> void:
 	for frame in 48:
 		camera.follow(focal, focal, 0, 0, 4.2, false, 0.0, false, true, 1.0 / 60.0)
 	check(not camera.first_person and absf(camera.h_offset) < 0.01, "Open walking view did not recover")
+	var resolution := camera.get_viewport().get_visible_rect().size
+	check(camera.unproject_position(focal).x < resolution.x * 0.44,"The explorer still covers the center reticle")
+	var original_heading := camera.global_basis.z
+	camera.follow(focal,focal,0.75,0.0,4.2,false,0.0,false,true,1.0/60.0)
+	check(original_heading.angle_to(camera.global_basis.z) < 0.30,"The camera snapped through a fast turn")
+	for frame in 42:
+		camera.follow(focal,focal,0.75,0.0,4.2,false,0.0,false,true,1.0/60.0)
+	check(absf(Vector3.BACK.angle_to(camera.global_basis.z)-0.75) < 0.05,"The camera did not settle after turning")
+	camera.camera_aim = true
+	camera.optical_zoom = 4.0
+	for frame in 58:
+		camera.follow(focal,focal,0.75,0.0,4.2,false,0.0,false,true,1.0/60.0)
+	check(camera.first_person and absf(camera.fov-ExpeditionView.lens_fov(4.0)) < 0.15,"The viewfinder did not apply optical zoom")
+	camera.camera_aim = false
+	camera.optical_zoom = 1.0
 	camera.follow(focal, focal, 0, 0, 4.2, true, 0.0, false, false, 1.0 / 60.0)
 	check(camera.first_person, "Cabin did not force first person")
 
@@ -321,6 +346,31 @@ func _check_aimed_pickup() -> void:
 		journey.resources.active[id].queue_free()
 		journey.resources.active.erase(id)
 		journey.resources.specs.erase(id)
+
+func _check_vehicle_repairs() -> void:
+	var jeep := journey.jeep
+	var player: CharacterBody3D = journey._peers[1]
+	jeep.impact = -jeep.global_basis.z*10.0
+	journey._last_part_impact = -1.0
+	journey._crash()
+	check("hood" in jeep.missing_parts and jeep.missing_parts.size() == 2,
+		"A severe frontal crash did not detach the hood and one wheel")
+	check(jeep.drive_condition() < 0.4,"The missing wheel did not reduce driving performance")
+	for id in jeep.missing_parts.duplicate():
+		var key: String = "jeep/"+id
+		var part: RigidBody3D = journey.resources.active.get(key)
+		check(part != null and not part.freeze,"A detached jeep piece was not a movable body")
+		if not part:
+			return
+		player.position = part.position-Vector3.UP*0.7
+		journey.command(1,"carry")
+		check(journey.held.get(1) == key,"Could not pick up the detached piece")
+		player.position = jeep.part_mount(id)+jeep.global_basis.x*0.94
+		journey.command(1,"place")
+		check(id not in jeep.missing_parts and not journey.resources.active.has(key),
+			"The piece did not reattach to its mount")
+	check(is_equal_approx(jeep.drive_condition(),1.0),"Repairs did not restore driving performance")
+	await get_tree().physics_frame
 
 func _check_cargo_and_rescue() -> void:
 	var host: CharacterBody3D = journey._peers[1]
