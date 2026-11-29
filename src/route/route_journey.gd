@@ -36,6 +36,8 @@ var _leave_button: Button
 var _camera: ExpeditionView
 var _capture := preload("res://src/route/expedition_camera.gd").new()
 var _recording := false
+var _zoom_gear := ""
+var _lens_zoom := 1.0
 var _rec_label: Label
 var _voice_label: Label
 var _yaw := 0.0
@@ -48,6 +50,7 @@ var _snapshot_age := 0.0
 var _snapshot_serial := 0
 var _route_audio: Node
 var _last_impact_audio := -1.0
+var _last_part_impact := -1.0
 
 func setup(run_seed: int, loadout := {}) -> void:
 	seed_value = run_seed
@@ -229,6 +232,12 @@ func _update_voice_hud() -> void:
 	_voice_label.text = "\n".join(lines)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and _camera and _camera.camera_aim:
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			var factor := 1.25 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8
+			_lens_zoom = clampf(_lens_zoom*factor,1.0,_zoom_limit(_zoom_gear))
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_yaw -= event.relative.x * 0.003
 		_pitch = clampf(_pitch - event.relative.y * 0.0024, -1.05, 0.47)
@@ -309,6 +318,11 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 			if not on_foot or not held.has(peer):
 				return
 			var id: String = held[peer]
+			if _can_install_part(id,body.position):
+				held.erase(peer)
+				_remove_vehicle_part(id.trim_prefix("jeep/"))
+				_sound_event("metal_hit",body.position,-16.0)
+				return
 			if jeep.loading_spot(body.position) and absf(body.position.y - jeep.position.y) < 2.0:
 				var cargo := _held_item(id)
 				if cargo:
@@ -431,6 +445,10 @@ func _update_seated(peer: int, delta: float) -> void:
 
 func _crash() -> void:
 	var severe := jeep.impact.length()
+	if severe >= 3.0 and _physics_clock - _last_part_impact > 0.22:
+		_last_part_impact = _physics_clock
+		for id in jeep.damage_parts(jeep.impact):
+			_spawn_vehicle_part(id,true)
 	if severe > 1.15 and _physics_clock - _last_impact_audio > 0.20:
 		_last_impact_audio = _physics_clock
 		_sound_event("metal_hit",jeep.position + Vector3.UP * 0.68,clampf(-20.0+severe*2.0,-18.0,-5.0))
@@ -454,6 +472,51 @@ func _crash() -> void:
 		if downed:
 			downed.angular_velocity = launch.cross(Vector3.UP) * 0.65
 
+func _can_install_part(item: String, where: Vector3) -> bool:
+	if not item.begins_with("jeep/") or absf(jeep.speed) > 0.5:
+		return false
+	var id := item.trim_prefix("jeep/")
+	return id in jeep.missing_parts and where.distance_to(jeep.part_mount(id)) <= 2.25
+
+func _spawn_vehicle_part(id: String, authority: bool) -> void:
+	var key := "jeep/" + id
+	if resources.active.has(key):
+		return
+	var body := jeep.make_loose_part(id,authority)
+	resources.add_child(body)
+	var mount := jeep.part_mount(id)
+	var outward := (mount-jeep.position)*Vector3(1,0,1)
+	body.global_transform = Transform3D(jeep.global_basis,mount+outward.normalized()*0.32+Vector3.UP*0.18)
+	resources.active[key] = body
+	jeep.set_part_missing(id,true)
+	if authority:
+		body.linear_velocity = jeep.impact*0.36 + outward.normalized()*2.3 + Vector3.UP*2.0
+		body.angular_velocity = Vector3(2.8,0.9,1.8)
+
+func _remove_vehicle_part(id: String) -> void:
+	var key := "jeep/" + id
+	var body: RigidBody3D = resources.active.get(key)
+	if body:
+		resources.active.erase(key)
+		_object_targets.erase(key)
+		body.queue_free()
+	jeep.set_part_missing(id,false)
+
+func _update_loose_parts() -> void:
+	for id in jeep.missing_parts:
+		var key := "jeep/" + id
+		var item: RigidBody3D = resources.active.get(key)
+		if not item or item.freeze or item.collision_layer == RouteVehicle.CARGO_LAYER:
+			continue
+		var world := item.position
+		var distance := -world.z
+		var off_route := absf(world.x - plan.center_x(distance)) > RoutePlan.WIDTH + 1.0
+		if off_route or world.y < plan.height(distance,world.x-plan.center_x(distance))-7.0 or absf(distance-jeep.progress) > 100:
+			var side := signf(jeep.part_mount(id).x-jeep.position.x)
+			item.position = _walking_point(jeep.to_global(Vector3(2.5*side,0.0,1.2)))+Vector3.UP*0.4
+			item.linear_velocity = Vector3.ZERO
+			item.angular_velocity = Vector3.ZERO
+
 func _drop(peer: int, impulse := Vector3.ZERO) -> void:
 	if not held.has(peer):
 		return
@@ -475,8 +538,9 @@ func _pickable(id: String, player: CharacterBody3D) -> bool:
 	return item != null and item.collision_layer in [2,RouteVehicle.CARGO_LAYER] and item.position.distance_squared_to(player.position+Vector3.UP*0.7) < 3.4*3.4
 
 func _aimed_pickup(player: CharacterBody3D) -> String:
-	var origin := _camera.global_position
-	var ray := PhysicsRayQueryParameters3D.create(origin, origin-_camera.global_basis.z*10.0,63)
+	var center := get_viewport().get_visible_rect().get_center()
+	var origin := _camera.project_ray_origin(center)
+	var ray := PhysicsRayQueryParameters3D.create(origin, origin+_camera.project_ray_normal(center)*10.0,63)
 	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
 	var collider := hit.get("collider") as Node
 	if collider == null:
@@ -542,13 +606,19 @@ func _recover_stunned() -> void:
 		if not body or _physics_clock < float(_stunned[peer]) or body.linear_velocity.length() > 4.0:
 			continue
 		var player: CharacterBody3D = _peers[peer]
-		player.position = _walking_point(body.position)
-		player.velocity = Vector3.ZERO
-		player.set_meta("safe_ground",player.position)
+		_restore_walking_pose(player,_walking_point(body.position))
 		rescue.clear_peer(peer)
 		_release_friend(peer)
 		walkers[peer] = true
 		_stunned.erase(peer)
+
+func _restore_walking_pose(player: CharacterBody3D, at: Vector3) -> void:
+	var forward := -player.global_basis.z
+	var heading := atan2(-forward.x,-forward.z) if Vector2(forward.x,forward.z).length_squared() > 0.001 else 0.0
+	player.global_transform = Transform3D(Basis(Vector3.UP,heading),at)
+	player.velocity = Vector3.ZERO
+	player.set_meta("safe_ground",at)
+	player.reset_physics_interpolation()
 
 func _knock_out(peer: int, force := Vector3.ZERO) -> RigidBody3D:
 	var body: CharacterBody3D = _peers[peer]
@@ -591,9 +661,7 @@ func _revive(station: int, everyone: bool) -> void:
 		rescue.clear_peer(peer)
 		var player: CharacterBody3D = _peers[peer]
 		var s := RouteRescue.checkpoint_s(station) + float(walkers.values().count(true) % 4) * 0.65
-		player.position = _walking_point(plan.point(s, (RouteRescue.CHECKPOINT_SIDE-1.4) * RouteRescue.camp_side(plan, station)))
-		player.set_meta("safe_ground",player.position)
-		player.velocity = Vector3.ZERO
+		_restore_walking_pose(player,_walking_point(plan.point(s,(RouteRescue.CHECKPOINT_SIDE-1.4)*RouteRescue.camp_side(plan,station))))
 		_movement[peer] = ExpeditionMovement.new()
 		health[peer] = MAX_HEALTH
 		_stunned.erase(peer)
@@ -647,6 +715,7 @@ func _physics_process(delta: float) -> void:
 		_stream_ground(jeep.progress)
 		resources.stream(jeep.progress, held)
 		resources.recover(jeep.progress, held)
+		_update_loose_parts()
 		for item in resources.active.values():
 			jeep.update_cargo(item)
 		for friend: RigidBody3D in rescue.bodies.values():
@@ -769,7 +838,7 @@ func _drive(motion: Vector2, delta: float) -> void:
 		match challenge:
 			"ford", "traction": limit = minf(limit, 2.6)
 			"bridge": limit = minf(limit, 3.15)
-	var target_speed := maxf(motion.y, 0.0) * limit * (-1.0 if jeep.gear < 0 else 1.0)
+	var target_speed := maxf(motion.y, 0.0) * limit * jeep.drive_condition() * (-1.0 if jeep.gear < 0 else 1.0)
 	if motion.y < 0.0:
 		target_speed = 0.0
 	var acceleration := (3.9 if jeep.gear <= 1 else 3.2) if motion.y > 0.0 else (8.0 if motion.y < 0.0 else 2.0)
@@ -840,7 +909,7 @@ func _publish() -> void:
 	var states := rescue.snapshot()
 	for peer in Net.players:
 		if peer != 1:
-			_snapshot.rpc_id(peer, seed_value, [jeep.progress, jeep.lateral, jeep.speed, jeep.position.y, driver, finished, jeep.glass_broken, _last_checkpoint, _seat_slots, _seat_steps.keys(), _open_doors(), jeep.rotation.y, jeep.gear, health, failed], poses, walkers, resources.sockets, held, states)
+			_snapshot.rpc_id(peer, seed_value, [jeep.progress, jeep.lateral, jeep.speed, jeep.position.y, driver, finished, jeep.glass_broken, _last_checkpoint, _seat_slots, _seat_steps.keys(), _open_doors(), jeep.rotation.y, jeep.gear, health, failed, jeep.missing_parts], poses, walkers, resources.sockets, held, states)
 			for objects in batches:
 				_object_snapshot.rpc_id(peer, seed_value, _snapshot_serial, objects)
 			for downed in rescue.bodies:
@@ -860,6 +929,12 @@ func _snapshot(token: int, vehicle: Array, poses: Dictionary, seats: Dictionary,
 	jeep.gear = vehicle[12]
 	health = vehicle[13]
 	failed = vehicle[14]
+	var detached: Array = vehicle[15]
+	for part in jeep.missing_parts.duplicate():
+		if part not in detached:
+			_remove_vehicle_part(part)
+	for part in detached:
+		_spawn_vehicle_part(part,false)
 	driver = vehicle[4]
 	finished = vehicle[5]
 	jeep.set_glass_broken(vehicle[6])
@@ -935,9 +1010,21 @@ func _holds_camera(peer: int) -> bool:
 	var kind: String = resources.equipment.get(id,"")
 	return Content.item_behavior(kind) == "camera"
 
+func _zoom_limit(gear: String) -> float:
+	var item_id: String = resources.equipment.get(gear,"")
+	return maxf(1.0,float(Content.definition("item",item_id).get("zoom_max",4.0)))
+
 func _update_camera_recording(peer: int, delta: float) -> void:
-	var active := DisplayServer.get_name() != "headless" and _holds_camera(peer) and not failed and not finished and not rescue.down(peer) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-	_camera.camera_aim = active
+	var gear: String = held.get(peer,"") if _holds_camera(peer) else ""
+	if gear != _zoom_gear:
+		_zoom_gear = gear
+		_lens_zoom = 1.0
+	var available := DisplayServer.get_name() != "headless" and not gear.is_empty() and not failed and not finished and not rescue.down(peer) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var active := available and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var preview := available and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	_camera.camera_aim = active or preview
+	_camera.optical_zoom = _lens_zoom
+	_hud.set_viewfinder(_lens_zoom if _camera.camera_aim else 0.0)
 	if active:
 		if _capture.frames.size() >= _capture.MAX_FRAMES:
 			finish_capture()
@@ -945,7 +1032,6 @@ func _update_camera_recording(peer: int, delta: float) -> void:
 	elif _recording:
 		finish_capture()
 	_rec_label.visible = active
-	_hud.visible = not active
 	_recording = active
 
 func _update_view(delta: float) -> void:
@@ -1014,12 +1100,15 @@ func _update_view(delta: float) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_aimed_item = ""
 	var hints := []
-	var can_aim := on_foot and not failed and not finished and not rescue.down(me) and not _recording and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var can_aim := on_foot and not failed and not finished and not rescue.down(me) and not _camera.camera_aim and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if can_aim:
 		if held.has(me):
 			if _holds_camera(me):
+				hints.append(["ПКМ","Видошукач"])
 				hints.append(["ЛКМ","Запис"])
-			hints.append(["G","У кузов" if jeep.loading_spot(local.position) else "Укласти"])
+			var carried: String = held[me]
+			var placement := "Встановити деталь" if _can_install_part(carried,local.position) else ("У кузов" if jeep.loading_spot(local.position) else "Укласти")
+			hints.append(["G",placement])
 			hints.append(["Q","Кинути"])
 		else:
 			_aimed_item = _aimed_pickup(local)
