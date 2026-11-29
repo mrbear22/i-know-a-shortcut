@@ -57,7 +57,7 @@ func _ready() -> void:
 	v.add_child(UIK.label("Гра через інтернет: хост відкриває UDP-порт %d (або використовуйте Radmin VPN / ZeroTier / Tailscale)." % Net.DEFAULT_PORT, 14, UIK.MUTED))
 	var qb := UIK.button("Вийти", func(): get_tree().quit(), 0)
 	v.add_child(qb)
-	Net.join_failed.connect(func(): set_status("Не вдалося під'єднатися"))
+	Net.join_failed.connect(_on_join_failed)
 
 func _draw_deco(deco: Control) -> void:
 	var s := deco.size
@@ -88,3 +88,6 @@ func _join() -> void:
 	var err: int = get_node("/root/Main").start_join(ip_e.text.strip_edges(), int(port_e.text))
 	if err != OK:
 		set_status("Помилка підключення (%d)" % err)
+
+func _on_join_failed(content_mismatch: bool) -> void:
+	set_status("?????? ??? ??? ??????? ????? ?????????????." if content_mismatch else "?? ??????? ???????????.")

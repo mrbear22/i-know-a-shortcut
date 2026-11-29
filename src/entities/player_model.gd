@@ -25,6 +25,8 @@ var _land := 0.0
 var _prev_anim := 0
 var _lie := 0.0
 var _squash := 0.0
+var _grip_blend := {}
+var _grip_points := {}
 
 func _init(p_look := {}) -> void:
 	look = CosmeticDB.sanitize(p_look)
@@ -56,8 +58,7 @@ func _p(parent: Node3D, mesh: Mesh, col: Color, pos := Vector3.ZERO, rot := Vect
 const GLB := "res://assets/characters/man1.glb"
 const BODY_SCALE := 1.18        # generated bodies read too small next to the jungle props
 const GLB_YAW := PI             # Blender front (-Y) exports to +Z; the game faces -Z
-const HAT_MESH := {"pith": "Hat_pith", "pith_goggles": "Hat_pith", "ranger": "Hat_ranger", "bucket": "Hat_bucket", "cap": "Hat_cap"}
-static var _glb_scenes := {}
+const HAT_MESH := {"pith": "Hat_pith", "pith_goggles": "Hat_pith", "ranger": "Hat_ranger", "bucket": "Hat_bucket", "navy": "Hat_navy", "cap": "Hat_cap"}
 var _skel: Skeleton3D = null
 var _glb: Node3D = null
 var _bones := {}                 # name -> [idx, rest local quat, model-space rest basis]
@@ -77,15 +78,13 @@ static func has_glb() -> bool:
 
 func _glb_path() -> String:
 	var p: String = CosmeticDB.get_def("body", look.get("body", "")).get("glb", GLB)
-	return p if ResourceLoader.exists(p) else GLB
+	return p if Content.has_model(p) else GLB
 
 var _eye_y := 1.3
 
 func _build_glb() -> void:
 	var path := _glb_path()
-	if not _glb_scenes.has(path):
-		_glb_scenes[path] = load(path)
-	_glb = _glb_scenes[path].instantiate()
+	_glb = Content.model(path).instantiate()
 	_glb.set_meta("path", path)
 	_glb.rotation.y = GLB_YAW
 	_glb.scale = Vector3.ONE * BODY_SCALE
@@ -149,6 +148,8 @@ func _show(name: String, on: bool, tint := Color(0, 0, 0, 0), surface := 0) -> v
 		if mat is StandardMaterial3D:
 			var mm: StandardMaterial3D = mat.duplicate()
 			mm.albedo_color = tint
+			mm.roughness = maxf(mm.roughness, 0.86)
+			mm.metallic_specular = minf(mm.metallic_specular, 0.26)
 			m.set_surface_override_material(surface, mm)
 
 func _apply_wardrobe() -> void:
@@ -159,36 +160,65 @@ func _apply_wardrobe() -> void:
 	var gl: Dictionary = CosmeticDB.get_def("glasses", look["glasses"])
 	var skin: Color = CosmeticDB.get_def("skin", look["skin"])["color"]
 	var hat_mesh: String = HAT_MESH.get(hat["style"], "Hat_pith")
-	for h in ["Hat_pith", "Hat_ranger", "Hat_bucket", "Hat_cap"]:
-		_show(h, h == hat_mesh and hat["style"] != "none")   # generated hats are textured: no tint
+	for h in ["Hat_pith", "Hat_ranger", "Hat_bucket", "Hat_navy", "Hat_cap"]:
+		var selected: bool = h == hat_mesh and hat["style"] != "none"
+		_show(h, selected)
+		_show(h + "_buckle", selected)
+	_show("Hat_cap_visor", hat["style"] == "cap")
+	_show("Hat_cap_logo", hat["style"] == "cap")
+	_show("Hat_goggles", hat["style"] == "pith_goggles")
+	_show("Hat_goggles_bridge", hat["style"] == "pith_goggles")
+	var style: String = look["shirt"]
+	var jacket := style in ["raincoat", "hoodie"]
 	_show("Bandana", true, band["color"])
 	_show("Bandana_flap", true, band["color"])
-	_show("Shirt", true, shirt["color"])
-	_show("Shirt_details", true, shirt["color"])
+	_show("Bandana_pattern", look["bandana"] in ["red", "blue", "green"], band["dots"])
+	_show("Bandana_checks", look["bandana"] == "orange")
+	_show("Bandana_skull", look["bandana"] == "skull")
+	_show("Shirt", not jacket, shirt["color"])
+	_show("Shirt_long", jacket, shirt["color"])
+	_show("Shirt_collar", not jacket and style != "yellow", shirt["color"].darkened(0.10))
+	_show("Shirt_cuffs", not jacket, shirt["color"].darkened(0.10))
+	_show("Shirt_placket", not jacket and style != "yellow", shirt["color"].darkened(0.12))
+	_show("Jacket_cuffs", jacket, shirt["trim"])
+	_show("Explorer_under_uniform", false)
+	_show("Explorer_under_long_sleeves", not jacket)
+	_show("Hip_pouches", style in ["khaki", "vest"])
+	_show("Jacket_hood", jacket, shirt["color"])
+	_show("Jacket_zip", jacket, shirt["trim"])
+	_show("Shirt_details", style in ["khaki", "vest", "yellow"], shirt["color"])
+	_show("Shirt_flowers", style == "hawaii")
 	_show("Vest", shirt["vest"], shirt["trim"])
 	_show("Vest_details", shirt["vest"], shirt["trim"])
+	_show("Vest_binding_L", shirt["vest"])
+	_show("Vest_binding_R", shirt["vest"])
 	_show("Shorts", pants["shorts"], pants["color"])
 	_show("Pants", not pants["shorts"], pants["color"])
+	_show("Pants_cargo_pockets", look["pants"] == "khaki_cargo", pants["color"])
 	_show("Boots", true, pants["boots"])
+	_show("Boot_soles", true)
+	_show("Shoe_laces", look["pants"] == "navy_boots")
 	_show("Belt", true)
+	_show("Belt_buckle", true)
 	_show("Glasses_round", gl["style"] == "round", gl.get("color", Color.BLACK))
+	_show("Glasses_round_bridge", gl["style"] == "round")
 	_show("Glasses_sun", gl["style"] == "sun")
+	_show("Glasses_sun_bridge", gl["style"] == "sun")
 	_show("Body", true, skin, 0)
 	# generated base (textured): calm the saturated skin a touch under the jungle grading
 	for base in _glb.find_children("*", "MeshInstance3D", true, false):
-		if not base.mesh:
+		if not base.mesh or not String(base.name) in ["Explorer", "Explorer_under_long_sleeves"]:
 			continue
-		var is_hat := String(base.name).begins_with("Hat_")
 		for i in base.mesh.get_surface_count():
 			var mat: Material = base.mesh.surface_get_material(i)
 			if mat is StandardMaterial3D:
 				var mm: StandardMaterial3D = mat.duplicate()
 				# baked textures read too dark under ACES
-				mm.albedo_color = Color(1.12, 1.1, 1.08) if is_hat else Color(1.32, 1.24, 1.18)
+				mm.albedo_color = Color(1.16, 1.10, 1.05)
 				# the generator bakes a metallic map: skin must be dielectric
 				mm.metallic = 0.0
 				mm.metallic_texture = null
-				mm.roughness = 0.75
+				mm.roughness = 0.88
 				mm.roughness_texture = null
 				base.set_surface_override_material(i, mm)
 
@@ -205,7 +235,9 @@ func _arm(side: String, pivot: Node3D, sign_x: float) -> void:
 	var down := Basis()
 	var r := pivot.rotation
 	if fused:
-		# sculpted arms are glued to the torso: small, safe swings only
+		# Sculpted arms keep their conservative locomotion swing.
+		_pose("forearm." + side, Basis.IDENTITY)
+		_pose("hand." + side, Basis.IDENTITY)
 		_pose("upper_arm." + side, Basis.from_euler(Vector3(clampf(r.x * 0.3, -0.3, 0.3), 0.0, clampf(r.z * 0.12, -0.15, 0.15))))
 		return
 	# the drop from the T-pose is shared by clavicle and shoulder so neither joint bends sharply
@@ -225,6 +257,7 @@ func _arm(side: String, pivot: Node3D, sign_x: float) -> void:
 	# T-pose forearm lies along X: the elbow bends forward around the vertical axis
 	var bend := maxf(_elbow, lerpf(_elbow, 0.95, raised))
 	_pose("forearm." + side, Basis(Vector3.UP, sign_x * bend))
+	_pose("hand." + side, Basis.IDENTITY)
 
 func _apply_skeleton() -> void:
 	if _skel == null:
@@ -247,16 +280,21 @@ func _apply_skeleton() -> void:
 		_pose("thigh." + leg[0], Basis(Vector3.RIGHT, lx))
 		_pose("shin." + leg[0], Basis(Vector3.RIGHT, -kn))
 		_pose("foot." + leg[0], Basis(Vector3.RIGHT, (kn - lx) * (1.0 if _grounded else 0.3)))
-		var hp := _skel.get_bone_global_rest(_skel.find_bone("thigh." + leg[0])).origin
-		var kp := _skel.get_bone_global_rest(_skel.find_bone("shin." + leg[0])).origin
-		var ap := _skel.get_bone_global_rest(_skel.find_bone("foot." + leg[0])).origin
+		var hip_index := _skel.find_bone("thigh." + leg[0])
+		var knee_index := _skel.find_bone("shin." + leg[0])
+		var ankle_index := _skel.find_bone("foot." + leg[0])
+		if mini(hip_index, mini(knee_index, ankle_index)) < 0:
+			continue
+		var hp := _skel.get_bone_global_rest(hip_index).origin
+		var kp := _skel.get_bone_global_rest(knee_index).origin
+		var ap := _skel.get_bone_global_rest(ankle_index).origin
 		var l1 := hp.y - kp.y
 		var l2 := kp.y - ap.y
 		full = l1 + l2
 		reach = maxf(reach, l1 * cos(lx) + l2 * cos(lx - kn))
 	if _bones.has("hips"):
 		var b: Array = _bones["hips"]
-		var dy := (reach - full + _hop) if _grounded else clampf(hips.position.y - HIP_Y, -0.1, 0.1)
+		var dy := (reach - full + _hop) if _grounded else clampf(hips.position.y - HIP_Y, -0.26 if _prev_anim == A.SIT else -0.1, 0.1)
 		_hips_dy = lerpf(_hips_dy, dy, 0.8 if _grounded else 0.2)
 		_skel.set_bone_pose_position(b[0], _skel.get_bone_rest(b[0]).origin + Vector3(0, _hips_dy, 0))
 
@@ -582,3 +620,85 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false) -> vo
 	leg_l.rotation.x = lerpf(leg_l.rotation.x, leg_l_r, k)
 	leg_r.rotation.x = lerpf(leg_r.rotation.x, leg_r_r, k)
 	_apply_skeleton()
+
+## Apply grip targets after the normal locomotion pose. The solve preserves bone lengths.
+func pose_grip(contacts: Dictionary, delta: float) -> void:
+	if not _skel:
+		return
+	for side in [1, -1]:
+		var suffix: String = _right if side > 0 else _left
+		var contact: Array = contacts.get(side, [])
+		var previous: Array = _grip_points.get(side, [])
+		if not contact.is_empty():
+			_grip_points[side] = contact
+		var weight := move_toward(float(_grip_blend.get(side, 0.0)), 0.0 if contact.is_empty() else 1.0, delta * 9.0)
+		_grip_blend[side] = weight
+		if weight > 0.0:
+			_solve_grip_arm(suffix, side, contact if not contact.is_empty() else previous, weight)
+		_pose_digits(suffix, weight * float(_grip_points.get(side, [null, null, 0.0])[2]))
+
+func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -> void:
+	var upper := _skel.find_bone("upper_arm." + suffix)
+	var lower := _skel.find_bone("forearm." + suffix)
+	var hand := _skel.find_bone("hand." + suffix)
+	if mini(upper, mini(lower, hand)) < 0:
+		return
+	_skel.force_update_all_bone_transforms()
+	var shoulder := _skel.get_bone_global_pose(upper)
+	var elbow := _skel.get_bone_global_pose(lower)
+	var wrist := _skel.get_bone_global_pose(hand)
+	var to_skeleton := _skel.global_transform.affine_inverse()
+	var surface_normal: Vector3 = contact[1]
+	var normal := (to_skeleton.basis * surface_normal).normalized()
+	var contact_position: Vector3 = contact[0]
+	var aim := to_skeleton * contact_position + normal * 0.045
+	var upper_length := shoulder.origin.distance_to(elbow.origin)
+	var lower_length := elbow.origin.distance_to(wrist.origin)
+	if minf(upper_length, lower_length) < 0.001:
+		return
+	var toward := aim - shoulder.origin
+	var direction := toward.normalized()
+	if direction.is_zero_approx():
+		return
+	var distance := clampf(toward.length(), absf(upper_length - lower_length) + 0.002, upper_length + lower_length - 0.002)
+	var across := (to_skeleton.basis * (global_basis * Vector3(side * 0.56, -1.0, 0.18))).normalized()
+	var axis := (across - direction * across.dot(direction)).normalized()
+	if axis.is_zero_approx():
+		return
+	var projection := (upper_length * upper_length + distance * distance - lower_length * lower_length) / (2.0 * distance)
+	var bend := sqrt(maxf(0.0, upper_length * upper_length - projection * projection))
+	var joint := shoulder.origin + direction * projection + axis * bend
+	var end := shoulder.origin + direction * distance
+	_aim_bone(upper, shoulder.basis, elbow.origin - shoulder.origin, joint - shoulder.origin, weight)
+	_skel.force_update_all_bone_transforms()
+	var posed_lower := _skel.get_bone_global_pose(lower)
+	var posed_hand := _skel.get_bone_global_pose(hand)
+	_aim_bone(lower, posed_lower.basis, posed_hand.origin - posed_lower.origin, end - posed_lower.origin, weight)
+	_skel.force_update_all_bone_transforms()
+	var palm_axis := (end - joint).normalized()
+	var palm_normal := (normal - palm_axis * normal.dot(palm_axis)).normalized()
+	if not palm_normal.is_zero_approx():
+		_set_bone_basis(hand, Basis(palm_axis.cross(palm_normal), palm_axis, palm_normal), weight)
+
+func _aim_bone(index: int, current: Basis, from: Vector3, to: Vector3, weight: float) -> void:
+	if not from.is_zero_approx() and not to.is_zero_approx():
+		var rotation := Basis(Quaternion(from.normalized(), to.normalized()))
+		_set_bone_basis(index, rotation * current, weight)
+
+func _set_bone_basis(index: int, target: Basis, weight: float) -> void:
+	var parent := _skel.get_bone_parent(index)
+	var parent_basis := Basis.IDENTITY if parent < 0 else _skel.get_bone_global_pose(parent).basis.orthonormalized()
+	var next := (parent_basis.inverse() * target.orthonormalized()).get_rotation_quaternion()
+	_skel.set_bone_pose_rotation(index, _skel.get_bone_pose_rotation(index).slerp(next, weight))
+
+func _pose_digits(suffix: String, curl: float) -> void:
+	for digit in ["index", "middle", "ring", "pinky", "thumb"]:
+		var thumb: bool = digit == "thumb"
+		for segment in range(1, 3 if thumb else 4):
+			var data: Array = _bones.get("%s.%02d.%s" % [digit, segment, suffix], [])
+			if data.is_empty():
+				continue
+			var rest: Quaternion = data[1]
+			var angle: float = curl * (0.43 if thumb else [0.62, 0.78, 0.53][segment - 1])
+			var opposition := curl * (0.19 if suffix == "L" else -0.19) if thumb and segment == 1 else 0.0
+			_skel.set_bone_pose_rotation(data[0], rest * Quaternion.from_euler(Vector3(-angle, opposition, 0.0)))

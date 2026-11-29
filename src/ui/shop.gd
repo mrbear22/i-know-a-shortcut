@@ -3,6 +3,7 @@ extends Control
 
 var list: VBoxContainer
 var money_l: Label
+var notice_label: Label
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -11,6 +12,9 @@ func _ready() -> void:
 	var v: VBoxContainer = m[1]
 	money_l = UIK.label("", 22, UIK.GREEN, true)
 	v.add_child(money_l)
+	notice_label = UIK.label("", 16, UIK.RED)
+	v.add_child(notice_label)
+	Game.notice.connect(func(message): notice_label.text = message)
 	list = UIK.vbox(8)
 	v.add_child(UIK.scroll(list))
 	Game.state_changed.connect(_fill)
@@ -21,9 +25,10 @@ func _fill() -> void:
 		return
 	money_l.text = "Бюджет: %s   ·   Підписники: %d" % [UIK.money(int(Game.state["money"])), int(Game.state["fans"])]
 	for c in list.get_children():
+		list.remove_child(c)
 		c.queue_free()
-	for t in ItemDB.DEFS:
-		var d: Dictionary = ItemDB.DEFS[t]
+	for t in Content.ids("item"):
+		var d: Dictionary = Content.definition("item", t)
 		if not d.get("shop", false):
 			continue
 		var locked := int(Game.state["fans"]) < int(d.get("fans", 0))

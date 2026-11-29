@@ -38,6 +38,19 @@ static func _prop(type: String, n: Node3D) -> Vector3:
 	return box.size * k
 
 static func build(type: String) -> Array:
+	var definition := Content.definition("item", type)
+	var built := _build_template(definition.get("model_template", type))
+	var scene := Content.model(definition.get("glb", ""))
+	if scene:
+		var root: Node3D = built[0]
+		for child in root.get_children():
+			if child.name not in ["Led", "Mount"]:
+				root.remove_child(child)
+				child.queue_free()
+		root.add_child(scene.instantiate())
+	return built
+
+static func _build_template(type: String) -> Array:
 	var n := Node3D.new()
 	var size := Vector3(0.3, 0.3, 0.3)
 	if PROP_GLB.has(type) and ResourceLoader.exists(PROP_GLB[type]):

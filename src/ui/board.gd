@@ -1,5 +1,5 @@
 extends Control
-## Expedition board: pick a contract (a situation to provoke and film), gear, depart.
+## Team preparation: select a contract and reserve equipment.
 
 var left: VBoxContainer
 var right: VBoxContainer
@@ -28,9 +28,6 @@ func _ready() -> void:
 	h.add_child(ls)
 	right = UIK.vbox(6)
 	h.add_child(UIK.scroll(right))
-	var go := UIK.button("🚙  ВИРУШИТИ В ДЖУНГЛІ", func(): Game.request("depart"), 0)
-	go.custom_minimum_size = Vector2(0, 56)
-	v.add_child(go)
 	Game.state_changed.connect(_fill)
 	_fill()
 
@@ -45,13 +42,15 @@ func _fill() -> void:
 	if not is_inside_tree():
 		return
 	for c in left.get_children():
+		left.remove_child(c)
 		c.queue_free()
 	for c in right.get_children():
+		right.remove_child(c)
 		c.queue_free()
 	left.add_child(UIK.label("Контракти", 24, UIK.INK, true))
 	left.add_child(UIK.label("Ситуацію треба спровокувати й зняти. Як — вирішуєте ви.", 14, UIK.MUTED))
 	for id in Game.state.get("offers", []):
-		var d: Dictionary = ContractDB.DEFS[id]
+		var d: Dictionary = Content.definition("contract", id)
 		var sel: bool = Game.state["contract"] == id
 		var card := UIK.card(Color("e7f2d8") if sel else UIK.PAPER)
 		var cv := UIK.vbox(4)
@@ -70,7 +69,7 @@ func _fill() -> void:
 	right.add_child(UIK.label("Камери їдуть із вставленими касетами (довгі — першими).", 14, UIK.MUTED))
 	var owned: Dictionary = Game.state["owned"]
 	for t in owned:
-		if int(owned[t]) <= 0:
+		if int(owned[t]) <= 0 or not ItemDB.is_gear(t):
 			continue
 		var n := int(Game.state["loadout"].get(t, 0))
 		var row := UIK.hbox(8)

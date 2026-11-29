@@ -46,7 +46,7 @@ const DEFS := {
 
 static func available(fans: int) -> Array:
 	var out := []
-	for id in DEFS:
-		if fans >= int(DEFS[id]["req_fans"]):
+	for id in Content.ids("contract"):
+		if fans >= int(Content.definition("contract", id)["req_fans"]):
 			out.append(id)
 	return out

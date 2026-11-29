@@ -1,22 +1,22 @@
 extends Node
-## Connection management (ENet listen-server). The host is authoritative for the world:
-## animals, physics items, footage and economy. Each client owns its character.
+## ENet session membership, protocol compatibility and profile snapshots.
 
+signal peer_registered(peer: int)
 signal players_changed
 signal joined
-signal join_failed
+signal join_failed(content_mismatch: bool)
 signal disconnected
 
 const DEFAULT_PORT := 24680
 const MAX_PLAYERS := 6
+const PROTOCOL_VERSION := 5
 
 var players := {}   # peer_id -> {name, look}
 
 func _ready() -> void:
-	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected)
-	multiplayer.connection_failed.connect(func(): _reset(); join_failed.emit())
+	multiplayer.connection_failed.connect(func(): _reset(); join_failed.emit(false))
 	multiplayer.server_disconnected.connect(func(): _reset(); disconnected.emit())
 
 func host(port := DEFAULT_PORT) -> int:
@@ -59,11 +59,7 @@ func pname(peer: int) -> String:
 	return str(players.get(peer, {}).get("name", "Хтось"))
 
 func _on_connected() -> void:
-	_register.rpc_id(1, Profile.info())
-	joined.emit()
-
-func _on_peer_connected(_id: int) -> void:
-	pass
+	_register.rpc_id(1, Profile.info(), Content.fingerprint(), PROTOCOL_VERSION)
 
 func _on_peer_disconnected(id: int) -> void:
 	if not is_server():
@@ -71,17 +67,23 @@ func _on_peer_disconnected(id: int) -> void:
 	players.erase(id)
 	_sync_players.rpc(players)
 	players_changed.emit()
-	get_node("/root/Main").on_peer_left(id)
 
 @rpc("any_peer", "reliable")
-func _register(info: Dictionary) -> void:
+func _register(info: Dictionary, fingerprint: String, protocol: int) -> void:
 	if not is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
-	players[id] = {"name": str(info.get("name", "?")).left(24), "look": CosmeticDB.sanitize(info.get("look", {}))}
+	if players.has(id):
+		return
+	if protocol != PROTOCOL_VERSION or fingerprint != Content.fingerprint():
+		_registration_rejected.rpc_id(id)
+		return
+	players[id] = {"name": str(info.get("name", "?")).left(24), "look": _clean_look(info.get("look", {}))}
 	_sync_players.rpc(players)
 	players_changed.emit()
-	get_node("/root/Main").on_peer_registered(id)
+	Game.send_snapshot(id)
+	_registration_accepted.rpc_id(id)
+	peer_registered.emit(id)
 
 @rpc("authority", "reliable")
 func _sync_players(p: Dictionary) -> void:
@@ -105,6 +107,19 @@ func _update_info(info: Dictionary) -> void:
 func _update_info_server(id: int, info: Dictionary) -> void:
 	if not players.has(id):
 		return
-	players[id] = {"name": str(info.get("name", "?")).left(24), "look": CosmeticDB.sanitize(info.get("look", {}))}
+	players[id] = {"name": str(info.get("name", "?")).left(24), "look": _clean_look(info.get("look", {}))}
 	_sync_players.rpc(players)
 	players_changed.emit()
+
+@rpc("authority", "reliable")
+func _registration_accepted() -> void:
+	joined.emit()
+
+@rpc("authority", "reliable")
+func _registration_rejected() -> void:
+	push_warning("Host uses a different content catalog or schema")
+	leave()
+	join_failed.emit(true)
+
+func _clean_look(value: Variant) -> Dictionary:
+	return CosmeticDB.sanitize(value if value is Dictionary else {})

@@ -51,6 +51,7 @@ func _process(delta: float) -> void:
 
 func _fill() -> void:
 	for c in opts.get_children():
+		opts.remove_child(c)
 		c.queue_free()
 	# generated characters carry their own clothes for now: only the character choice applies
 	var slots: Array = ["body", "hat"] if PlayerModel.has_glb() else CosmeticDB.SLOTS.filter(func(x): return x != "body")
@@ -59,8 +60,8 @@ func _fill() -> void:
 		var flow := HFlowContainer.new()
 		flow.add_theme_constant_override("h_separation", 8)
 		flow.add_theme_constant_override("v_separation", 8)
-		for id in CosmeticDB.DEFS[slot]:
-			var d: Dictionary = CosmeticDB.DEFS[slot][id]
+		for id in CosmeticDB.ids(slot):
+			var d: Dictionary = CosmeticDB.get_def(slot, id)
 			var locked := int(Game.state.get("fans", 0)) < int(d.get("fans", 0))
 			var sel: bool = Profile.look.get(slot, "") == id
 			var b := UIK.button(("✔ " if sel else "") + d["name"] + ("  🔒%d" % int(d["fans"]) if locked else ""), func(): _pick(slot, id))

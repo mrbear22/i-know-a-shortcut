@@ -10,12 +10,15 @@ const DEFS := {
 		"man1": {"name": "Пухкий блондин", "glb": "res://assets/characters/man1.glb", "fans": 0, "clavicle": true},
 		"man3": {"name": "Брюнет", "glb": "res://assets/characters/man3.glb", "fans": 0},
 		"man4": {"name": "Кучерявий", "glb": "res://assets/characters/man4.glb", "fans": 0},
+		"man5": {"name": "Високий дослідник", "glb": "res://assets/characters/man5.glb", "capsule_height": 2.02, "fans": 0},
 	},
 	"hat": {
 		"none": {"name": "Без капелюха", "style": "none", "color": Color("dcc58c"), "band": Color("6b4a2b"), "fans": 0},
 		"pith": {"name": "Пробковий шолом", "style": "pith", "color": Color("dcc58c"), "band": Color("6b4a2b"), "fans": 0},
 		"ranger": {"name": "Капелюх рейнджера", "style": "ranger", "color": Color("8a5a3b"), "band": Color("3d2a1c"), "fans": 0},
 		"bucket": {"name": "Панама", "style": "bucket", "color": Color("6e7d45"), "band": Color("4d5a2e"), "fans": 0},
+		"pith_goggles": {"name": "Корковий шолом з окулярами", "style": "pith_goggles", "color": Color("dcc58c"), "band": Color("6b4a2b"), "fans": 0},
+		"navy": {"name": "Темно-синя панама", "style": "navy", "color": Color("494f65"), "band": Color("363947"), "fans": 0},
 		"cap": {"name": "Кепка «Ялинка»", "style": "cap", "color": Color("d9393b"), "band": Color("f4f0e6"), "fans": 0},
 	},
 	"bandana": {
@@ -55,15 +58,17 @@ const DEFS := {
 
 const DEFAULT_LOOK := {"body": "man1", "hat": "pith", "bandana": "red", "shirt": "khaki", "pants": "green_shorts", "glasses": "none", "skin": "s0"}
 
+static func ids(slot: String) -> Array:
+	return Content.ids(slot)
+
 static func get_def(slot: String, id: String) -> Dictionary:
-	var d: Dictionary = DEFS.get(slot, {})
-	if d.has(id):
-		return d[id]
-	return d.get(DEFAULT_LOOK.get(slot, ""), {})
+	var value := Content.definition(slot, id)
+	return value if not value.is_empty() else Content.definition(slot, DEFAULT_LOOK.get(slot, ""))
 
 static func sanitize(look: Dictionary) -> Dictionary:
 	var out := DEFAULT_LOOK.duplicate()
-	for s in SLOTS:
-		if look.has(s) and DEFS[s].has(look[s]):
-			out[s] = look[s]
+	for slot in SLOTS:
+		var id = look.get(slot)
+		if id is String and not Content.definition(slot, id).is_empty():
+			out[slot] = id
 	return out

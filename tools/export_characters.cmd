@@ -1,5 +1,5 @@
 @echo off
-rem Re-export the three characters (with hats) from Blender into the game.
+rem Re-export the four characters (with hats) from Blender into the game.
 rem Set BLENDER to your blender.exe if it is not in one of the usual places.
 cd /d "%~dp0.."
 if not defined BLENDER for %%p in (
@@ -12,7 +12,7 @@ if not defined BLENDER (
   pause
   exit /b 1
 )
-for %%i in (1 3 4) do (
+for %%i in (1 3 4 5) do (
   "%BLENDER%" -b art\characters\man%%i_hats.blend -P tools\blender\export_glb.py -- assets\characters\man%%i.glb
 )
 echo.

@@ -24,7 +24,10 @@ const DEFS := {
 
 ## Items that are gear (kept in team storage and lost if abandoned in the jungle).
 static func is_gear(t: String) -> bool:
-	return DEFS.get(t, {}).get("shop", false)
+	return Content.definition("item", t).get("shop", false)
 
 static func iname(t: String) -> String:
-	return DEFS.get(t, {}).get("name", t)
+	return Content.definition("item", t).get("name", t)
+
+static func behavior(id: String) -> String:
+	return Content.item_behavior(id)

@@ -14,11 +14,11 @@ general/text_to_speech=true
 
 [autoload]
 
+Content="*res://src/content/catalog.gd"
 Profile="*res://src/core/profile.gd"
 Sfx="*res://src/core/sfx.gd"
 Net="*res://src/core/net.gd"
 Game="*res://src/core/game.gd"
-Sync="*res://src/core/sync.gd"
 
 [display]
 

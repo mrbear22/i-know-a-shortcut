@@ -1,0 +1,119 @@
+class_name RouteRagdoll extends Node3D
+## Jointed physical proxy for an existing PlayerModel. The root remains the rescue/cargo handle.
+
+const LINKS := [
+	["chest", "hips", "head", 0.23, 10.0, 0.34],
+	["head", "chest", "", 0.19, 5.0, 0.55],
+	["upper_arm.L", "chest", "forearm.L", 0.10, 2.0, 1.12],
+	["forearm.L", "upper_arm.L", "hand.L", 0.085, 1.6, 0.93],
+	["hand.L", "forearm.L", "", 0.075, 0.65, 0.57],
+	["upper_arm.R", "chest", "forearm.R", 0.10, 2.0, 1.12],
+	["forearm.R", "upper_arm.R", "hand.R", 0.085, 1.6, 0.93],
+	["hand.R", "forearm.R", "", 0.075, 0.65, 0.57],
+	["thigh.L", "hips", "shin.L", 0.12, 3.5, 0.88],
+	["shin.L", "thigh.L", "foot.L", 0.091, 2.4, 0.78],
+	["foot.L", "shin.L", "", 0.094, 0.9, 0.64],
+	["thigh.R", "hips", "shin.R", 0.12, 3.5, 0.88],
+	["shin.R", "thigh.R", "foot.R", 0.091, 2.4, 0.78],
+	["foot.R", "shin.R", "", 0.094, 0.9, 0.64],
+]
+var _root: RigidBody3D
+var _model: PlayerModel
+var _skeleton: Skeleton3D
+var _segments := {}
+var _bindings: Array = []
+var _targets: Array = []
+var _authority := true
+
+func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
+	_root = root_body
+	_model = model
+	_skeleton = model._skel
+	_authority = authority
+	if not _skeleton:
+		return
+	_skeleton.force_update_all_bone_transforms()
+	var frame := _skeleton.global_transform
+	var hips := _skeleton.find_bone("hips")
+	_segments["hips"] = root_body
+	_bindings.append([hips, root_body, root_body.global_transform.affine_inverse() * frame * _skeleton.get_bone_global_pose(hips)])
+	root_body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+	for spec in LINKS:
+		var bone := _skeleton.find_bone(spec[0])
+		var parent: RigidBody3D = _segments.get(spec[1])
+		if bone < 0 or not parent:
+			continue
+		var start := frame * _skeleton.get_bone_global_pose(bone)
+		var next := _skeleton.find_bone(spec[2]) if not String(spec[2]).is_empty() else -1
+		var end := (frame * _skeleton.get_bone_global_pose(next)).origin if next >= 0 else start.origin + start.basis.y.normalized() * float(spec[3]) * 1.22
+		var direction := (end - start.origin).normalized()
+		var binormal := start.basis.z.normalized()
+		if absf(direction.dot(binormal)) > 0.99:
+			binormal = start.basis.x.normalized()
+		var right := direction.cross(binormal).normalized()
+		var basis := Basis(right, direction, right.cross(direction).normalized())
+		var part := RigidBody3D.new()
+		part.top_level = true
+		part.mass = spec[4]
+		part.collision_layer = 32
+		part.collision_mask = 23
+		part.continuous_cd = true
+		part.linear_damp = 0.15
+		part.angular_damp = 1.25
+		part.freeze = not authority
+		var shape := CollisionShape3D.new()
+		var capsule := CapsuleShape3D.new()
+		capsule.radius = float(spec[3])
+		capsule.height = maxf(capsule.radius * 2.0, end.distance_to(start.origin) + capsule.radius * 0.60)
+		shape.shape = capsule
+		part.add_child(shape)
+		add_child(part)
+		part.global_transform = Transform3D(basis, start.origin.lerp(end, 0.5))
+		part.add_collision_exception_with(root_body)
+		_segments[spec[0]] = part
+		_bindings.append([bone, part, part.global_transform.affine_inverse() * start])
+		if authority:
+			var joint := ConeTwistJoint3D.new()
+			joint.top_level = true
+			joint.exclude_nodes_from_collision = true
+			add_child(joint)
+			joint.global_transform = Transform3D(Basis(direction, -right, basis.z), start.origin)
+			joint.node_a = joint.get_path_to(parent)
+			joint.node_b = joint.get_path_to(part)
+			joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, float(spec[5]))
+			joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, 0.43 if spec[0] in ["head", "chest"] else 0.62)
+	if DisplayServer.get_name() == "headless":
+		_model.hide()
+
+func _process(delta: float) -> void:
+	if not _skeleton:
+		return
+	var to_skeleton := _skeleton.global_transform.affine_inverse()
+	for i in _bindings.size():
+		var binding: Array = _bindings[i]
+		var part: RigidBody3D = binding[1]
+		if not _authority and i > 0 and i - 1 < _targets.size():
+			var target: Transform3D = _targets[i - 1]
+			part.global_transform = target if part.global_position.distance_to(target.origin) > 3.0 else part.global_transform.interpolate_with(target, 1.0 - exp(-delta * 18.0))
+		var pose: Transform3D = to_skeleton * part.global_transform * binding[2]
+		_skeleton.set_bone_global_pose_override(binding[0], pose, 1.0, true)
+
+func launch(velocity: Vector3) -> void:
+	for i in range(1, _bindings.size()):
+		var part: RigidBody3D = _bindings[i][1]
+		part.linear_velocity = velocity
+
+func move_with_root(old: Transform3D, current: Transform3D) -> void:
+	var shift := current * old.affine_inverse()
+	for i in range(1, _bindings.size()):
+		var part: RigidBody3D = _bindings[i][1]
+		part.global_transform = shift * part.global_transform
+
+func poses() -> Array:
+	var data := []
+	for i in range(1, _bindings.size()):
+		data.append(_bindings[i][1].global_transform)
+	return data
+
+func receive(data: Array) -> void:
+	_targets = data
