@@ -13,6 +13,11 @@ var driver := 0
 const MAX_HEALTH := 160.0
 var finished := false
 var failed := false
+## Seconds after a failed or finished route before the crew is sent back to camp.
+const RETURN_DELAY := 8.0
+var _over_for := 0.0
+## Camps activated on this route (station index -> true); the start camp is not counted.
+var _camps := {}
 var health := {}
 var _stunned := {}
 const FIELD_RESCUE_TIME := 3.72
@@ -194,7 +199,12 @@ func _build_hud() -> void:
 	menu.add_child(title)
 	menu.add_child(UIK.button("Продовжити", _toggle_pointer, 320))
 	menu.add_child(UIK.button("Налаштування", func(): get_parent().open_panel(preload("res://src/ui/settings_panel.gd").new()), 320))
-	menu.add_child(UIK.button("Повернутися до табору", func(): get_parent().end_journey(), 320))
+	if Net.is_server():
+		var back := UIK.button("Повернутися до табору", func(): get_parent().end_journey(), 320)
+		back.tooltip_text = "Завершує маршрут для всієї команди."
+		menu.add_child(back)
+	else:
+		menu.add_child(UIK.button("Вийти в головне меню", func(): get_parent().quit_to_menu(), 320))
 	_voice_box = UIK.vbox(4)
 	_voice_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	_voice_box.grow_vertical = Control.GROW_DIRECTION_END
@@ -933,6 +943,8 @@ func _revive(station: int, everyone: bool) -> void:
 		var s := RouteRescue.checkpoint_s(station) + float(walkers.values().count(true) % 4) * 0.65
 		_revive_at(peer,_walking_point(plan.point(s,(RouteRescue.CHECKPOINT_SIDE-1.4)*RouteRescue.camp_side(plan,station))),MAX_HEALTH)
 	_last_checkpoint = station
+	if station > 0:
+		_camps[station] = true
 
 func _local_controls() -> Vector2:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -964,6 +976,19 @@ func _stream_ground(progress: float) -> void:
 	var local: CharacterBody3D = _peers.get(Net.my_id())
 	var view_at := -local.position.z if local and walkers.get(Net.my_id(),false) else progress
 	terrain.stream(progress,occupied,view_at)
+
+## Route results for the camp task board; the host's view is the authoritative one.
+func report() -> Dictionary:
+	var intact := not failed and rescue.lost.is_empty()
+	for peer in _peers:
+		if float(health.get(peer, MAX_HEALTH)) <= 0.0:
+			intact = false
+	return {
+		"finish": finished,
+		"distance": jeep.progress if jeep else 0.0,
+		"camps": _camps.size(),
+		"intact": intact,
+	}
 
 func _physics_process(delta: float) -> void:
 	if not plan or not Net.online():
@@ -1467,7 +1492,12 @@ func _update_view(delta: float) -> void:
 		elif _slaps.has(peer):
 			grip = _slap_grip(peer)
 		model.pose_grip(grip, delta)
+	_over_for = _over_for + delta if failed or finished else 0.0
 	_progress_label.text = "Експедицію провалено" if failed else ("Ви дісталися цивілізації" if finished else "")
+	if failed or finished:
+		_progress_label.text += " · повернення до табору за %d с" % ceili(maxf(0.0, RETURN_DELAY - _over_for))
+		if Net.is_server() and _over_for >= RETURN_DELAY:
+			get_parent().end_journey.call_deferred()
 	# the Esc menu has its own way back; this one is for a failed or finished route
 	_leave_button.visible = (failed or finished) and not _pause_menu.visible
 	if failed or finished:

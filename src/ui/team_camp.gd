@@ -1,15 +1,8 @@
 extends SubViewportContainer
 
-const Clips := preload("res://src/route/expedition_camera.gd")
-var _screen: StandardMaterial3D
-var _screen_texture: ImageTexture
-var _frames: Array = []
-var _speaker: AudioStreamPlayer
-var _audio_title: Label3D
-var _index := -1
-var _cursor := -1
-var _time := 0.0
+## Main menu backdrop: a fixed view of the camp with the TV playing expedition recordings.
 var _assets: RouteTerrain
+var _tv: ClipScreen
 
 func _ready() -> void:
 	stretch = true
@@ -74,30 +67,9 @@ func _ready() -> void:
 		var at := Vector3(cos(angle)*(8.0+ring),0.0,sin(angle)*(7.0+ring)-3.7)
 		if at.z < 3.2:
 			_prop(camp,"Bush_2" if i%2 else "Plant_5",at,1.1+ring*0.32,angle)
-	MK.part(camp,MK.box(Vector3(2.65,0.14,0.9)),Color("725336"),Vector3(0.13,0.69,-0.25))
-	for x in [-0.93,1.19]:
-		MK.part(camp,MK.box(Vector3(0.20,0.68,0.72)),Color("514230"),Vector3(x,0.30,-0.25))
-	MK.part(camp,MK.box(Vector3(2.35,1.43,0.34)),Color("242823"),Vector3(0.1,1.48,-0.23))
-	var picture := MK.part(camp,MK.box(Vector3(2.06,1.15,0.014)),Color.BLACK,Vector3(0.1,1.50,-0.05))
-	var quad := QuadMesh.new()
-	quad.size = Vector2(2.06,1.15)
-	picture.mesh = quad
-	_screen = StandardMaterial3D.new()
-	_screen.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_screen.albedo_color = Color("263d34")
-	picture.material_override = _screen
-	_audio_title = Label3D.new()
-	_audio_title.text = "ЗАПИС МІКРОФОНА"
-	_audio_title.font_size = 23
-	_audio_title.pixel_size = 0.0028
-	_audio_title.position = Vector3(0.10,1.50,-0.03)
-	_audio_title.hide()
-	camp.add_child(_audio_title)
-	_speaker = AudioStreamPlayer.new()
-	_speaker.volume_db = -3.0
-	add_child(_speaker)
-	visibility_changed.connect(_sync_audio)
-	next_clip()
+	_tv = ClipScreen.new()
+	_tv.position = Vector3(0.1, 0.0, -0.23)
+	camp.add_child(_tv)
 
 func _prop(camp: Node3D, model_id: String, at: Vector3, size: float, yaw: float) -> void:
 	var root := Node3D.new()
@@ -112,50 +84,13 @@ func _prop(camp: Node3D, model_id: String, at: Vector3, size: float, yaw: float)
 		mesh.transform = part[1]
 
 func next_clip() -> void:
-	var paths := Clips.latest()
-	if paths.is_empty():
-		return
-	_index = (_index+1) % paths.size()
-	var clip := Clips.load_clip(paths[_index])
-	_frames = clip.get("frames",[])
-	_speaker.stop()
-	_speaker.stream = Clips.audio_stream(clip.get("audio",PackedByteArray()))
-	_audio_title.visible = clip.get("sound_only",false)
-	if _audio_title.visible:
-		_screen.albedo_texture = null
-		_screen.albedo_color = Color("263d34")
-	elif _screen_texture != null:
-		_screen.albedo_texture = _screen_texture
-		_screen.albedo_color = Color.WHITE
-	_sync_audio()
-	_cursor = -1
-	_time = 0.0
+	if _tv:
+		_tv.next_clip()
 
-func _sync_audio() -> void:
-	if is_visible_in_tree() and _speaker.stream:
-		if not _speaker.playing:
-			_speaker.play()
-	else:
-		_speaker.stop()
+func refresh() -> void:
+	if _tv:
+		_tv.refresh()
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		next_clip()
-
-func _process(delta: float) -> void:
-	if _frames.is_empty() or not is_visible_in_tree():
-		return
-	_time += delta
-	var clock := _speaker.get_playback_position() if _speaker.playing else _time
-	var frame := int(clock * Clips.FRAME_RATE) % _frames.size()
-	if frame == _cursor:
-		return
-	_cursor = frame
-	var image := Image.new()
-	if image.load_jpg_from_buffer(_frames[frame]) == OK:
-		if _screen_texture == null or Vector2i(_screen_texture.get_size()) != image.get_size():
-			_screen_texture = ImageTexture.create_from_image(image)
-			_screen.albedo_texture = _screen_texture
-			_screen.albedo_color = Color.WHITE
-		else:
-			_screen_texture.update(image)

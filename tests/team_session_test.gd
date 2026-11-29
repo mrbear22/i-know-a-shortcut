@@ -22,8 +22,27 @@ func _run() -> void:
 			get_tree().quit(1)
 			return
 		await Net.joined
-		main.open_panel(load("res://src/ui/board.gd").new())
-		main.open_panel(load("res://src/ui/wardrobe.gd").new())
+		await get_tree().process_frame
+		if not is_instance_valid(main.lobby) or main.lobby.walker(Net.my_id()) == null or main.lobby.walker(1) == null:
+			push_error("Client did not arrive in the camp lobby with the host")
+			get_tree().quit(1)
+			return
+		for panel in ["board", "gear", "mirror", "shop", "tv"]:
+			main.lobby.interact(panel)
+			await get_tree().process_frame
+		main.close_panel()
+		var me: CharacterBody3D = main.lobby.walker(Net.my_id())
+		for i in 60:
+			main.lobby.walk(me, Vector3(0, 0, -1), false, 1.0 / 60.0)
+			await get_tree().physics_frame
+		var offers: Array = Game.state["offers"]
+		var pick: String = offers[offers.size() - 1]
+		Game.request("contract", [pick])
+		await Game.state_changed
+		if Game.state["contract"] != pick:
+			push_error("Task choice was not replicated")
+			get_tree().quit(1)
+			return
 		await get_tree().process_frame
 		await get_tree().process_frame
 		var previous: int = Game.state["owned"].get("tape_std", 0)
@@ -53,10 +72,26 @@ func _run() -> void:
 			get_tree().quit(1)
 			return
 		var start := int(Game.state["money"])
+		var friend_id: int = await Net.peer_registered
+		await get_tree().process_frame
+		var spawn: Vector3 = main.lobby.walker(friend_id).position if main.lobby.walker(friend_id) else Vector3.ZERO
+		# the client leaves early, so follow its walker while it is in camp
+		var walked := {"m": 0.0}  # lambdas capture locals by value
+		var watch := func():
+			var w = main.lobby.walker(friend_id) if is_instance_valid(main.lobby) else null
+			if w:
+				walked["m"] = maxf(walked["m"], w.position.distance_to(spawn))
+		get_tree().process_frame.connect(watch)
 		var voice := {}
 		Voice.packet_received.connect(func(peer): voice[peer] = voice.get(peer, 0) + 1)
 		Voice.speaking_changed.connect(func(peer, on): if on: voice["speaking"] = peer)
 		await get_tree().create_timer(7).timeout
+		get_tree().process_frame.disconnect(watch)
+		if walked["m"] < 1.0:
+			push_error("Host did not see the client walk in the camp (%.2f m)" % walked["m"])
+			get_tree().quit(1)
+			return
+		print("Host saw the client walk %.1f m in the camp" % walked["m"])
 		var talker: int = voice.get("speaking", 0)
 		if talker <= 1 or voice.get(talker, 0) < 10:
 			push_error("Host did not receive the client's voice: %s" % voice)
