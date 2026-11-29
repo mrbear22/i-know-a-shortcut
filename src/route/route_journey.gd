@@ -31,7 +31,7 @@ var _leave_button: Button
 var _pause_menu: Control
 var _camera: ExpeditionView
 var _stamina_bar: ProgressBar
-var _voice_label: Label
+var _voice_box: VBoxContainer
 var _yaw := 0.0
 var _pitch := -0.20
 var _camera_is_seated := false
@@ -160,15 +160,12 @@ func _build_hud() -> void:
 	menu.add_child(UIK.button("Налаштування", func(): get_parent().open_panel(preload("res://src/ui/settings_panel.gd").new()), 320))
 	_leave_button = UIK.button("Завершити маршрут", func(): get_parent().end_journey(), 320)
 	menu.add_child(_leave_button)
-	_voice_label = UIK.label("", 18, Color.WHITE)
-	_voice_label.add_theme_color_override("font_shadow_color", Color.BLACK)
-	_voice_label.add_theme_constant_override("shadow_offset_x", 2)
-	_voice_label.add_theme_constant_override("shadow_offset_y", 2)
-	_voice_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	_voice_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_voice_label.offset_left = 25
-	_voice_label.offset_bottom = -23
-	layer.add_child(_voice_label)
+	_voice_box = UIK.vbox(4)
+	_voice_box.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_voice_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_voice_box.offset_left = 25
+	_voice_box.offset_bottom = -23
+	layer.add_child(_voice_box)
 	Voice.speaking_changed.connect(_on_voice_speaking)
 	Voice.settings_changed.connect(_update_voice_hud)
 	_update_voice_hud()
@@ -224,15 +221,27 @@ func _on_voice_speaking(_peer: int, _speaking: bool) -> void:
 	_update_voice_hud()
 
 func _update_voice_hud() -> void:
-	var lines := PackedStringArray()
+	for row in _voice_box.get_children():
+		row.queue_free()
 	for peer in Net.players:
 		if Voice.is_speaking(peer):
-			lines.append("🎙 " + Net.pname(peer))
+			_voice_row(Net.pname(peer), Color("9be37f"))
 	if Voice.settings["mic_muted"]:
-		lines.append("Мікрофон вимкнено")
+		_voice_row("Мікрофон вимкнено", Color("ff8a7a"), true)
 	elif Voice.settings["mode"] == "ptt" and not Voice.transmitting:
-		lines.append("V — говорити")
-	_voice_label.text = "\n".join(lines)
+		_voice_row("V — говорити", Color("cfcfcf"))
+
+func _voice_row(text: String, tint: Color, crossed := false) -> void:
+	var row := UIK.hbox(8)
+	var icon := MicIcon.new(20.0, tint, Color(0, 0, 0, 0.85))
+	icon.crossed = crossed
+	row.add_child(icon)
+	var label := UIK.label(text, 18, Color.WHITE)
+	label.add_theme_color_override("font_shadow_color", Color.BLACK)
+	label.add_theme_constant_override("shadow_offset_x", 2)
+	label.add_theme_constant_override("shadow_offset_y", 2)
+	row.add_child(label)
+	_voice_box.add_child(row)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
