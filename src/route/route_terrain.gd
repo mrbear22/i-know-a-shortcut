@@ -5,6 +5,7 @@ const CHUNKS := 40
 const HORIZON_CHUNKS := 4
 const SCATTER_CELL := 18.0
 const GRASS_RANGE := 73.0
+const TREE_MODELS := ["CommonTree_2", "CommonTree_4", "PalmTree_1", "PalmTree_3", "Willow_2"]
 const HORIZON_COLUMNS := [36.0, 42.0, 51.0, 64.0, 82.0, 109.0, 143.0, 180.0, 225.0, 285.0]
 const SECTIONS := [-36.0, -31.0, -26.0, -21.0, -17.0, -13.0, -9.0, -6.0, -3.6, -2.4, -1.35, -0.96, -0.5, 0.0, 0.5, 0.96, 1.35, 2.4, 3.6, 6.0, 9.0, 13.0, 17.0, 21.0, 23.3, 24.42, 25.07, 26.0, 28.5, 31.0, 36.0]
 const HEIGHTS := {
@@ -25,6 +26,7 @@ var _horizon_noise := FastNoiseLite.new()
 var _assets := {}
 var _jungle_meshes := {}
 var _terrain_material: ShaderMaterial
+var _tree_materials := {}
 
 func _init(route: RoutePlan, visual_density: float = 1.0) -> void:
 	plan = route
@@ -78,8 +80,11 @@ func _build_horizon(index: int) -> Node3D:
 	var steps := 54 if not cap or index in [-1, CHUNKS] else 18
 	var from := index * CHUNK
 	var stride := columns.size()
+	var rows: Array[float] = []
+	var vertices := PackedVector3Array()
 	for row in steps + 1:
 		var s := from + CHUNK * row / steps
+		rows.append(s)
 		var end_s := clampf(s, 0.0, RoutePlan.LENGTH)
 		for x in columns:
 			var distance := maxf(absf(x) - RoutePlan.WIDTH, absf(s - end_s))
@@ -88,7 +93,9 @@ func _build_horizon(index: int) -> Node3D:
 			color.a = 0.0
 			surface.set_color(color.srgb_to_linear())
 			surface.set_uv(Vector2(x,s))
-			surface.add_vertex(_horizon_point(s, x))
+			var vertex := _horizon_point(s, x)
+			vertices.append(vertex)
+			surface.add_vertex(vertex)
 	for row in steps:
 		for col in range(stride - 1):
 			if not cap and columns[col] < 0.0 and columns[col + 1] > 0.0:
@@ -123,7 +130,7 @@ func _build_horizon(index: int) -> Node3D:
 			if not points.has(id):
 				points[id] = []
 			points[id].append(Transform3D(basis, _horizon_point(s, x) - Vector3.UP * 0.9))
-	_render_scatter(root, points, false)
+	_render_scatter(root, points, false, [rows, columns, vertices])
 	return root
 
 func _horizon_point(s: float, x: float) -> Vector3:
@@ -160,16 +167,27 @@ func _build(index: int) -> Node3D:
 		if sample > from and sample < to:
 			rows.append(sample)
 	rows.sort()
+	var vertices := PackedVector3Array()
+	for s in rows:
+		for x in SECTIONS:
+			vertices.append(plan.point(s, x))
+	var grid := [rows, SECTIONS, vertices]
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for j in range(rows.size() - 1):
-		for i in range(SECTIONS.size() - 1):
-			var a := Vector2(SECTIONS[i], rows[j])
-			var b := Vector2(SECTIONS[i + 1], rows[j])
-			var c := Vector2(SECTIONS[i + 1], rows[j + 1])
-			var d := Vector2(SECTIONS[i], rows[j + 1])
-			_triangle(surface, [a, c, b])
-			_triangle(surface, [a, d, c])
+	var stride := SECTIONS.size()
+	for row in range(rows.size() - 1):
+		for col in range(stride - 1):
+			var a := row * stride + col
+			var b := a + 1
+			var d := a + stride
+			var c := d + 1
+			for corner in [a, c, b, a, d, c]:
+				var point := Vector2(SECTIONS[corner % stride],rows[floori(float(corner) / stride)])
+				var color := plan.color(point.y,point.x).srgb_to_linear()
+				color.a = plan.wetness(point.y,point.x)
+				surface.set_color(color)
+				surface.set_uv(point)
+				surface.add_vertex(vertices[corner])
 	surface.generate_normals()
 	var mesh := surface.commit()
 	var ground := MeshInstance3D.new()
@@ -181,7 +199,8 @@ func _build(index: int) -> Node3D:
 	var collision := CollisionShape3D.new()
 	collision.shape = mesh.create_trimesh_shape()
 	body.add_child(collision)
-	_scatter(root, index, from, to, section)
+	_scatter(root, index, from, to, section, grid)
+	var roadside_trees := {}
 	for row in range(9, 78, 13):
 		var at := from + row
 		var side := -1.0 if (row + index) % 2 else 1.0
@@ -190,8 +209,8 @@ func _build(index: int) -> Node3D:
 		var obstacle := Node3D.new()
 		root.add_child(obstacle)
 		obstacle.position = plan.point(at, side * 3.92)
-		MK.part(obstacle, MK.cyl(0.19, 0.36, 3.9, 8), Color("72533b"), Vector3.UP * 1.83)
-		MK.part(obstacle, MK.sphere(1.35, 2.9, 8), Color("436a3f"), Vector3.UP * 4.1)
+		obstacle.position.y = _ground_height(obstacle.position, grid)
+		_plant(roadside_trees, "CommonTree_2", at, side * 3.92, 0.72, float(row))
 		var collider := StaticBody3D.new()
 		collider.collision_layer = 16
 		obstacle.add_child(collider)
@@ -226,15 +245,8 @@ func _build(index: int) -> Node3D:
 		_marker(root, plan.point(RoutePlan.LENGTH - 3.0, 0.0), "ЦИВІЛІЗАЦІЯ")
 	if index == 0:
 		_checkpoint_camp(root, 0)
+	_render_scatter(root, roadside_trees, true, grid)
 	return root
-
-func _triangle(surface: SurfaceTool, points: Array) -> void:
-	for point: Vector2 in points:
-		var color := plan.color(point.y, point.x).srgb_to_linear()
-		color.a = plan.wetness(point.y, point.x)
-		surface.set_color(color)
-		surface.set_uv(point)
-		surface.add_vertex(plan.point(point.y, point.x))
 
 func _asset(id: String) -> Array:
 	if _assets.has(id):
@@ -256,18 +268,66 @@ func _asset(id: String) -> Array:
 				parent = parent.get_parent() as Node3D
 			var box := transform * mesh_node.get_aabb()
 			bounds = box if parts.is_empty() else bounds.merge(box)
-			parts.append([mesh_node.mesh, transform])
+			var mesh := _paint_tree(mesh_node.mesh) if id in TREE_MODELS else mesh_node.mesh
+			parts.append([mesh, transform])
 		root.free()
 		if not parts.is_empty():
 			var scale_factor := float(HEIGHTS[id]) / maxf(bounds.size.y, 0.01)
-			var center := bounds.get_center()
+			# The authored tree origin is at the trunk; an asymmetric crown can put
+			# its bounding-box center metres away from the actual foot of the tree.
+			var center := Vector3.ZERO if id in TREE_MODELS else bounds.get_center()
 			var normalize := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * scale_factor), -Vector3(center.x, bounds.position.y, center.z) * scale_factor)
 			for part in parts:
 				part[1] = normalize * part[1]
 	_assets[id] = parts
 	return parts
 
-func _scatter(root: Node3D, index: int, from: float, to: float, section: Dictionary) -> void:
+# Sample the two triangles of the actual mesh cell, including at the horizon.
+func _ground_height(position: Vector3, grid: Array) -> float:
+	var rows: Array = grid[0]
+	var columns: Array = grid[1]
+	var vertices: PackedVector3Array = grid[2]
+	var s := -position.z
+	var lateral := position.x - plan.center_x(clampf(s, 0.0, RoutePlan.LENGTH))
+	var row := clampi(rows.bsearch(s, false)-1, 0, rows.size()-2)
+	var column := clampi(columns.bsearch(lateral, false)-1, 0, columns.size()-2)
+	var a := row * columns.size() + column
+	var b := a + 1
+	var d := a + columns.size()
+	var c := d + 1
+	var highest := maxf(maxf(vertices[a].y, vertices[b].y), maxf(vertices[c].y, vertices[d].y))
+	var ray := Vector3(position.x, highest + 1.0, position.z)
+	var hit = Geometry3D.ray_intersects_triangle(ray, Vector3.DOWN, vertices[a], vertices[c], vertices[b])
+	if hit == null:
+		hit = Geometry3D.ray_intersects_triangle(ray, Vector3.DOWN, vertices[a], vertices[d], vertices[c])
+	if hit == null:
+		# A curved chunk centerline can move the projected cell edge sideways.
+		var adjacent := column + (1 if ray.x > lerpf(vertices[a].x,vertices[d].x,inverse_lerp(rows[row],rows[row+1],s)) else -1)
+		if adjacent >= 0 and adjacent < columns.size()-1:
+			var shift := adjacent-column
+			hit = Geometry3D.ray_intersects_triangle(ray, Vector3.DOWN, vertices[a+shift], vertices[c+shift], vertices[b+shift])
+			if hit == null:
+				hit = Geometry3D.ray_intersects_triangle(ray, Vector3.DOWN, vertices[a+shift], vertices[d+shift], vertices[c+shift])
+	return position.y if hit == null else hit.y
+
+func _paint_tree(mesh: Mesh) -> Mesh:
+	var painted := mesh.duplicate() as ArrayMesh
+	for surface in painted.get_surface_count():
+		var source := painted.surface_get_material(surface) as StandardMaterial3D
+		if not source:
+			continue
+		var name := source.resource_name
+		if not _tree_materials.has(name):
+			var brush := ShaderMaterial.new()
+			brush.shader = preload("res://src/route/route_tree.gdshader")
+			brush.set_shader_parameter("brush_masks", preload("res://assets/route/ground_brush_masks.png"))
+			brush.set_shader_parameter("pigment", source.albedo_color)
+			brush.set_shader_parameter("foliage", name in ["Green", "DarkGreen"])
+			_tree_materials[name] = brush
+		painted.surface_set_material(surface, _tree_materials[name])
+	return painted
+
+func _scatter(root: Node3D, index: int, from: float, to: float, section: Dictionary, grid: Array) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([int(section["seed"]), index])
 	var selections: Array = RoutePlan.THEMES[section["id"]]["plants"]
@@ -295,7 +355,7 @@ func _scatter(root: Node3D, index: int, from: float, to: float, section: Diction
 				points[id] = []
 			points[id].append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * scale_factor), plan.point(s, x)))
 	_jungle_layers(points, rng, from, to, section)
-	_render_scatter(root, points)
+	_render_scatter(root, points, true, grid)
 	var grass := {}
 	_ground_grass(grass, index, from, to, section)
 	_render_scatter(root, grass, false)
@@ -327,10 +387,24 @@ func _ground_grass(points: Dictionary, index: int, from: float, to: float, secti
 				points["JungleGrass"] = []
 			points["JungleGrass"].append(Transform3D(basis,point))
 
-func _render_scatter(root: Node3D, points: Dictionary, shadows: bool = true) -> void:
+func _render_scatter(root: Node3D, points: Dictionary, shadows: bool = true, grid: Array = []) -> void:
 	for id in points:
 		var cells := {}
 		for placement: Transform3D in points[id]:
+			if id in TREE_MODELS and not grid.is_empty():
+				var trunk_scale := placement.basis.y.length()
+				var ground := _ground_height(placement.origin, grid)
+				var support := ground
+				for offset in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
+					support = minf(support,_ground_height(placement.origin + offset*0.35*trunk_scale,grid))
+				var s := -placement.origin.z
+				var lateral := absf(placement.origin.x - plan.center_x(s))
+				var section: Dictionary = plan.segments[plan.index_at(s)]
+				var crossing := float(section["obstacle_at"])
+				var flooded: bool = section["challenge"] in ["ford","traction"] and absf(s-crossing) < 8.0 and lateral < 27.0
+				if flooded and (support < plan.grade(crossing)+0.26 or ground-support > 0.52):
+					continue
+				placement.origin.y = support - 0.28 * trunk_scale
 			var at := placement.origin
 			var cell := Vector2i(floori(at.x / SCATTER_CELL),floori(at.z / SCATTER_CELL))
 			if not cells.has(cell):
