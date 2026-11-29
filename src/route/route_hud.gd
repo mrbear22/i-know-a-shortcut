@@ -97,10 +97,40 @@ func _viewfinder() -> void:
 	draw_string_outline(font,wheel_at,wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14,4,SHADOW)
 	draw_string(font,wheel_at,wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14,IVORY)
 
+var _inventory := PackedStringArray()
+var _selected := 0
+var _inventory_visible := false
+
+func set_inventory(items: PackedStringArray, selected: int, shown: bool) -> void:
+	_inventory = items
+	_selected = selected
+	_inventory_visible = shown
+
+func _draw_inventory() -> void:
+	var font := ThemeDB.fallback_font
+	var start := Vector2(size.x*0.5-129.0,size.y-61.0)
+	for index in _inventory.size():
+		var at := start+Vector2(index*88.0,0.0)
+		var active := index == _selected
+		var frame := StyleBoxFlat.new()
+		frame.bg_color = Color(0.10,0.14,0.11,0.58 if active else 0.38)
+		frame.border_color = ENERGY if active else Color(IVORY,0.34)
+		frame.set_border_width_all(1)
+		frame.set_corner_radius_all(5)
+		draw_style_box(frame,Rect2(at,Vector2(81,40)))
+		draw_string(font,at+Vector2(7,15),str(index+1),HORIZONTAL_ALIGNMENT_LEFT,-1,12,ENERGY if active else IVORY)
+		var label := _inventory[index]
+		if label.is_empty() and active:
+			label = "Рука"
+		if not label.is_empty():
+			draw_string(font,at+Vector2(7,32),label,HORIZONTAL_ALIGNMENT_LEFT,67,12,IVORY)
+
 func _draw() -> void:
 	if _lens_zoom > 0.0:
 		_viewfinder()
 		return
+	if _inventory_visible:
+		_draw_inventory()
 	var origin := Vector2(29, size.y-75)
 	_symbol(origin+Vector2(10,8),false,HEART)
 	_meter(origin+Vector2(30,8),170,7,_shown_health,HEART)

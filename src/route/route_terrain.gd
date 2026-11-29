@@ -16,6 +16,7 @@ const HEIGHTS := {
 	"Rock_Moss_1": 1.0, "Rock_Moss_3": 1.0, "Rock_Moss_5": 1.0, "Rock_Moss_6": 1.0, "Rock_Moss_7": 1.0,
 	"Plant_1": 0.9, "Plant_3": 1.28, "Plant_5": 1.35, "Bush_2": 1.15, "Flowers": 0.35,
 	"WoodLog_Moss": 0.53, "TreeStump_Moss": 0.76,
+	"Shovel": 1.0, "Axe": 1.0, "Torch": 1.0, "PropaneTank": 1.0, "Raft_Paddle": 1.0,
 	"FirstAidKit_Hard": 0.31, "GasCan": 0.49, "Radio": 0.38, "Pot": 0.24, "WaterBottle_2": 0.33, "Backpack": 0.60,
 }
 var plan: RoutePlan

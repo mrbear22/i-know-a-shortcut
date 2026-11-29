@@ -24,6 +24,7 @@ var _segments := {}
 var _bindings: Array = []
 var _targets: Array = []
 var _authority := true
+var _front_in_chest := Vector3.FORWARD
 
 func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 	_root = root_body
@@ -71,6 +72,8 @@ func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 		part.global_transform = Transform3D(basis, start.origin.lerp(end, 0.5))
 		part.add_collision_exception_with(root_body)
 		_segments[spec[0]] = part
+		if spec[0] == "chest":
+			_front_in_chest = part.global_basis.inverse() * -root_body.global_basis.z
 		_bindings.append([bone, part, part.global_transform.affine_inverse() * start])
 		if authority:
 			var joint := ConeTwistJoint3D.new()
@@ -108,6 +111,33 @@ func move_with_root(old: Transform3D, current: Transform3D) -> void:
 	for i in range(1, _bindings.size()):
 		var part: RigidBody3D = _bindings[i][1]
 		part.global_transform = shift * part.global_transform
+
+func chest_front() -> Vector3:
+	var chest: RigidBody3D = _segments.get("chest")
+	return (chest.global_basis*_front_in_chest).normalized() if chest else Vector3.UP
+
+func guide_face_up(helper: Vector3, delta: float) -> void:
+	var chest: RigidBody3D = _segments.get("chest")
+	if not chest:
+		return
+	var front := chest_front()
+	var angle := front.angle_to(Vector3.UP)
+	if angle < 0.12:
+		return
+	var axis := front.cross(Vector3.UP).normalized()
+	if axis.length_squared() < 0.02:
+		var shift := helper-chest.position
+		axis = Vector3(shift.x,0,shift.z).normalized().cross(Vector3.UP)
+		if axis.is_zero_approx():
+			axis = Vector3.RIGHT
+	var before := _root.global_transform
+	var turn := Basis(axis,minf(angle,delta*6.2))
+	var pivot := chest.position
+	var after := Transform3D((turn*before.basis).orthonormalized(),
+		pivot + turn*(before.origin-pivot)+Vector3.UP*0.12*delta)
+	_root.global_transform = after
+	move_with_root(before,after)
+	chest.angular_velocity *= 0.30
 
 func poses() -> Array:
 	var data := []

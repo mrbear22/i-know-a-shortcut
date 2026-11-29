@@ -49,7 +49,10 @@ func _run() -> void:
 		var image := Image.create_empty(16,16,false,Image.FORMAT_RGB8)
 		image.fill(Color("6f8e49"))
 		var jpg := image.save_jpg_to_buffer()
-		main.share_clip([jpg,jpg,jpg])
+		var audio := PackedByteArray()
+		audio.resize(Clips.AUDIO_RATE * 12 / 10)
+		audio.encode_s16(20,974)
+		main.share_clip({"frames":[jpg,jpg,jpg],"audio":audio,"sound_only":false})
 		print("Journey client: spawn, physical camera, and smoothed movement passed")
 		var peer := Net.my_id()
 		var saw_cargo := false
@@ -71,6 +74,20 @@ func _run() -> void:
 			get_tree().quit(1)
 			return
 		print("Journey client: transported body and checkpoint revival passed")
+		var saw_field_rescue := false
+		for frame in 300:
+			if not is_instance_valid(main.journey):
+				break
+			if journey._field_rescues.has(1) and journey._field_rescues[1][0] == peer:
+				saw_field_rescue = true
+			if saw_field_rescue and journey.walkers.get(peer,false):
+				break
+			await get_tree().physics_frame
+		if not saw_field_rescue or not journey.walkers.get(peer,false):
+			push_error("Field resuscitation did not replicate")
+			get_tree().quit(1)
+			return
+		print("Journey client: jeep hit and field resuscitation passed")
 		while is_instance_valid(main.journey):
 			await get_tree().process_frame
 		print("Journey client: returned to team screen")
@@ -98,7 +115,9 @@ func _run() -> void:
 			return
 		await get_tree().create_timer(0.45).timeout
 		var clips := Clips.latest()
-		if clips.is_empty() or Clips.load_clip(clips[0]).size() < 3:
+		var received := Clips.load_clip(clips[0]) if not clips.is_empty() else {}
+		var received_audio: PackedByteArray = received.get("audio",PackedByteArray())
+		if received.get("frames",[]).size() < 3 or received_audio.size() < 24 or received_audio.decode_s16(20) != 974:
 			push_error("Host did not receive the client's television clip")
 			get_tree().quit(1)
 			return
@@ -140,6 +159,32 @@ func _run() -> void:
 			get_tree().quit(1)
 			return
 		await get_tree().create_timer(0.35).timeout
+		journey.jeep.place(journey.plan,31.0,0.0,false)
+		var player: CharacterBody3D = journey._peers[friend]
+		player.position = journey.jeep.to_global(Vector3(0,0,-1.83))
+		journey._hit_walkers_with_jeep(journey.jeep.position+journey.jeep.global_basis.z*0.13,4.5)
+		var struck: RigidBody3D = journey.rescue.bodies.get(friend)
+		if not struck or journey.health[friend] >= RouteJourney.MAX_HEALTH:
+			push_error("A moving jeep did not knock down the walker")
+			get_tree().quit(1)
+			return
+		var old_pose := struck.global_transform
+		struck.position = journey._walking_point(journey.plan.point(31.0,1.1))
+		struck.linear_velocity = Vector3.ZERO
+		var ragdoll := RouteRescue.ragdoll(struck)
+		ragdoll.move_with_root(old_pose,struck.global_transform)
+		ragdoll.launch(Vector3.ZERO)
+		host.position = struck.position+Vector3.RIGHT*0.8
+		journey.command(1,"revive")
+		if not journey._field_rescues.has(1):
+			push_error("An adjacent teammate could not start field resuscitation")
+			get_tree().quit(1)
+			return
+		await get_tree().create_timer(RouteJourney.FIELD_RESCUE_TIME+0.45).timeout
+		if journey.rescue.down(friend) or not journey.walkers.get(friend,false):
+			push_error("The field resuscitation did not revive the patient")
+			get_tree().quit(1)
+			return
 		main.end_journey()
 		print("Journey host: transported and revived client")
 		await get_tree().create_timer(0.4).timeout
