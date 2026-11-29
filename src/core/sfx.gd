@@ -167,6 +167,7 @@ func play_at(sname: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, parent: N
 	p.pitch_scale = pitch * randf_range(0.93, 1.07)
 	p.unit_size = minf(8.0, reach * 0.28)
 	p.max_distance = reach
+	p.bus = "SFX"
 	parent.add_child(p)
 	p.global_position = pos
 	p.play()
@@ -178,6 +179,7 @@ func ui(sname: String, vol_db := -4.0) -> void:
 	var p := AudioStreamPlayer.new()
 	p.stream = bank[sname]
 	p.volume_db = vol_db
+	p.bus = "SFX"
 	add_child(p)
 	p.play()
 	p.finished.connect(p.queue_free)
@@ -187,6 +189,7 @@ func ambient(on: bool) -> void:
 		_ambient = AudioStreamPlayer.new()
 		_ambient.stream = bank["ambient"]
 		_ambient.volume_db = -10
+		_ambient.bus = "SFX"
 		add_child(_ambient)
 		_ambient.play()
 	elif not on and _ambient:
@@ -198,6 +201,7 @@ func theme(on: bool) -> void:
 		_music = AudioStreamPlayer.new()
 		_music.stream = bank["theme"]
 		_music.volume_db = -14
+		_music.bus = "Music"
 		add_child(_music)
 		_music.play()
 	elif not on and _music:
@@ -232,6 +236,7 @@ func music(track: String) -> void:
 	_bgm = AudioStreamPlayer.new()
 	_bgm.stream = stream
 	_bgm.volume_db = -30.0
+	_bgm.bus = "Music"
 	add_child(_bgm)
 	_bgm.play()
 	create_tween().tween_property(_bgm, "volume_db", MUSIC[track][1], 1.2)
@@ -258,6 +263,7 @@ func narrate(text: String) -> void:
 	_narr = AudioStreamPlayer.new()
 	_narr.stream = st
 	_narr.volume_db = 0.0
+	_narr.bus = "Narration"
 	add_child(_narr)
 	_narr.play()
 	_narr.finished.connect(_narr.queue_free)
@@ -274,7 +280,7 @@ func narr_len(text: String) -> float:
 func say(text: String) -> void:
 	if _uk_voice != "" and text != "":
 		DisplayServer.tts_stop()
-		DisplayServer.tts_speak(text, _uk_voice, 60, 0.85, 0.95)
+		DisplayServer.tts_speak(text, _uk_voice, Settings.tts_volume(60), 0.85, 0.95)
 
 func hush() -> void:
 	if _narr and is_instance_valid(_narr):

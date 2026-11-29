@@ -1,6 +1,6 @@
 extends Control
 
-var roster: Label
+var roster: VBoxContainer
 var summary: Label
 var status: Label
 var _camp: SubViewportContainer
@@ -29,12 +29,12 @@ func _ready() -> void:
 	card.add_child(column)
 	summary = UIK.label("", 34, UIK.INK, true)
 	column.add_child(summary)
-	roster = UIK.label("", 18, UIK.INK)
+	roster = UIK.vbox(4)
 	column.add_child(roster)
 	column.add_child(UIK.button("Спорядження", _open.bind("res://src/ui/board.gd")))
 	column.add_child(UIK.button("Магазин", _open.bind("res://src/ui/shop.gd")))
 	column.add_child(UIK.button("Гардероб", _open.bind("res://src/ui/wardrobe.gd")))
-	column.add_child(UIK.button("Голосовий чат", _open.bind("res://src/ui/voice_panel.gd")))
+	column.add_child(UIK.button("Налаштування", _open.bind("res://src/ui/settings_panel.gd")))
 	if _camp:
 		column.add_child(UIK.button("Наступний запис на ТБ", _camp.next_clip))
 	if Net.is_server():
@@ -64,10 +64,16 @@ func _open(path: String) -> void:
 
 func _refresh() -> void:
 	summary.text = Game.state.get("team", "")
-	var names := PackedStringArray()
+	for row in roster.get_children():
+		row.queue_free()
 	for id in Net.players:
-		names.append(("🎙 " if Voice.is_speaking(id) else "") + Net.pname(id) + (" · хост" if id == 1 else ""))
-	roster.text = "\n".join(names)
+		var row := UIK.hbox(8)
+		var icon := MicIcon.new(18.0, UIK.GREEN)
+		# keeps names aligned whether or not someone is talking
+		icon.modulate.a = 1.0 if Voice.is_speaking(id) else 0.0
+		row.add_child(icon)
+		row.add_child(UIK.label(Net.pname(id) + (" · хост" if id == 1 else ""), 18, UIK.INK))
+		roster.add_child(row)
 
 func _on_voice_speaking(_peer: int, _speaking: bool) -> void:
 	_refresh()

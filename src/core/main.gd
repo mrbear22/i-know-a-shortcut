@@ -10,6 +10,8 @@ var expedition_loadout := {}
 
 func _ready() -> void:
 	ui_layer = CanvasLayer.new()
+	# above the expedition HUD, so settings opened from a journey are on top
+	ui_layer.layer = 10
 	add_child(ui_layer)
 	Net.joined.connect(_show_team)
 	Net.peer_registered.connect(_sync_journey)

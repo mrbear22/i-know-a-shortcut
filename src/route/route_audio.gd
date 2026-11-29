@@ -12,10 +12,12 @@ func attach(jeep: RouteVehicle) -> void:
 	_engine.unit_size = 5.0
 	_engine.max_distance = 58.0
 	_engine.volume_db = -48.0
+	_engine.bus = "SFX"
 	jeep.add_child(_engine)
 	_heartbeat = AudioStreamPlayer.new()
 	_heartbeat.stream = Sfx.route_sample("heartbeat")
 	_heartbeat.volume_db = -48.0
+	_heartbeat.bus = "SFX"
 	add_child(_heartbeat)
 
 func update_engine(jeep: RouteVehicle, driving: bool, delta: float) -> void:

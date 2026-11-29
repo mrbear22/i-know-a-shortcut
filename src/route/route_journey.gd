@@ -33,13 +33,14 @@ var _progress_label: Label
 var _hud: Control
 var _aimed_item := ""
 var _leave_button: Button
+var _pause_menu: Control
 var _camera: ExpeditionView
 var _capture := preload("res://src/route/expedition_camera.gd").new()
 var _recording := false
 var _zoom_gear := ""
 var _lens_zoom := 1.0
 var _rec_label: Label
-var _voice_label: Label
+var _voice_box: VBoxContainer
 var _yaw := 0.0
 var _pitch := -0.20
 var _camera_is_seated := false
@@ -154,22 +155,42 @@ func _build_hud() -> void:
 	_leave_button.pressed.connect(func(): get_parent().end_journey())
 	_leave_button.hide()
 	layer.add_child(_leave_button)
-	_voice_label = UIK.label("", 18, Color.WHITE)
-	_voice_label.add_theme_color_override("font_shadow_color", Color.BLACK)
-	_voice_label.add_theme_constant_override("shadow_offset_x", 2)
-	_voice_label.add_theme_constant_override("shadow_offset_y", 2)
-	_voice_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	_voice_label.grow_vertical = Control.GROW_DIRECTION_END
-	_voice_label.offset_left = 25
-	_voice_label.offset_top = 23
-	layer.add_child(_voice_label)
+	# Esc menu: the expedition keeps running for the rest of the crew, so it is not a pause
+	_pause_menu = Control.new()
+	_pause_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.theme = UIK.theme()
+	_pause_menu.hide()
+	layer.add_child(_pause_menu)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.04, 0.02, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.add_child(center)
+	var card := UIK.card()
+	center.add_child(card)
+	var menu := UIK.vbox(12)
+	card.add_child(menu)
+	var title := UIK.label("Меню", 34, UIK.INK, true)
+	title.add_theme_font_override("font", UIK.display())
+	menu.add_child(title)
+	menu.add_child(UIK.button("Продовжити", _toggle_pointer, 320))
+	menu.add_child(UIK.button("Налаштування", func(): get_parent().open_panel(preload("res://src/ui/settings_panel.gd").new()), 320))
+	menu.add_child(UIK.button("Повернутися до табору", func(): get_parent().end_journey(), 320))
+	_voice_box = UIK.vbox(4)
+	_voice_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_voice_box.grow_vertical = Control.GROW_DIRECTION_END
+	_voice_box.offset_left = 25
+	_voice_box.offset_top = 23
+	layer.add_child(_voice_box)
 	Voice.speaking_changed.connect(_on_voice_speaking)
 	Voice.settings_changed.connect(_update_voice_hud)
 	_update_voice_hud()
 
 func _toggle_pointer() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
-	_leave_button.visible = Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
+	_pause_menu.visible = Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
 
 func _update_roster() -> void:
 	for peer in Net.players:
@@ -221,15 +242,27 @@ func _on_voice_speaking(_peer: int, _speaking: bool) -> void:
 	_update_voice_hud()
 
 func _update_voice_hud() -> void:
-	var lines := PackedStringArray()
+	for row in _voice_box.get_children():
+		row.queue_free()
 	for peer in Net.players:
 		if Voice.is_speaking(peer):
-			lines.append("🎙 " + Net.pname(peer))
+			_voice_row(Net.pname(peer), Color("9be37f"))
 	if Voice.settings["mic_muted"]:
-		lines.append("Мікрофон вимкнено")
+		_voice_row("Мікрофон вимкнено", Color("ff8a7a"), true)
 	elif Voice.settings["mode"] == "ptt" and not Voice.transmitting:
-		lines.append("V — говорити")
-	_voice_label.text = "\n".join(lines)
+		_voice_row("V — говорити", Color("cfcfcf"))
+
+func _voice_row(text: String, tint: Color, crossed := false) -> void:
+	var row := UIK.hbox(8)
+	var icon := MicIcon.new(20.0, tint, Color(0, 0, 0, 0.85))
+	icon.crossed = crossed
+	row.add_child(icon)
+	var label := UIK.label(text, 18, Color.WHITE)
+	label.add_theme_color_override("font_shadow_color", Color.BLACK)
+	label.add_theme_constant_override("shadow_offset_x", 2)
+	label.add_theme_constant_override("shadow_offset_y", 2)
+	row.add_child(label)
+	_voice_box.add_child(row)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and _camera and _camera.camera_aim:
@@ -239,8 +272,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_yaw -= event.relative.x * 0.003
-		_pitch = clampf(_pitch - event.relative.y * 0.0024, -1.05, 0.47)
+		var sensitivity := float(Settings.get_value("mouse_sensitivity"))
+		var invert := -1.0 if Settings.get_value("invert_y") else 1.0
+		_yaw -= event.relative.x * 0.003 * sensitivity
+		_pitch = clampf(_pitch - event.relative.y * 0.0024 * sensitivity * invert, -1.05, 0.47)
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_ESCAPE:
@@ -1095,7 +1130,8 @@ func _update_view(delta: float) -> void:
 			grip = jeep.steering_grip() if peer == driver else jeep.passenger_grip(int(_seat_slots[peer]))
 		model.pose_grip(grip, delta)
 	_progress_label.text = "Експедицію провалено" if failed else ("Ви дісталися цивілізації" if finished else "")
-	_leave_button.visible = failed or finished or Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
+	# the Esc menu has its own way back; this one is for a failed or finished route
+	_leave_button.visible = (failed or finished) and not _pause_menu.visible
 	if failed or finished:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_aimed_item = ""
