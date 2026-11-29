@@ -90,6 +90,8 @@ func load_equipment(jeep: RouteVehicle, loadout: Dictionary) -> void:
 			slot += 1
 
 func item_name(id: String) -> String:
+	if id.begins_with("jeep/"):
+		return RouteVehicle.PARTS.get(id.trim_prefix("jeep/"),[""])[0]
 	if equipment.has(id):
 		return String(Content.definition("item", equipment[id]).get("name",equipment[id]))
 	if not specs.has(id):
@@ -271,7 +273,7 @@ func repaired(index: int) -> bool:
 
 func recover(s: float, held: Dictionary) -> void:
 	for id in active:
-		if equipment.has(id):
+		if not specs.has(id):
 			continue
 		if _installed(id) or id in held.values():
 			continue

@@ -3,14 +3,27 @@ class_name ExpeditionView extends Camera3D
 
 var first_person := false
 var camera_aim := false
+var optical_zoom := 1.0
 var _blend := 0.0
 var _obstruction := 0.0
 var _bob := 0.0
 var _amplitude := 0.0
+var _aim_initialized := false
+var _orbit_yaw := 0.0
+var _orbit_pitch := 0.0
 
 func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: float, seated: bool, speed: float, running: bool, grounded: bool, delta: float) -> void:
-	var angles := Basis.from_euler(Vector3(pitch, yaw, 0))
-	var orbit := focus + angles * Vector3(0, 0.56, distance)
+	if not _aim_initialized or position.distance_to(eye) > 12.0:
+		_orbit_yaw = yaw
+		_orbit_pitch = pitch
+		_aim_initialized = true
+	else:
+		var rate := 24.0 if camera_aim else (19.0 if seated else 10.0)
+		var turn := 1.0 - exp(-delta*rate)
+		_orbit_yaw = lerp_angle(_orbit_yaw,yaw,turn)
+		_orbit_pitch = lerpf(_orbit_pitch,pitch,turn)
+	var angles := Basis.from_euler(Vector3(_orbit_pitch,_orbit_yaw,0.0))
+	var orbit := focus + angles * Vector3(0.92,0.43,distance)
 	var open := _clear_position(focus, orbit)
 	var clearance := open.distance_to(focus)
 	if seated or camera_aim:
@@ -28,19 +41,23 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 	var step := target if position.distance_to(target) > 8.0 else position.lerp(target, smooth)
 	position = step if seated and _blend > 0.95 else _clear_position(focus, step)
 	var forward := -angles.z
-	var toward := (focus - position).normalized().lerp(forward, _blend).normalized()
-	if not toward.is_zero_approx():
-		look_at(global_position + toward)
+	look_at(global_position + forward)
 	# Original Expedition footstep timing, dip, sway and roll.
 	var moving := grounded and not seated and speed > 0.4
 	if moving:
 		_bob += delta * speed * 1.45
 	var intensity := clampf(speed / (ExpeditionMovement.RUN if running else ExpeditionMovement.WALK), 0.0, 1.0)
+	if camera_aim:
+		intensity *= 0.57 / sqrt(optical_zoom)
 	_amplitude = lerpf(_amplitude, (0.085 if running else 0.04) * intensity if moving else 0.0, 1.0 - exp(-delta * 5.0))
 	v_offset = (cos(_bob * 2.0) - 1.0) * 0.5 * _amplitude
 	h_offset = sin(_bob) * _amplitude * 0.45
 	rotate_object_local(Vector3.FORWARD, sin(_bob) * _amplitude * 0.16)
-	fov = lerpf(fov, (50.0 if camera_aim else 68.0 + (9.0 if running and moving else 0.0)), 1.0 - exp(-delta * 6.0))
+	var target_fov := lens_fov(optical_zoom) if camera_aim else 68.0 + (9.0 if running and moving else 0.0)
+	fov = lerpf(fov,target_fov,1.0-exp(-delta*11.0))
+
+static func lens_fov(zoom: float) -> float:
+	return rad_to_deg(2.0 * atan(tan(deg_to_rad(50.0)*0.5)/maxf(1.0,zoom)))
 
 func _clear_position(origin: Vector3, desired: Vector3) -> Vector3:
 	if origin.is_equal_approx(desired):

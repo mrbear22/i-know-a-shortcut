@@ -4,6 +4,7 @@ const IVORY := Color("f5eee0")
 const SHADOW := Color(0.06,0.09,0.08,0.90)
 const HEART := Color("ed817c")
 const ENERGY := Color("ead18f")
+var _lens_zoom := 0.0
 var _health := 1.0
 var _stamina := 1.0
 var _shown_health := 1.0
@@ -67,7 +68,39 @@ func _rebuild_hints() -> void:
 		title.add_theme_color_override("font_outline_color",SHADOW)
 		row.add_child(title)
 
+func set_viewfinder(zoom: float) -> void:
+	_lens_zoom = zoom
+	queue_redraw()
+
+func _viewfinder() -> void:
+	var inset := Vector2(maxf(size.x*0.135,38.0),maxf(size.y*0.12,28.0))
+	var bounds := Rect2(inset,size-inset*2.0)
+	for sx in [-1.0,1.0]:
+		for sy in [-1.0,1.0]:
+			var point := bounds.get_center()+bounds.size*0.5*Vector2(sx,sy)
+			var end_x := point-Vector2(sx*30.0,0.0)
+			var end_y := point-Vector2(0.0,sy*25.0)
+			draw_line(end_x,point,SHADOW,4.2,true)
+			draw_line(point,end_y,SHADOW,4.2,true)
+			draw_line(end_x,point,IVORY,1.6,true)
+			draw_line(point,end_y,IVORY,1.6,true)
+	var center := bounds.get_center()
+	draw_line(center-Vector2(6,0),center+Vector2(6,0),IVORY,1.0,true)
+	draw_line(center-Vector2(0,6),center+Vector2(0,6),IVORY,1.0,true)
+	var font := ThemeDB.fallback_font
+	var at := Vector2(bounds.position.x+2.0,bounds.end.y-16.0)
+	var zoom := "%.1f×" % _lens_zoom
+	draw_string_outline(font,at,zoom,HORIZONTAL_ALIGNMENT_LEFT,-1,18,4,SHADOW)
+	draw_string(font,at,zoom,HORIZONTAL_ALIGNMENT_LEFT,-1,18,IVORY)
+	var wheel := "Колесо · Зум"
+	var wheel_at := Vector2(bounds.end.x-font.get_string_size(wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x,at.y)
+	draw_string_outline(font,wheel_at,wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14,4,SHADOW)
+	draw_string(font,wheel_at,wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14,IVORY)
+
 func _draw() -> void:
+	if _lens_zoom > 0.0:
+		_viewfinder()
+		return
 	var origin := Vector2(29, size.y-75)
 	_symbol(origin+Vector2(10,8),false,HEART)
 	_meter(origin+Vector2(30,8),170,7,_shown_health,HEART)
