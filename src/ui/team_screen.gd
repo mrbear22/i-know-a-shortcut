@@ -26,6 +26,7 @@ func _ready() -> void:
 	column.add_child(UIK.button("Спорядження", _open.bind("res://src/ui/board.gd")))
 	column.add_child(UIK.button("Магазин", _open.bind("res://src/ui/shop.gd")))
 	column.add_child(UIK.button("Гардероб", _open.bind("res://src/ui/wardrobe.gd")))
+	column.add_child(UIK.button("Голосовий чат", _open.bind("res://src/ui/voice_panel.gd")))
 	if Net.is_server():
 		var seed_field := LineEdit.new()
 		seed_field.placeholder_text = "Seed (???????? ? ??????????)"
@@ -40,6 +41,7 @@ func _ready() -> void:
 	Net.players_changed.connect(_refresh)
 	Game.state_changed.connect(_refresh)
 	Game.notice.connect(_show_notice)
+	Voice.speaking_changed.connect(_on_voice_speaking)
 	_refresh()
 
 func _open(path: String) -> void:
@@ -49,8 +51,11 @@ func _refresh() -> void:
 	summary.text = Game.state.get("team", "")
 	var names := PackedStringArray()
 	for id in Net.players:
-		names.append(Net.pname(id) + (" · хост" if id == 1 else ""))
+		names.append(("🎙 " if Voice.is_speaking(id) else "") + Net.pname(id) + (" · хост" if id == 1 else ""))
 	roster.text = "\n".join(names)
+
+func _on_voice_speaking(_peer: int, _speaking: bool) -> void:
+	_refresh()
 
 func _show_notice(message: String) -> void:
 	status.text = message
