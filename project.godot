@@ -10,6 +10,7 @@ config/icon="res://assets/icon.png"
 
 [audio]
 
+driver/enable_input=true
 general/text_to_speech=true
 
 [autoload]
@@ -19,6 +20,7 @@ Profile="*res://src/core/profile.gd"
 Sfx="*res://src/core/sfx.gd"
 Net="*res://src/core/net.gd"
 Game="*res://src/core/game.gd"
+Voice="*res://src/core/voice.gd"
 
 [display]
 

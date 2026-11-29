@@ -214,7 +214,7 @@ const MUSIC := {
 }
 
 func music(track: String) -> void:
-	if track == _bgm_name:
+	if DisplayServer.get_name() == "headless" or track == _bgm_name:
 		return
 	_bgm_name = track
 	if _bgm:

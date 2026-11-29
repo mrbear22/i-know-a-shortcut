@@ -55,6 +55,7 @@ func _ready() -> void:
 	v.add_child(status_l)
 	v.add_child(UIK.label("Керування: WASD, Shift — біг, Space — стрибок, E — взяти/взаємодія, G — покласти, Q — кинути, ЛКМ — використати, ПКМ — видошукач, коліщатко — зум, F — позначка, 1 — помахати, M — мапа, J — енциклопедія, Tab — цілі.", 14, UIK.MUTED))
 	v.add_child(UIK.label("Гра через інтернет: хост відкриває UDP-порт %d (або використовуйте Radmin VPN / ZeroTier / Tailscale)." % Net.DEFAULT_PORT, 14, UIK.MUTED))
+	v.add_child(UIK.button("Голосовий чат", func(): get_node("/root/Main").open_panel(preload("res://src/ui/voice_panel.gd").new()), 0))
 	var qb := UIK.button("Вийти", func(): get_tree().quit(), 0)
 	v.add_child(qb)
 	Net.join_failed.connect(_on_join_failed)
