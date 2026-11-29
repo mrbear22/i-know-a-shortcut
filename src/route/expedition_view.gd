@@ -2,6 +2,7 @@ class_name ExpeditionView extends Camera3D
 ## One camera for the walking orbit, narrow passages and cabin viewpoints.
 
 var first_person := false
+var camera_aim := false
 var _blend := 0.0
 var _obstruction := 0.0
 var _bob := 0.0
@@ -12,7 +13,7 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 	var orbit := focus + angles * Vector3(0, 0.56, distance)
 	var open := _clear_position(focus, orbit)
 	var clearance := open.distance_to(focus)
-	if seated:
+	if seated or camera_aim:
 		first_person = true
 	else:
 		var blocked := clearance < (1.65 if first_person else 1.05)
@@ -39,7 +40,7 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 	v_offset = (cos(_bob * 2.0) - 1.0) * 0.5 * _amplitude
 	h_offset = sin(_bob) * _amplitude * 0.45
 	rotate_object_local(Vector3.FORWARD, sin(_bob) * _amplitude * 0.16)
-	fov = lerpf(fov, 68.0 + (9.0 if running and moving else 0.0), 1.0 - exp(-delta * 6.0))
+	fov = lerpf(fov, (50.0 if camera_aim else 68.0 + (9.0 if running and moving else 0.0)), 1.0 - exp(-delta * 6.0))
 
 func _clear_position(origin: Vector3, desired: Vector3) -> Vector3:
 	if origin.is_equal_approx(desired):

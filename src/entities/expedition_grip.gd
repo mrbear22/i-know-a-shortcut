@@ -2,8 +2,10 @@ class_name ExpeditionGrip extends RefCounted
 ## Geometry and hand targets shared by the authoritative carry pose and client visuals.
 
 static func dimensions(item: RigidBody3D) -> Vector3:
-	var collider := item.get_child(0) as CollisionShape3D
-	if collider:
+	for child in item.get_children():
+		var collider := child as CollisionShape3D
+		if not collider:
+			continue
 		var box := collider.shape as BoxShape3D
 		if box:
 			return box.size
@@ -13,7 +15,7 @@ static func dimensions(item: RigidBody3D) -> Vector3:
 	return Vector3.ONE * 0.25
 
 static func two_handed(item: RigidBody3D, size: Vector3) -> bool:
-	return item.mass >= 7.0 or size[size.max_axis_index()] >= 0.70
+	return item.get_meta("kind", "") == "mic" or item.mass >= 7.0 or size[size.max_axis_index()] >= 0.70
 
 static func carry_pose(player: Transform3D, item: RigidBody3D) -> Transform3D:
 	var size := dimensions(item)
@@ -21,7 +23,7 @@ static func carry_pose(player: Transform3D, item: RigidBody3D) -> Transform3D:
 	var long := size.z > maxf(size.x, size.y) * 2.0
 	var yaw := PI * 0.5 if long else 0.0
 	var depth := size.x if long else size.z
-	var position := Vector3(0.0 if both else 0.29, 0.89 if both else 1.04, -0.38 - depth * 0.5)
+	var position := Vector3(0.0 if both else 0.27, 0.95 if both else 0.98, -0.29 - minf(depth * 0.5, 0.34))
 	return player * Transform3D(Basis(Vector3.UP, yaw), position)
 
 static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
@@ -37,7 +39,12 @@ static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
 	for side in ([1, -1] if both else [1]):
 		var off := Vector3.ZERO
 		var normal := Vector3.ZERO
-		if long:
+		if item.get_meta("kind", "") == "mic":
+			off.z = -0.06 + signf(local_right.z) * side * 0.27
+			off.y = -0.022
+			normal = Vector3.DOWN
+			curl = 0.91
+		elif long:
 			off.z = signf(local_right.z) * side * minf(half.z * 0.83, 0.30)
 			off.x = -local_forward.x * half.x * 0.80
 			off.y = -half.y
@@ -51,7 +58,8 @@ static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
 		else:
 			var axis := local_forward.abs().max_axis_index()
 			normal[axis] = -signf(local_forward[axis])
-			off = normal * half[axis] + Vector3.UP * half.y * 0.13
+			off = normal * half[axis] - Vector3.UP * half.y * 0.45
+			normal = (normal * 0.55 + Vector3.DOWN * 0.84).normalized()
 		match surface:
 			"ellipsoid":
 				off /= (off / half).length()

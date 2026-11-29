@@ -2,7 +2,12 @@ class_name RouteVehicle extends CharacterBody3D
 
 const TOP_SPEED := 4.65
 const GEAR_LIMITS := {-1: 2.8, 0: 0.0, 1: 4.65, 2: 8.5, 3: 13.0}
-var gear := 1
+var gear := 1:
+	set(value):
+		gear = value
+		if _gear_display:
+			_gear_display.text = "R" if gear < 0 else ("N" if gear == 0 else str(gear))
+var _gear_display: Label3D
 var falling_speed := 0.0
 const SIZE := Vector3(2.76, 1.72, 5.13)
 const CABIN_CAPACITY := 6
@@ -90,6 +95,10 @@ func _ready() -> void:
 	for x in range(-3, 4):
 		MK.part(_visual, MK.box(Vector3(0.028, 0.31, 0.13)), Color("777862"), Vector3(x * 0.087, 0.79, -1.95))
 
+	_gear_display = _dash_label("1",Vector3(-0.39,1.43,-1.01),34)
+	_dash_label("W / S   газ / гальмо\nA / D   кермо\nZ / X   передачі",Vector3(-0.68,1.45,-1.01),16)
+	_dash_label("E   вихід",Vector3(0.66,1.39,-1.01),18)
+
 	_bed = AnimatableBody3D.new()
 	_bed.collision_layer = BED_LAYER
 	_bed.collision_mask = 0
@@ -115,6 +124,17 @@ func _ready() -> void:
 			MK.part(hinge, MK.box(Vector3(0.097, 0.055, 0.13)), dark, Vector3(0, 0.13, 0.70))
 			_door_pivots.append(hinge)
 			_door_colliders.append(_bed_box(Vector3(0.08, 0.42, 0.87), hinge.position + Vector3(0, 0, 0.44)))
+
+func _dash_label(caption: String, at: Vector3, font: int) -> Label3D:
+	var label := Label3D.new()
+	label.text = caption
+	label.font_size = font
+	label.pixel_size = 0.0016
+	label.outline_size = 3
+	label.modulate = Color("efd9a8")
+	_visual.add_child(label)
+	label.position = at
+	return label
 
 func _bed_box(size: Vector3, at: Vector3) -> CollisionShape3D:
 	var bounds := BoxShape3D.new()
@@ -227,7 +247,19 @@ func advance(plan: RoutePlan, s: float, x: float, deck: bool, heading := NAN, he
 	var target := _position(plan, s, x, deck)
 	if not is_nan(height_override):
 		target.y = height_override
+	var ignored: Array[RigidBody3D] = []
 	var collision := move_and_collide(target - position, true, 0.002)
+	while collision and ignored.size() < 8:
+		var light := collision.get_collider() as RigidBody3D
+		if not light or light.mass > 3.2 or light.freeze:
+			break
+		if absf(speed) > 0.15:
+			light.apply_central_impulse((-global_basis.z * speed + Vector3.UP * 0.9) * light.mass)
+		add_collision_exception_with(light)
+		ignored.append(light)
+		collision = move_and_collide(target-position,true,0.002)
+	for light in ignored:
+		remove_collision_exception_with(light)
 	blocking_body = collision.get_collider() if collision else null
 	impact = Vector3.ZERO
 	if collision:

@@ -1,5 +1,7 @@
 extends Node
 
+const Clips := preload("res://src/route/expedition_camera.gd")
+
 var ui_layer: CanvasLayer
 var screen: Control
 var panel: Control
@@ -107,8 +109,40 @@ func _close_journey() -> void:
 	if DisplayServer.get_name() != "headless":
 		Sfx.music("lobby")
 
+func share_clip(clip: Array) -> void:
+	if clip.is_empty() or Net.players.size() < 2:
+		return
+	if Net.is_server():
+		_send_clip(clip,1)
+	else:
+		_receive_clip.rpc_id(1,clip)
+
+@rpc("any_peer", "call_remote", "reliable", 7)
+func _receive_clip(clip: Array) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if not Net.is_server() or not Net.players.has(sender):
+		return
+	if Clips.save_clip(clip):
+		_send_clip(clip,sender)
+		_refresh_screen_clip()
+
+func _send_clip(clip: Array, author: int) -> void:
+	for peer in Net.players:
+		if peer != 1 and peer != author:
+			_store_shared_clip.rpc_id(peer,clip)
+
+@rpc("authority", "call_remote", "reliable", 7)
+func _store_shared_clip(clip: Array) -> void:
+	if Clips.save_clip(clip):
+		_refresh_screen_clip()
+
+func _refresh_screen_clip() -> void:
+	if is_instance_valid(screen) and screen.has_method("_refresh_tv"):
+		screen._refresh_tv()
+
 func _remove_journey() -> void:
 	if is_instance_valid(journey):
+		journey.finish_capture()
 		journey.hide()
 		journey.process_mode = Node.PROCESS_MODE_DISABLED
 		journey.name = "RetiredJourney"

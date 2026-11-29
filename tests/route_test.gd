@@ -63,6 +63,7 @@ func _run() -> void:
 	check(not journey.get_world_3d().direct_space_state.intersect_ray(road_scan).is_empty(), "Terrain ray missed the road")
 	await _check_movement_and_crash()
 	await _check_driving_controls()
+	await _check_light_camera_and_ground()
 	await _check_cargo_and_rescue()
 	var stopped := {}
 	var elapsed := 0.0
@@ -168,6 +169,7 @@ func _check_movement_and_crash() -> void:
 	journey.jeep.speed = RouteVehicle.TOP_SPEED
 	journey._drive(Vector2(0,1), 0.27)
 	check(journey.jeep.glass_broken and journey.rescue.bodies.has(1), "Frontal impact did not break glass or eject driver")
+	check(journey.health[1] > 0.0 and journey.health[1] < RouteJourney.MAX_HEALTH, "A typical crash must injure the driver without killing them")
 	if journey.rescue.bodies.has(1):
 		var doll := RouteRescue.ragdoll(journey.rescue.bodies[1])
 		check(doll.poses().size() == 14, "Ejected player did not have jointed limbs")
@@ -244,6 +246,39 @@ func _check_driving_controls() -> void:
 	journey.command(1, "shift_up")
 	_finish_seat_action()
 
+func _check_light_camera_and_ground() -> void:
+	var jeep := journey.jeep
+	var gear := RigidBody3D.new()
+	gear.mass = 1.2
+	gear.collision_layer = 2
+	gear.gravity_scale = 0.0
+	var collision := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.33,0.27,0.30)
+	collision.shape = box
+	gear.add_child(collision)
+	journey.add_child(gear)
+	gear.position = jeep.to_global(Vector3(0,0.65,-2.42))
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	jeep.speed = 4.0
+	var next := jeep.progress + 1.1
+	check(jeep.advance(journey.plan,next,0.0,false) and jeep.progress >= next,
+		"A light camera blocked the jeep")
+	await get_tree().physics_frame
+	check(gear.linear_velocity.length() > 0.4,"The jeep did not push the camera")
+	gear.queue_free()
+	jeep.place(journey.plan,5.0,0.0,false)
+	jeep.speed = 0.0
+	var player: CharacterBody3D = journey._peers[1]
+	var slope := journey.plan.point(31.0,-10.0)
+	slope.y = journey.terrain.ground_surface_y(slope)-0.18
+	player.position = slope
+	player.velocity = Vector3.ZERO
+	journey._walk(1,Vector2.ZERO,0.0,1.0/60.0)
+	check(player.position.y >= journey.terrain.ground_surface_y(player.position)-0.08,
+		"The player remained inside a sloped terrain triangle")
+
 func _check_cargo_and_rescue() -> void:
 	var host: CharacterBody3D = journey._peers[1]
 	var id := "0/cargo_test"
@@ -272,8 +307,12 @@ func _check_cargo_and_rescue() -> void:
 	downed.position.y -= 20.0
 	journey.rescue.update_losses(journey.plan, journey.jeep.progress, journey.held)
 	check(journey.rescue.lost.has(1) and not journey.rescue.bodies.has(1), "Fallen body was not marked lost")
+	journey._check_failure()
+	check(journey.failed, "Losing the entire team must fail the expedition")
 	journey.command(1, "revive")
-	check(not journey.rescue.down(1) and journey.walkers[1], "Lost player did not recover")
+	check(journey.rescue.down(1), "Failed expedition revived without returning to camp")
+	journey._revive(0, true)
+	journey.failed = false
 	for index in journey.plan.segments.size():
 		var station := RouteRescue.station_position(journey.plan, index)
 		check(RouteRescue.nearest_station(journey.plan, station) == index, "Checkpoint lookup missed a transition")

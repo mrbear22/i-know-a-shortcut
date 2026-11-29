@@ -10,7 +10,11 @@ var rescue: RouteRescue
 var _last_checkpoint := 0
 var seed_value: int
 var driver := 0
+const MAX_HEALTH := 160.0
 var finished := false
+var failed := false
+var health := {}
+var _stunned := {}
 var walkers := {}
 var _movement := {}
 var _remote_grounded := {}
@@ -30,6 +34,10 @@ var _hint_label: Label
 var _leave_button: Button
 var _camera: ExpeditionView
 var _stamina_bar: ProgressBar
+var _health_bar: ProgressBar
+var _capture := preload("res://src/route/expedition_camera.gd").new()
+var _recording := false
+var _rec_label: Label
 var _voice_label: Label
 var _yaw := 0.0
 var _pitch := -0.20
@@ -76,7 +84,14 @@ func setup(run_seed: int, loadout := {}) -> void:
 	_update_roster()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
+func finish_capture() -> void:
+	var clip := _capture.finish()
+	var main := get_parent()
+	if main and main.has_method("share_clip"):
+		main.share_clip(clip)
+
 func _exit_tree() -> void:
+	finish_capture()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _environment() -> void:
@@ -120,23 +135,36 @@ func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	var box := VBoxContainer.new()
-	box.position = Vector2(25, 23)
+	box.position = Vector2(26, 25)
+	box.add_theme_constant_override("separation", 7)
 	layer.add_child(box)
-	_progress_label = UIK.label("", 23, Color.WHITE, true)
-	_hint_label = UIK.label("", 18, Color.WHITE)
-	for label in [_progress_label, _hint_label]:
-		label.add_theme_color_override("font_shadow_color", Color.BLACK)
-		label.add_theme_constant_override("shadow_offset_x", 2)
-		label.add_theme_constant_override("shadow_offset_y", 2)
-		box.add_child(label)
-	_stamina_bar = ProgressBar.new()
-	_stamina_bar.max_value = 1.0
-	_stamina_bar.show_percentage = false
-	_stamina_bar.custom_minimum_size = Vector2(155.0, 7.0)
-	_stamina_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_health_bar = _meter(Color("e5776d"), 182.0, 8.0)
+	_health_bar.max_value = MAX_HEALTH
+	box.add_child(_health_bar)
+	_stamina_bar = _meter(Color("dfc689"), 143.0, 4.0)
 	box.add_child(_stamina_bar)
-	_leave_button = UIK.button("Завершити маршрут", func(): get_parent().end_journey())
-	_leave_button.position = Vector2(25, 126)
+	_progress_label = UIK.label("", 20, Color("f4ede0"))
+	_progress_label.position = Vector2(26, 62)
+	layer.add_child(_progress_label)
+	_hint_label = UIK.label("", 20, Color("f4ede0"))
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint_label.add_theme_color_override("font_outline_color", Color("1e231a"))
+	_hint_label.add_theme_constant_override("outline_size", 4)
+	_hint_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_hint_label.offset_top = -105
+	_hint_label.offset_bottom = -60
+	layer.add_child(_hint_label)
+	_rec_label = UIK.label("● REC", 17, Color("ed7869"), true)
+	_rec_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_rec_label.offset_left = -94
+	_rec_label.offset_top = 26
+	_rec_label.hide()
+	layer.add_child(_rec_label)
+	_leave_button = Button.new()
+	_leave_button.text = "Повернутися до табору"
+	_leave_button.flat = true
+	_leave_button.position = Vector2(20, 92)
+	_leave_button.pressed.connect(func(): get_parent().end_journey())
 	_leave_button.hide()
 	layer.add_child(_leave_button)
 	_voice_label = UIK.label("", 18, Color.WHITE)
@@ -151,6 +179,21 @@ func _build_hud() -> void:
 	Voice.speaking_changed.connect(_on_voice_speaking)
 	Voice.settings_changed.connect(_update_voice_hud)
 	_update_voice_hud()
+
+func _meter(tint: Color, width: float, height: float) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.max_value = 1.0
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(width,height)
+	bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0.07,0.10,0.07,0.68)
+	track.set_corner_radius_all(4)
+	var fill := track.duplicate() as StyleBoxFlat
+	fill.bg_color = tint
+	bar.add_theme_stylebox_override("background",track)
+	bar.add_theme_stylebox_override("fill",fill)
+	return bar
 
 func _toggle_pointer() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
@@ -185,6 +228,7 @@ func _update_roster() -> void:
 		_peers[peer] = body
 		walkers[peer] = true
 		_movement[peer] = ExpeditionMovement.new()
+		health[peer] = MAX_HEALTH
 	for peer in _peers.keys():
 		if not Net.players.has(peer):
 			_drop(peer)
@@ -195,6 +239,8 @@ func _update_roster() -> void:
 			walkers.erase(peer)
 			_inputs.erase(peer)
 			_movement.erase(peer)
+			health.erase(peer)
+			_stunned.erase(peer)
 			_seat_slots.erase(peer)
 			if peer == driver:
 				driver = 0
@@ -260,9 +306,7 @@ func command(peer: int, action: String) -> void:
 		return
 	var body: CharacterBody3D = _peers[peer]
 	var on_foot := bool(walkers.get(peer, false))
-	if rescue.down(peer):
-		if action == "revive" and _down_count() == _peers.size():
-			_recover_team()
+	if failed or rescue.down(peer):
 		return
 	match action:
 		"shift_up", "shift_down":
@@ -435,8 +479,9 @@ func _crash() -> void:
 		if through_glass and slot >= 3 and severe < 4.35:
 			continue
 		var launch := jeep.impact * 1.43 + Vector3.UP * (1.8 + severe * 0.31)
-		var downed := _knock_out(peer, launch)
-		downed.angular_velocity = launch.cross(Vector3.UP) * 0.65
+		var downed := _hurt(peer, 20.0 + severe * 4.0, launch, true)
+		if downed:
+			downed.angular_velocity = launch.cross(Vector3.UP) * 0.65
 
 func _drop(peer: int, impulse := Vector3.ZERO) -> void:
 	if not held.has(peer):
@@ -464,6 +509,46 @@ func _find_carryable(where: Vector3) -> String:
 			best = id
 			within = distance
 	return best
+
+func _hurt(peer: int, damage: float, impulse: Vector3, tumble: bool) -> RigidBody3D:
+	if rescue.down(peer):
+		return null
+	health[peer] = maxf(0.0, float(health.get(peer,MAX_HEALTH)) - damage)
+	if health[peer] > 0.0 and not tumble:
+		return null
+	if health[peer] > 0.0:
+		_stunned[peer] = _physics_clock + 2.6
+	var body := _knock_out(peer,impulse)
+	_check_failure()
+	return body
+
+func _check_failure() -> void:
+	if _peers.is_empty():
+		return
+	for peer in _peers:
+		if float(health.get(peer,MAX_HEALTH)) > 0.0 and not rescue.lost.has(peer):
+			return
+	failed = true
+	finished = false
+	jeep.speed = 0.0
+
+func _recover_stunned() -> void:
+	for peer in _stunned.keys():
+		if rescue.lost.has(peer):
+			_stunned.erase(peer)
+			health[peer] = 0.0
+			continue
+		var body: RigidBody3D = rescue.bodies.get(peer)
+		if not body or _physics_clock < float(_stunned[peer]) or body.linear_velocity.length() > 4.0:
+			continue
+		var player: CharacterBody3D = _peers[peer]
+		player.position = _walking_point(body.position)
+		player.velocity = Vector3.ZERO
+		player.set_meta("safe_ground",player.position)
+		rescue.clear_peer(peer)
+		_release_friend(peer)
+		walkers[peer] = true
+		_stunned.erase(peer)
 
 func _knock_out(peer: int, force := Vector3.ZERO) -> RigidBody3D:
 	var body: CharacterBody3D = _peers[peer]
@@ -510,25 +595,10 @@ func _revive(station: int, everyone: bool) -> void:
 		player.set_meta("safe_ground",player.position)
 		player.velocity = Vector3.ZERO
 		_movement[peer] = ExpeditionMovement.new()
+		health[peer] = MAX_HEALTH
+		_stunned.erase(peer)
 		walkers[peer] = true
 	_last_checkpoint = station
-
-func _recover_team() -> void:
-	var s := RouteRescue.checkpoint_s(_last_checkpoint)
-	var cargo := {}
-	for item in resources.active.values():
-		if item.collision_layer == RouteVehicle.CARGO_LAYER:
-			cargo[item] = jeep.global_transform.affine_inverse() * item.global_transform
-	jeep.place(plan, s, 0.0, false)
-	jeep.speed = 0.0
-	jeep.falling_speed = 0.0
-	jeep.gear = 1
-	for item in cargo:
-		item.global_transform = jeep.global_transform * cargo[item]
-		item.linear_velocity = Vector3.ZERO
-		item.angular_velocity = Vector3.ZERO
-	_revive(_last_checkpoint, true)
-	finished = false
 
 func _local_controls() -> Vector2:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -576,6 +646,9 @@ func _physics_process(delta: float) -> void:
 					var push := Vector3.LEFT * current - friend.linear_velocity * Vector3(0.38, 0.0, 0.76)
 					friend.apply_central_force(push * friend.mass * 1.14)
 		rescue.update_losses(plan, jeep.progress, held)
+		if not failed:
+			_recover_stunned()
+			_check_failure()
 		_snapshot_in -= delta
 		if _snapshot_in <= 0.0 and Net.players.size() > 1:
 			_snapshot_in = 0.05
@@ -620,26 +693,36 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 	var movement: ExpeditionMovement = _movement[peer]
 	movement.step(body, direction, sprint, plan.current_at(body.position), delta)
 	var fall_speed := body.velocity.y
+	var previous := body.position
 	body.move_and_slide()
 	s = -body.position.z
-	if body.position.y < plan.height(s, body.position.x - plan.center_x(s)) - 4.0 or absf(body.position.x - plan.center_x(s)) > RoutePlan.WIDTH - 1.0:
+	var lateral := absf(body.position.x - plan.center_x(s))
+	var ground := terrain.ground_surface_y(body.position)
+	var below_surface := ground - body.position.y
+	if lateral >= RoutePlan.WIDTH - 0.48 or below_surface > 1.45:
 		_drop(peer)
 		var safe: Vector3 = body.get_meta("safe_ground", _walking_point(plan.point(jeep.progress-3.0, 2.6)))
 		body.position = safe
 		body.velocity = Vector3.ZERO
+		body.reset_physics_interpolation()
 		return
-	if body.is_on_floor() and absf(body.position.x - plan.center_x(s)) < RoutePlan.WIDTH - 2.0:
+	if below_surface > 0.08:
+		var previous_ground := terrain.ground_surface_y(previous)
+		if ground - previous_ground > 0.20:
+			body.position = previous
+			body.velocity = Vector3(0,-0.4,0)
+			return
+		body.position.y = ground + 0.035
+		body.velocity.y = maxf(body.velocity.y, -0.5)
+	if body.is_on_floor() and absf(body.position.y-ground) < 0.30 and lateral < RoutePlan.WIDTH - 2.0:
 		body.set_meta("safe_ground",body.position + Vector3.UP*0.25)
-	if fall_speed < -9.0 and body.is_on_floor():
-		_knock_out(peer, Vector3(body.velocity.x, 0.0, body.velocity.z))
-		return
-	if absf(s - jeep.progress) > 105.0:
-		_knock_out(peer)
+	if fall_speed < -9.0 and (body.is_on_floor() or below_surface > 0.08):
+		_hurt(peer,clampf((-fall_speed-8.0)*3.7,6.0,95.0),Vector3(body.velocity.x,0.2,body.velocity.z),fall_speed < -13.0)
 		return
 	for index in body.get_slide_collision_count():
 		var item := body.get_slide_collision(index).get_collider() as RigidBody3D
 		if item and item.linear_velocity.length_squared() > 16.0:
-			_knock_out(peer, item.linear_velocity * 0.4)
+			_hurt(peer,clampf(item.mass*item.linear_velocity.length()*0.65,4.0,80.0),item.linear_velocity*0.4,item.mass > 5.0)
 			return
 	if held.has(peer):
 		var item: RigidBody3D = _held_item(held[peer])
@@ -652,7 +735,7 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 				proxy.move_with_root(before, item.global_transform)
 
 func _drive(motion: Vector2, delta: float) -> void:
-	if finished:
+	if finished or failed:
 		return
 	var index := plan.index_at(jeep.progress)
 	var section := plan.segments[index]
@@ -735,7 +818,7 @@ func _publish() -> void:
 	var states := rescue.snapshot()
 	for peer in Net.players:
 		if peer != 1:
-			_snapshot.rpc_id(peer, seed_value, [jeep.progress, jeep.lateral, jeep.speed, jeep.position.y, driver, finished, jeep.glass_broken, _last_checkpoint, _seat_slots, _seat_steps.keys(), _open_doors(), jeep.rotation.y, jeep.gear], poses, walkers, resources.sockets, held, states)
+			_snapshot.rpc_id(peer, seed_value, [jeep.progress, jeep.lateral, jeep.speed, jeep.position.y, driver, finished, jeep.glass_broken, _last_checkpoint, _seat_slots, _seat_steps.keys(), _open_doors(), jeep.rotation.y, jeep.gear, health, failed], poses, walkers, resources.sockets, held, states)
 			for objects in batches:
 				_object_snapshot.rpc_id(peer, seed_value, _snapshot_serial, objects)
 			for downed in rescue.bodies:
@@ -753,6 +836,8 @@ func _snapshot(token: int, vehicle: Array, poses: Dictionary, seats: Dictionary,
 	_vehicle_target = vehicle
 	_snapshot_age = 0.0
 	jeep.gear = vehicle[12]
+	health = vehicle[13]
+	failed = vehicle[14]
 	driver = vehicle[4]
 	finished = vehicle[5]
 	jeep.set_glass_broken(vehicle[6])
@@ -818,6 +903,25 @@ func _interpolate_network(delta: float) -> void:
 		item.transform = target if item.position.distance_to(target.origin) > 4.0 else item.transform.interpolate_with(target, weight)
 		item.collision_layer = record[1]
 
+func _holds_camera(peer: int) -> bool:
+	var id: String = held.get(peer,"")
+	var kind: String = resources.equipment.get(id,"")
+	return Content.item_behavior(kind) == "camera"
+
+func _update_camera_recording(peer: int, delta: float) -> void:
+	var active := DisplayServer.get_name() != "headless" and _holds_camera(peer) and not failed and not finished and not rescue.down(peer) and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	_camera.camera_aim = active
+	if active:
+		if _capture.frames.size() >= _capture.MAX_FRAMES:
+			finish_capture()
+		_capture.tick(get_viewport(),delta)
+	elif _recording:
+		finish_capture()
+	_rec_label.visible = active
+	_health_bar.visible = not active
+	_stamina_bar.visible = not active
+	_recording = active
+
 func _update_view(delta: float) -> void:
 	var me := Net.my_id()
 	var is_driving := me == driver
@@ -852,8 +956,9 @@ func _update_view(delta: float) -> void:
 		focus = eye - Vector3.UP * 0.20
 		orientation = _yaw
 		distance = 4.2
+	_update_camera_recording(me,delta)
 	_camera.follow(focus, eye, orientation, view_pitch, distance, seated, speed_m, running, grounded, delta)
-	_stamina_bar.visible = on_foot
+	_stamina_bar.visible = on_foot and not _recording
 	_stamina_bar.value = state.stamina if state else 1.0
 	for peer in _peers:
 		var body: CharacterBody3D = _peers[peer]
@@ -879,46 +984,27 @@ func _update_view(delta: float) -> void:
 		if in_cabin and not _seat_steps.has(peer):
 			grip = jeep.steering_grip() if peer == driver else jeep.passenger_grip(int(_seat_slots[peer]))
 		model.pose_grip(grip, delta)
-	var section := plan.segments[plan.index_at(jeep.progress)]
-	_progress_label.text = "%s    %d / %d м    Seed %d" % [RoutePlan.THEMES[section["id"]]["title"], int(jeep.progress), int(RoutePlan.LENGTH - 3.0), seed_value]
-	if rescue.down(me):
-		_hint_label.text = "Команда може повернути тебе в таборі." if rescue.lost.has(me) else "Ти непритомний. Друзі можуть відвезти тебе до табору."
-		if _down_count() == _peers.size():
-			_hint_label.text += "\nH — повернути команду до останнього табору."
+	_health_bar.value = float(health.get(me,MAX_HEALTH))
+	_progress_label.text = "Експедицію провалено" if failed else ("Ви дісталися цивілізації" if finished else "")
+	_leave_button.visible = failed or finished or Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
+	if failed or finished:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_hint_label.text = ""
+	if failed or finished or seated or _recording or rescue.down(me) or not local:
 		return
-	if finished:
-		_hint_label.text = "Ви дісталися цивілізації. Esc — відкрити меню."
-		return
-	_hint_label.text = "Передача %s   Z/X — перемкнути   W/S — газ/гальмо   A/D — кермо   E — вийти" % ["R" if jeep.gear == -1 else ("N" if jeep.gear == 0 else str(jeep.gear))] if is_driving else "WASD — іти   E — сісти   F — взяти / покласти   G — укласти   Q — кинути   R — до джипа"
-	if not is_driving and seated:
-		_hint_label.text = "Пасажир   E — вийти після зупинки"
+	var hints := PackedStringArray()
 	if held.has(me):
-		_hint_label.text += "\nF — відпустити   G — укласти   Q — кинути"
-	if walkers.get(me, false) and _peers.has(me):
-		_hint_label.text += "\nShift — спринт   Space — стрибок"
-		var player: CharacterBody3D = _peers[me]
-		var nearby := _find_carryable(player.position + Vector3.UP * 0.7)
-		if not nearby.is_empty() and not held.has(me):
+		if _holds_camera(me):
+			hints.append("ЛКМ  Запис")
+		hints.append("G  Покласти в кузов" if jeep.loading_spot(local.position) else "G  Укласти")
+		hints.append("Q  Кинути")
+	else:
+		var nearby := _find_carryable(local.position+Vector3.UP*0.7)
+		if not nearby.is_empty():
 			var label := resources.item_name(nearby)
-			_hint_label.text += "\nF — підняти " + ("напарника" if label.is_empty() else label)
-		if player.position.distance_to(jeep.position) < 4.4:
-			_hint_label.text += "\nE — сісти в джип."
-		var station := RouteRescue.nearest_station(plan, player.position)
-		if station >= 0:
-			_hint_label.text += "\nАктивний табір. H — відпочити й відновити друзів." if station == _last_checkpoint else "\nH — активувати табір, відпочити й відновити друзів."
-		if held.has(me) and jeep.loading_spot(player.position):
-			_hint_label.text += "\nG — покласти в кузов."
-	elif RouteRescue.nearest_station(plan, jeep.position) >= 0:
-		_hint_label.text += "\nТабір поруч. E — вийти."
-	if absf(jeep.progress - float(section["obstacle_at"])) < 23.0:
-		match section["challenge"]:
-			"bridge":
-				if not resources.repaired(plan.index_at(jeep.progress)):
-					_hint_label.text += "\nПідберіть довгі дошки на узбіччях. Піднесіть до розлому й натисніть G."
-			"traction":
-				if not resources.repaired(plan.index_at(jeep.progress)):
-					_hint_label.text += "\nПідкладіть два предмети під колеса. Колоди є перед низиною."
-			"debris":
-				_hint_label.text += "\nЗвільніть дорогу. Колоду та ящик можна віднести або відкинути."
-			"ford":
-				_hint_label.text += "\nНа броді джип рухається повільніше."
+			hints.append("F  Підняти " + ("напарника" if label.is_empty() else label))
+		if local.position.distance_to(jeep.position) < 4.4 and absf(jeep.speed) < 0.8:
+			hints.append("E  Сісти в джип")
+	if RouteRescue.nearest_station(plan,local.position) >= 0:
+		hints.append("H  Відпочити")
+	_hint_label.text = "    ·    ".join(hints)
