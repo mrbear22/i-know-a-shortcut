@@ -4,6 +4,47 @@ class_name ItemModels extends RefCounted
 ## Generated props (tools/blender/prop_glb.py). Blender front (-Y) arrives as +Z: turn to face -Z.
 const PROP_GLB := {"camera": "res://assets/items/camera.glb", "camera_pro": "res://assets/items/camera.glb"}
 static var _props := {}
+## Quaternius weapons (CC0): [model, layout, length in metres]. "blade" models point the
+## blade along +Y with the head toward -X; "gun" models point the muzzle along +X.
+const WEAPON_MODELS := {
+	"knife": ["res://assets/items/weapons/Knife.fbx", "blade", 0.42],
+	"hatchet": ["res://assets/items/weapons/Axe_Small.fbx", "blade", 0.64],
+	"revolver": ["res://assets/items/weapons/Revolver_1.fbx", "gun", 0.38],
+	"flaregun": ["res://assets/items/weapons/FlareGun.fbx", "gun", 0.34],
+	"shotgun": ["res://assets/items/weapons/Shotgun_2.fbx", "gun", 1.20],
+	"rifle": ["res://assets/items/weapons/SniperRifle_6.fbx", "gun", 1.30],
+}
+
+## Places a weapon model with its business end toward -Z, scaled to its real length.
+static func _weapon(type: String, n: Node3D) -> Vector3:
+	var spec: Array = WEAPON_MODELS[type]
+	if not ResourceLoader.exists(spec[0]):
+		MK.part(n, MK.box(Vector3(0.06, 0.08, spec[2])), Color("3a3a3a"))
+		return Vector3(0.06, 0.08, spec[2])
+	if not _props.has(spec[0]):
+		_props[spec[0]] = load(spec[0])
+	var inst: Node3D = _props[spec[0]].instantiate()
+	# blade: +Y -> -Z (tip forward), -X -> -Y (edge down), so the blade stands upright
+	var turn := Basis(Vector3(0, 1, 0), Vector3(0, 0, -1), Vector3(-1, 0, 0)) if spec[1] == "blade" else Basis(Vector3.UP, PI * 0.5)
+	var box := AABB()
+	var first := true
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		var m: MeshInstance3D = mi
+		var b: AABB = _relative(inst, m) * m.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	var turned := Transform3D(turn, Vector3.ZERO) * box
+	var scale := float(spec[2]) / maxf(turned.size.z, 0.001)
+	inst.transform = Transform3D(turn.scaled(Vector3.ONE * scale), -turned.get_center() * scale)
+	n.add_child(inst)
+	return turned.size * scale
+
+static func _relative(root: Node3D, node: Node3D) -> Transform3D:
+	var pose := Transform3D.IDENTITY
+	while node and node != root:
+		pose = node.transform * pose
+		node = node.get_parent() as Node3D
+	return pose
 
 static func _prop(type: String, n: Node3D) -> Vector3:
 	var path: String = PROP_GLB[type]
@@ -53,6 +94,8 @@ static func build(type: String) -> Array:
 static func _build_template(type: String) -> Array:
 	var n := Node3D.new()
 	var size := Vector3(0.3, 0.3, 0.3)
+	if WEAPON_MODELS.has(type):
+		return [n, _weapon(type, n)]
 	if PROP_GLB.has(type) and ResourceLoader.exists(PROP_GLB[type]):
 		size = _prop(type, n)
 		var led := MK.part(n, MK.sphere(0.018), Color("ff2a2a"), Vector3(size.x * 0.3, size.y * 0.45, -size.z * 0.2), Vector3.ZERO, Vector3.ONE, "glow")

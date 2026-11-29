@@ -76,6 +76,71 @@ func set_viewfinder(zoom: float) -> void:
 	_lens_zoom = zoom
 	queue_redraw()
 
+## optic: 0 none, 1 binoculars, 2 rifle scope. `sights` draws a small aiming dot.
+var _optic := 0
+var _optic_zoom := 1.0
+var _sights := false
+
+func set_optic(optic: int, zoom: float, sights: bool) -> void:
+	if optic == _optic and is_equal_approx(zoom, _optic_zoom) and sights == _sights:
+		return
+	_optic = optic
+	_optic_zoom = zoom
+	_sights = sights
+	if _optic_mask:
+		_optic_mask.visible = optic != 0
+	queue_redraw()
+
+const OPTIC_SHADER := """
+shader_type canvas_item;
+uniform vec2 screen = vec2(1600.0, 900.0);
+uniform vec2 left_center;
+uniform vec2 right_center;
+uniform float radius = 300.0;
+void fragment() {
+	vec2 at = UV * screen;
+	float inside = max(1.0 - smoothstep(radius - 3.0, radius + 3.0, distance(at, left_center)),
+		1.0 - smoothstep(radius - 3.0, radius + 3.0, distance(at, right_center)));
+	float edge = max(smoothstep(radius * 0.82, radius, distance(at, left_center)) * (1.0 - smoothstep(radius - 3.0, radius + 3.0, distance(at, left_center))),
+		smoothstep(radius * 0.82, radius, distance(at, right_center)) * (1.0 - smoothstep(radius - 3.0, radius + 3.0, distance(at, right_center))));
+	COLOR = vec4(0.01, 0.015, 0.01, max(1.0 - inside, edge * 0.55));
+}
+"""
+var _optic_mask: ColorRect
+
+func _draw_optic() -> void:
+	var center := size * 0.5
+	var radius := size.y * (0.36 if _optic == 1 else 0.44)
+	var holes: Array = [center + Vector2(-radius * 0.74, 0.0), center + Vector2(radius * 0.74, 0.0)] if _optic == 1 else [center, center]
+	if not _optic_mask:
+		_optic_mask = ColorRect.new()
+		_optic_mask.mouse_filter = MOUSE_FILTER_IGNORE
+		_optic_mask.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var shader := Shader.new()
+		shader.code = OPTIC_SHADER
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		_optic_mask.material = material
+		add_child(_optic_mask)
+		move_child(_optic_mask, 0)
+	var mask := _optic_mask.material as ShaderMaterial
+	mask.set_shader_parameter("screen", size)
+	mask.set_shader_parameter("left_center", holes[0])
+	mask.set_shader_parameter("right_center", holes[1])
+	mask.set_shader_parameter("radius", radius)
+	if _optic == 2:
+		var ink := Color(0.02, 0.02, 0.02, 0.9)
+		draw_line(center - Vector2(radius, 0.0), center - Vector2(12.0, 0.0), ink, 2.0, true)
+		draw_line(center + Vector2(12.0, 0.0), center + Vector2(radius, 0.0), ink, 2.0, true)
+		draw_line(center + Vector2(0.0, 12.0), center + Vector2(0.0, radius), ink, 2.0, true)
+		draw_line(center - Vector2(0.0, radius), center - Vector2(0.0, 12.0), ink, 1.2, true)
+		draw_circle(center, 1.6, Color("ff4a3a"), true)
+	var font := ThemeDB.fallback_font
+	var label := "%.1f×" % _optic_zoom + ("   Колесо · Зум" if _optic == 1 else "")
+	var at := Vector2(center.x - font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x * 0.5, center.y + radius - 34.0)
+	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, SHADOW)
+	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, IVORY)
+
 func _viewfinder() -> void:
 	var inset := Vector2(maxf(size.x*0.135,38.0),maxf(size.y*0.12,28.0))
 	var bounds := Rect2(inset,size-inset*2.0)
@@ -136,6 +201,13 @@ func _draw() -> void:
 	if _lens_zoom > 0.0:
 		_viewfinder()
 		return
+	if _optic != 0:
+		_draw_optic()
+		return
+	if _sights:
+		var middle := size * 0.5
+		draw_circle(middle, 3.2, SHADOW, true)
+		draw_circle(middle, 1.9, Color("ff6a4a"), true)
 	if _inventory_visible:
 		_draw_inventory()
 	var origin := Vector2(29, size.y-75)

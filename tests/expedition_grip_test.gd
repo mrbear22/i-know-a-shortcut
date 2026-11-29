@@ -28,7 +28,7 @@ func _check() -> void:
 			add_child(item)
 			item.global_transform = ExpeditionGrip.carry_pose(model.global_transform, item)
 			var contacts := ExpeditionGrip.contacts(item, model.global_transform)
-			if contacts.size() != (1 if kind in ["stone", "camera"] else 2):
+			if contacts.size() != 2:
 				failed = true
 				push_error("Unexpected number of hands on %s" % kind)
 			for tick in 24:

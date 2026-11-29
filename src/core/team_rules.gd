@@ -6,7 +6,7 @@ const START_STATE := {
 	"fans": 0,
 	"views": 0,
 	"day": 1,
-	"owned": {"camera": 1, "tape_std": 3, "tripod": 1, "binoculars": 1, "banana": 2, "medkit": 1},
+	"owned": {"camera": 1, "tape_std": 3, "tripod": 1, "binoculars": 1, "banana": 2, "medkit": 1, "knife": 1, "revolver": 1},
 	"loadout": {},
 	"contract": "",
 	"offers": [],

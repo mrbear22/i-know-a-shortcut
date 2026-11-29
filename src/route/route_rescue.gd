@@ -144,6 +144,7 @@ func make_body(peer: int, pose: Transform3D, authority: bool, clothes: Dictionar
 	body.freeze = not authority
 	body.continuous_cd = true
 	body.angular_damp = 0.9
+	body.physics_material_override = RouteRagdoll.SLIDE
 	var collision := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.23

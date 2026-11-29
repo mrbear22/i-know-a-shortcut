@@ -17,6 +17,8 @@ const LINKS := [
 	["shin.R", "thigh.R", "foot.R", 0.091, 2.4, 0.78],
 	["foot.R", "shin.R", "", 0.094, 0.9, 0.64],
 ]
+## Clothes slide over the ground, so a rescuer can drag a teammate at walking pace.
+static var SLIDE := _slide_material()
 var _root: RigidBody3D
 var _model: PlayerModel
 var _skeleton: Skeleton3D
@@ -25,6 +27,11 @@ var _bindings: Array = []
 var _targets: Array = []
 var _authority := true
 var _front_in_chest := Vector3.FORWARD
+
+static func _slide_material() -> PhysicsMaterial:
+	var material := PhysicsMaterial.new()
+	material.friction = 0.45
+	return material
 
 func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 	_root = root_body
@@ -61,6 +68,7 @@ func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 		part.continuous_cd = true
 		part.linear_damp = 0.15
 		part.angular_damp = 1.25
+		part.physics_material_override = SLIDE
 		part.freeze = not authority
 		var shape := CollisionShape3D.new()
 		var capsule := CapsuleShape3D.new()
@@ -95,7 +103,7 @@ func _process(delta: float) -> void:
 	for i in _bindings.size():
 		var binding: Array = _bindings[i]
 		var part: RigidBody3D = binding[1]
-		if not _authority and i > 0 and i - 1 < _targets.size():
+		if not _authority and i > 0 and i - 1 < _targets.size() and _received.size() < 2:
 			var target: Transform3D = _targets[i - 1]
 			part.global_transform = target if part.global_position.distance_to(target.origin) > 3.0 else part.global_transform.interpolate_with(target, 1.0 - exp(-delta * 18.0))
 		var pose: Transform3D = to_skeleton * part.global_transform * binding[2]
@@ -171,5 +179,37 @@ func poses() -> Array:
 		data.append(_bindings[i][1].global_transform)
 	return data
 
-func receive(data: Array) -> void:
+## Received segment poses with the host time they were taken at, oldest first.
+var _received: Array = []
+
+func receive(data: Array, at := -1.0) -> void:
 	_targets = data
+	if at < 0.0:
+		return
+	if not _received.is_empty() and at <= float(_received[-1][0]):
+		return
+	_received.append([at, data])
+	if _received.size() > 6:
+		_received.pop_front()
+
+## Clients: place the segments at host time `at`, between two received snapshots.
+func render_at(at: float, delta: float) -> void:
+	if _authority or _received.size() < 2:
+		return
+	var earlier: Array = _received[-2]
+	var later: Array = _received[-1]
+	for index in range(_received.size() - 1, 0, -1):
+		if float(_received[index - 1][0]) <= at:
+			earlier = _received[index - 1]
+			later = _received[index]
+			break
+	var span := maxf(float(later[0]) - float(earlier[0]), 0.001)
+	var weight := clampf((at - float(earlier[0])) / span, 0.0, 1.0)
+	var a: Array = earlier[1]
+	var b: Array = later[1]
+	for i in range(1, _bindings.size()):
+		if i - 1 >= a.size() or i - 1 >= b.size():
+			break
+		var part: RigidBody3D = _bindings[i][1]
+		var target: Transform3D = (a[i - 1] as Transform3D).interpolate_with(b[i - 1], weight)
+		part.global_transform = target if part.global_position.distance_to(target.origin) > 3.0 else part.global_transform.interpolate_with(target, 1.0 - exp(-delta * 40.0))

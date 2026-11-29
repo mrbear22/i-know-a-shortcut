@@ -129,7 +129,3 @@ func _bus_volume(bus: String, linear: float) -> void:
 	linear = clampf(linear, 0.0, 1.0)
 	AudioServer.set_bus_mute(index, linear <= 0.001)
 	AudioServer.set_bus_volume_db(index, linear_to_db(maxf(linear, 0.001)))
-
-## Text-to-speech bypasses the mixer, so the narrator volume is applied to it directly.
-func tts_volume(base: int) -> int:
-	return roundi(base * clampf(float(data["master"]), 0.0, 1.0) * clampf(float(data["narration"]), 0.0, 1.0))

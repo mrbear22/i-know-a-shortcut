@@ -1,5 +1,5 @@
 extends Node
-## Procedurally synthesised sound bank (no audio assets needed for v1) + narrator TTS.
+## Procedurally synthesised sound bank (no audio assets needed for v1) + recorded narrator lines.
 
 const RATE := 22050
 const ROUTE_SAMPLES := {
@@ -13,7 +13,6 @@ var _route_samples := {}
 var bank := {}
 var _ambient: AudioStreamPlayer
 var _music: AudioStreamPlayer
-var _uk_voice := ""
 
 func _ready() -> void:
 	var rng := RandomNumberGenerator.new()
@@ -34,11 +33,12 @@ func _ready() -> void:
 	bank["whoosh"] = _make(0.3, func(t, d): return rng.randf_range(-1, 1) * sin(PI * t / d) * 0.3)
 	bank["tape"] = _make(0.35, func(t, d): return (rng.randf_range(-1, 1) * exp(-t * 40) + rng.randf_range(-1, 1) * exp(-abs(t - 0.22) * 60)) * 0.6)
 	bank["chirp"] = _make(0.25, func(t, d): return sin(TAU * (2600 + 1200 * sin(TAU * 18 * t)) * t) * _env(t, d, 0.01, 0.08) * 0.3)
+	# Gunfire: a noise crack over a low body thump, then a short rolling tail.
+	bank["gunshot"] = _make(0.9, func(t, d): return clampf((rng.randf_range(-1, 1) * exp(-t * 34.0) * 1.4 + sin(TAU * (95 - 40 * t) * t) * exp(-t * 11.0) + rng.randf_range(-1, 1) * 0.18 * exp(-t * 4.5)), -1.0, 1.0))
+	bank["shotgun"] = _make(1.1, func(t, d): return clampf((rng.randf_range(-1, 1) * exp(-t * 22.0) * 1.5 + sin(TAU * (70 - 25 * t) * t) * exp(-t * 7.0) * 1.1 + rng.randf_range(-1, 1) * 0.22 * exp(-t * 3.2)), -1.0, 1.0))
+	bank["flare"] = _make(0.8, func(t, d): return (rng.randf_range(-1, 1) * exp(-t * 30.0) * 0.8 + rng.randf_range(-1, 1) * 0.35 * smoothstep(0.0, 0.12, t) * exp(-t * 3.0)) * 0.8)
 	bank["ambient"] = _make_ambient(rng)
 	bank["theme"] = _make_theme()
-	var voices := DisplayServer.tts_get_voices_for_language("uk")
-	if voices.size() > 0:
-		_uk_voice = voices[0]
 
 # ---------------------------------------------------------------- synthesis helpers
 func _env(t: float, d: float, a: float, r: float) -> float:
@@ -241,8 +241,8 @@ func music(track: String) -> void:
 	_bgm.play()
 	create_tween().tween_property(_bgm, "volume_db", MUSIC[track][1], 1.2)
 
-## Narrator: plays the recorded voice for a line if there is one, otherwise system TTS
-## (only when a Ukrainian voice is installed). Subtitles are always shown by the caller.
+## Narrator: plays the recorded voice for a line if there is one; text-only lines stay
+## silent. Subtitles are always shown by the caller.
 var _narr: AudioStreamPlayer
 var _voice_cache := {}
 
@@ -258,7 +258,6 @@ func narrate(text: String) -> void:
 	hush()
 	var st := _voice_stream(text)
 	if st == null:
-		say(text)
 		return
 	_narr = AudioStreamPlayer.new()
 	_narr.stream = st
@@ -277,14 +276,7 @@ func narr_len(text: String) -> float:
 		return st.get_length()
 	return text.length() * 0.06 + 0.6
 
-func say(text: String) -> void:
-	if _uk_voice != "" and text != "":
-		DisplayServer.tts_stop()
-		DisplayServer.tts_speak(text, _uk_voice, Settings.tts_volume(60), 0.85, 0.95)
-
 func hush() -> void:
 	if _narr and is_instance_valid(_narr):
 		_narr.queue_free()
 	_narr = null
-	if _uk_voice != "":
-		DisplayServer.tts_stop()

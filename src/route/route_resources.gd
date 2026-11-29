@@ -5,6 +5,8 @@ signal impact_sound(cue: String, at: Vector3, volume: float)
 const PROP_MODELS := {"log":"WoodLog_Moss", "branch":"WoodLog", "stone":"Rock_Moss_5",
 	"crate":"FirstAidKit_Hard", "barrel":"PropaneTank", "shovel":"Shovel", "axe":"Axe",
 	"torch":"Torch", "paddle":"Raft_Paddle"}
+## Pack models whose working end points up (+Y) and so turns the other way onto -Z.
+const HEAD_UP := {"Axe": -1}
 const MATERIALS := {
 	"log": {"size": Vector3(0.47, 0.48, 4.1), "mass": 18.0, "color": "745033"},
 	"plank": {"size": Vector3(0.93, 0.15, 6.0), "mass": 8.0, "color": "a47946"},
@@ -219,7 +221,8 @@ func _add_pack_model(parent: Node3D, id: String, size: Vector3) -> bool:
 	if size.z > maxf(size.x,size.y)*1.85:
 		match bounds.size.max_axis_index():
 			Vector3.AXIS_X: turn = Basis(Vector3.UP,PI*0.5)
-			Vector3.AXIS_Y: turn = Basis(Vector3.RIGHT,PI*0.5)
+			# Tools point their working end to -Z, the end the hands are kept away from.
+			Vector3.AXIS_Y: turn = Basis(Vector3.RIGHT,PI*0.5 * float(HEAD_UP.get(id, 1)))
 	var measured := Transform3D(turn,Vector3.ZERO)*bounds
 	var conversion := Basis.from_scale(size/measured.size.max(Vector3.ONE*0.01))
 	var setup := Transform3D(conversion*turn,-(conversion*measured.get_center()))

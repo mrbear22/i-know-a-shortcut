@@ -603,9 +603,9 @@ func _settle_walk_support(delta: float) -> void:
 		_skel.set_bone_pose_position(index, _skel.get_bone_pose_position(index)
 			+ model_basis.inverse() * (Vector3.UP * _support_offset))
 
-func pose_impact(key: String, progress: float) -> void:
+func pose_impact(key: String, progress: float, strength := 1.0) -> void:
 	var time := clampf(progress, 0.0, 1.0)
-	var weight := smoothstep(0.0, 0.17, time) * (1.0 - smoothstep(0.72, 1.0, time))
+	var weight := smoothstep(0.0, 0.17, time) * (1.0 - smoothstep(0.72, 1.0, time)) * strength
 	_blend_clip(key, time, weight, IMPACT_PARTS, Vector3(0.52, 0.25, 0.28))
 
 var _scarf_motion := Vector3.ZERO
@@ -969,6 +969,45 @@ func pose_drag_grip(surface: Vector3, normal: Vector3, delta: float, brace := []
 		contacts[-1] = brace
 	pose_grip(contacts, delta)
 
+var _torso_bounds := Vector4.ZERO
+
+## Model-space torso as an elliptic column: x radius, z radius, bottom and top height.
+func torso_bounds() -> Vector4:
+	if _torso_bounds != Vector4.ZERO:
+		return _torso_bounds
+	var shoulder := 0.22
+	var bottom := 0.62
+	var top := 1.40
+	if _bones.has("upper_arm." + _right):
+		shoulder = maxf(0.12, absf(float(_bones["upper_arm." + _right][3].x)))
+	if _bones.has("hips"):
+		bottom = float(_bones["hips"][3].y)
+	if _bones.has("head"):
+		top = float(_bones["head"][3].y)
+	_torso_bounds = Vector4(shoulder * 1.05, shoulder * 0.72, bottom, top)
+	return _torso_bounds
+
+## Moves a hand target that lies inside the torso to just outside its surface.
+## Points in front of the chest are pushed forward, the rest outward to the side.
+func clear_of_torso(point: Vector3, side: int, margin := 0.07) -> Vector3:
+	var bounds := torso_bounds()
+	var local := global_transform.affine_inverse() * point
+	if local.y < bounds.z - 0.05 or local.y > bounds.w + 0.05:
+		return point
+	var rx := bounds.x + margin
+	var rz := bounds.y + margin
+	var radial := Vector2(local.x / rx, local.z / rz)
+	if radial.length_squared() >= 1.0:
+		return point
+	if radial.length_squared() < 0.0001:
+		radial = Vector2(0.0, -1.0)
+	if radial.y > -0.35 and radial.y < 0.35:
+		radial.x = float(side) * maxf(absf(radial.x), 0.35)
+	radial = radial.normalized()
+	local.x = radial.x * rx
+	local.z = radial.y * rz
+	return global_transform * local
+
 ## Apply grip targets after the normal locomotion pose. The solve preserves bone lengths.
 func pose_grip(contacts: Dictionary, delta: float) -> void:
 	if not _skel:
@@ -978,6 +1017,8 @@ func pose_grip(contacts: Dictionary, delta: float) -> void:
 		var contact: Array = contacts.get(side, [])
 		var previous: Array = _grip_points.get(side, [])
 		if not contact.is_empty():
+			contact = contact.duplicate()
+			contact[0] = clear_of_torso(contact[0], side)
 			_grip_points[side] = contact
 		var weight := move_toward(float(_grip_blend.get(side, 0.0)), 0.0 if contact.is_empty() else 1.0, delta * 9.0)
 		_grip_blend[side] = weight

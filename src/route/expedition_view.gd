@@ -5,6 +5,8 @@ var first_person := false
 var camera_aim := false
 var optical_zoom := 1.0
 var selfie := false
+## Field of view while camera_aim is on, when no lens zoom applies (a raised blade).
+var fov_override := 0.0
 var _blend := 0.0
 var _obstruction := 0.0
 var _bob := 0.0
@@ -88,7 +90,7 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 	shake(self, _impact_time, _impact * (0.55 if camera_aim else 1.0))
 	_impact_time += delta
 	_impact *= exp(-delta * 6.8)
-	var target_fov := lens_fov(optical_zoom) if camera_aim else 68.0 + (9.0 if running and moving else 0.0)
+	var target_fov := (fov_override if fov_override > 0.0 else lens_fov(optical_zoom)) if camera_aim else 68.0 + (9.0 if running and moving else 0.0)
 	fov = lerpf(fov,target_fov,1.0-exp(-delta*11.0))
 
 static func lens_fov(zoom: float) -> float:

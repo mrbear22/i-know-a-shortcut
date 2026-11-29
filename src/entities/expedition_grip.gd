@@ -14,13 +14,18 @@ static func dimensions(item: RigidBody3D) -> Vector3:
 			return Vector3.ONE * capsule.radius * 2.0 + collider.basis.y.abs() * (capsule.height - capsule.radius * 2.0)
 	return Vector3.ONE * 0.25
 
-static func two_handed(item: RigidBody3D, size: Vector3) -> bool:
-	return item.get_meta("kind", "") == "mic" or item.mass >= 7.0 or size[size.max_axis_index()] >= 0.70
+## Every carried item is held in both hands. A one-handed hold of a small item
+## twisted the wrist at the side of the body.
+static func two_handed(_item: RigidBody3D, _size: Vector3) -> bool:
+	return true
 
 static func axial_tool(item: RigidBody3D) -> bool:
 	return item.get_meta("kind", "") in ["shovel", "axe", "paddle"]
 
 static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vector3.ZERO) -> Transform3D:
+	if RouteWeapons.handled(item):
+		var forward := -player.basis.z
+		return RouteWeapons.held_pose(player, item, 1.45, Vector2(atan2(-forward.x, -forward.z), 0.0), RouteWeapons.SWING_REST, 0.0)
 	var size := dimensions(item)
 	var both := two_handed(item, size)
 	var long := size.z > maxf(size.x, size.y) * 2.0
@@ -42,6 +47,8 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 	return player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.UP, yaw), position)
 
 static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
+	if RouteWeapons.handled(item):
+		return RouteWeapons.contacts(item)
 	var half := dimensions(item) * 0.5
 	var both := two_handed(item, half * 2.0)
 	var long := half.z > maxf(half.x, half.y) * 2.0
