@@ -42,17 +42,17 @@ func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 		return
 	_skeleton.force_update_all_bone_transforms()
 	var frame := _skeleton.global_transform
-	var hips := _skeleton.find_bone("hips")
+	var hips := model.rig_bone("hips")
 	_segments["hips"] = root_body
 	_bindings.append([hips, root_body, root_body.global_transform.affine_inverse() * frame * _skeleton.get_bone_global_pose(hips)])
 	root_body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 	for spec in LINKS:
-		var bone := _skeleton.find_bone(spec[0])
+		var bone := model.rig_bone(spec[0])
 		var parent: RigidBody3D = _segments.get(spec[1])
 		if bone < 0 or not parent:
 			continue
 		var start := frame * _skeleton.get_bone_global_pose(bone)
-		var next := _skeleton.find_bone(spec[2]) if not String(spec[2]).is_empty() else -1
+		var next := model.rig_bone(spec[2]) if not String(spec[2]).is_empty() else -1
 		var end := (frame * _skeleton.get_bone_global_pose(next)).origin if next >= 0 else start.origin + start.basis.y.normalized() * float(spec[3]) * 1.22
 		var direction := (end - start.origin).normalized()
 		var binormal := start.basis.z.normalized()

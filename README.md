@@ -1,4 +1,4 @@
-# I know a Shortcut!
+# I Know a Shortcut!
 
 A goofy co-op game about the four words that send a group of friends on their wildest adventures: “I know a shortcut!”
 

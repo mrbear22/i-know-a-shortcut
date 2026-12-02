@@ -1,0 +1,226 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/route/test_spiral.glb" id="Landscape"]
+[ext_resource type="PackedScene" path="res://src/route/jungle_dressing.tscn" id="Dressing"]
+[ext_resource type="Shader" path="res://src/route/route_ground.gdshader" id="GroundShader"]
+[ext_resource type="Texture2D" path="res://assets/route/ground_brush_masks.png" id="BrushMasks"]
+[ext_resource type="Shader" path="res://src/route/route_water.gdshader" id="WaterShader"]
+
+[sub_resource type="ShaderMaterial" id="ForestFloor"]
+shader = ExtResource("GroundShader")
+shader_parameter/brush_masks = ExtResource("BrushMasks")
+shader_parameter/track_strength = 0.0
+
+[sub_resource type="ShaderMaterial" id="PoolWater"]
+shader = ExtResource("WaterShader")
+shader_parameter/water_color = Color(0.26, 0.55, 0.43, 1)
+shader_parameter/current = 0.17
+shader_parameter/foam_strength = 0.41
+
+[sub_resource type="ProceduralSkyMaterial" id="Daylight"]
+sky_top_color = Color(0.27, 0.53, 0.79, 1)
+sky_horizon_color = Color(0.68, 0.79, 0.86, 1)
+ground_bottom_color = Color(0.39, 0.52, 0.47, 1)
+ground_horizon_color = Color(0.60, 0.75, 0.73, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("Daylight")
+
+[sub_resource type="Environment" id="JungleEnvironment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.72, 0.82, 0.94, 1)
+ambient_light_energy = 0.62
+fog_enabled = true
+fog_light_color = Color(0.59, 0.71, 0.61, 1)
+fog_density = 0.012
+fog_sky_affect = 0.0
+ssao_enabled = true
+ssao_radius = 1.35
+ssao_intensity = 1.35
+
+[sub_resource type="BoxShape3D" id="FinishVolume"]
+size = Vector3(5.8, 4.2, 6.6)
+
+[sub_resource type="PhysicsMaterial" id="log_surface"]
+friction = 0.62
+
+[sub_resource type="CylinderShape3D" id="log_shape"]
+height = 3.2
+radius = 0.28
+
+[sub_resource type="PhysicsMaterial" id="branch_surface"]
+friction = 0.81
+
+[sub_resource type="CylinderShape3D" id="branch_shape"]
+height = 1.6
+radius = 0.09
+
+[node name="JunglePass" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("JungleEnvironment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.81, -0.48, 0)
+light_color = Color(1, 0.96, 0.86, 1)
+light_energy = 1.46
+shadow_enabled = true
+directional_shadow_max_distance = 63.0
+
+[node name="Landscape" parent="." instance=ExtResource("Landscape")]
+
+[node name="Ground" parent="Landscape" index="2"]
+material_override = SubResource("ForestFloor")
+
+[node name="Water" parent="Landscape" index="32"]
+material_override = SubResource("PoolWater")
+
+[node name="Start" type="Marker3D" parent="."]
+position = Vector3(-15.400, 3.591, 24.600)
+rotation = Vector3(0, 0.12, 0)
+
+[node name="VehicleSpawn" type="Marker3D" parent="."]
+position = Vector3(-15.000, 3.905, 21.300)
+rotation = Vector3(0, -0.91, 0)
+metadata/vehicle_item = "jeep"
+metadata/vehicle_level = 1
+
+[node name="Rest" type="Marker3D" parent="."]
+position = Vector3(-15.400, 3.591, 24.600)
+
+[node name="Equipment" type="Marker3D" parent="."]
+position = Vector3(-20.400, 3.507, 26.000)
+
+[node name="Recovery" type="Marker3D" parent="."]
+position = Vector3(0.000, -8.000, 0.000)
+
+[node name="Finish" type="Area3D" parent="."]
+position = Vector3(16.8, 6.352, -22.8)
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+
+[node name="Volume" type="CollisionShape3D" parent="Finish"]
+position = Vector3(0, 1.18, 0)
+shape = SubResource("FinishVolume")
+
+[node name="Sign" type="Label3D" parent="Finish"]
+position = Vector3(0, 1.75, 0)
+billboard = 1
+text = "ФІНІШ"
+font_size = 64
+pixel_size = 0.0048
+outline_size = 10
+modulate = Color(1, 0.91, 0.69, 1)
+
+[node name="WetGround" type="Node3D" parent="."]
+
+[node name="SaturatedSoil" type="Marker3D" parent="WetGround"]
+position = Vector3(-12.000, 0.910, 6.100)
+metadata/radii = Vector2(15.0, 11.5)
+metadata/footing = 0.70
+
+[node name="Jungle" parent="." instance=ExtResource("Dressing")]
+
+[node name="CourseModules" type="Node3D" parent="."]
+
+[node name="Talus" type="Node3D" parent="CourseModules"]
+
+[node name="Scatter0" type="Node3D" parent="CourseModules/Talus"]
+
+[node name="Stone0" type="Marker3D" parent="CourseModules/Talus/Scatter0"]
+position = Vector3(-16.200, 4.613, -3.400)
+rotation = Vector3(0, 0.0000, 0)
+scale = Vector3(0.650, 0.650, 0.650)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Stone1" type="Marker3D" parent="CourseModules/Talus/Scatter0"]
+position = Vector3(-24.400, 1.265, 10.100)
+rotation = Vector3(0, 1.1000, 0)
+scale = Vector3(0.650, 0.650, 0.650)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Stone2" type="Marker3D" parent="CourseModules/Talus/Scatter0"]
+position = Vector3(8.600, 3.571, -13.400)
+rotation = Vector3(0, 2.2000, 0)
+scale = Vector3(0.650, 0.650, 0.650)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Scatter1" type="Node3D" parent="CourseModules/Talus"]
+
+[node name="Stone0" type="Marker3D" parent="CourseModules/Talus/Scatter1"]
+position = Vector3(-17.200, 5.543, -2.900)
+rotation = Vector3(0, 1.1000, 0)
+scale = Vector3(0.650, 0.650, 0.650)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Stone1" type="Marker3D" parent="CourseModules/Talus/Scatter1"]
+position = Vector3(-23.800, 0.970, 10.900)
+rotation = Vector3(0, 2.2000, 0)
+scale = Vector3(0.650, 0.650, 0.650)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Stone2" type="Marker3D" parent="CourseModules/Talus/Scatter1"]
+position = Vector3(9.400, 3.489, -13.600)
+rotation = Vector3(0, 3.3000, 0)
+scale = Vector3(0.650, 0.650, 0.650)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Supplies" type="Node3D" parent="."]
+
+[node name="Debris" type="Node3D" parent="Supplies"]
+
+[node name="Scatter0" type="Node3D" parent="Supplies/Debris"]
+
+[node name="Log" type="Marker3D" parent="Supplies/Debris/Scatter0"]
+position = Vector3(-10.700, 3.725, 17.900)
+rotation = Vector3(0, 1.09, 0)
+metadata/kind = "log"
+metadata/dimensions = Vector3(0.56, 0.56, 3.2)
+metadata/mass = 15.5
+metadata/material = SubResource("log_surface")
+metadata/shape = SubResource("log_shape")
+metadata/shape_rotation = Vector3(1.570796, 0, 0)
+
+[node name="Branch" type="Marker3D" parent="Supplies/Debris/Scatter0"]
+position = Vector3(10.900, 3.659, 17.100)
+rotation = Vector3(0, 0.54, 0)
+metadata/kind = "branch"
+metadata/dimensions = Vector3(0.18, 0.18, 1.6)
+metadata/mass = 2.0
+metadata/material = SubResource("branch_surface")
+metadata/shape = SubResource("branch_shape")
+metadata/shape_rotation = Vector3(1.570796, 0, 0)
+
+[node name="Scatter1" type="Node3D" parent="Supplies/Debris"]
+
+[node name="Log" type="Marker3D" parent="Supplies/Debris/Scatter1"]
+position = Vector3(-11.020, 3.726, 17.470)
+rotation = Vector3(0, 1.09, 0)
+metadata/kind = "log"
+metadata/dimensions = Vector3(0.56, 0.56, 3.2)
+metadata/mass = 15.5
+metadata/material = SubResource("log_surface")
+metadata/shape = SubResource("log_shape")
+metadata/shape_rotation = Vector3(1.570796, 0, 0)
+
+[node name="Branch" type="Marker3D" parent="Supplies/Debris/Scatter1"]
+position = Vector3(10.580, 3.760, 16.670)
+rotation = Vector3(0, 0.54, 0)
+metadata/kind = "branch"
+metadata/dimensions = Vector3(0.18, 0.18, 1.6)
+metadata/mass = 2.0
+metadata/material = SubResource("branch_surface")
+metadata/shape = SubResource("branch_shape")
+metadata/shape_rotation = Vector3(1.570796, 0, 0)
+
+[editable path="Landscape"]

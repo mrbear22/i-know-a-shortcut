@@ -37,15 +37,19 @@ func set_look(p_look: Dictionary) -> void:
 	var nl := CosmeticDB.sanitize(p_look)
 	if nl == look:
 		return
+	var same_body: bool = nl.get("body") == look.get("body")
 	look = nl
-	if _glb and _glb.get_meta("path", "") == _glb_path():
+	if _glb and same_body:
 		_apply_wardrobe()
 		return
 	_glb = null
+	_rig = {}
+	_motion = {}
 	_backpack = null
 	_skel = null
 	_bones.clear()
 	for c in get_children():
+		remove_child(c)
 		c.queue_free()
 	eyes.clear()
 	_build()
@@ -57,21 +61,14 @@ func _p(parent: Node3D, mesh: Mesh, col: Color, pos := Vector3.ZERO, rot := Vect
 ## assets/characters/explorer.glb: clean T-pose body + every wardrobe piece as its own mesh, one
 ## skeleton (tools/blender/base_body.py + clothes.py). We show/tint pieces from the look and drive
 ## the bones from the same invisible pivots the procedural animation code moves.
-const GLB := "res://assets/characters/man1.glb"
-const BODY_SCALE := 1.18        # generated bodies read too small next to the jungle props
-const GLB_YAW := PI             # Blender front (-Y) exports to +Z; the game faces -Z
 const HAT_MESH := {"pith": "Hat_pith", "pith_goggles": "Hat_pith", "ranger": "Hat_ranger", "bucket": "Hat_bucket", "navy": "Hat_navy", "cap": "Hat_cap"}
 var _skel: Skeleton3D = null
 var _glb: Node3D = null
 var _bones := {}                 # name -> [idx, rest local quat, model-space rest basis]
-const BACKPACK_PATH := "res://assets/characters/accessories/survival_backpack.glb"
 var _backpack: BoneAttachment3D
 
-const MOTION = preload("res://assets/characters/motion/ual2.json")
-const WALK_PARTS := ["hips", "spine", "chest", "thigh.L", "thigh.R",
-	"shin.L", "shin.R", "foot.L", "foot.R"]
-const IMPACT_PARTS := ["hips", "spine", "chest", "head", "thigh.L", "thigh.R",
-	"shin.L", "shin.R", "foot.L", "foot.R"]
+var _rig: Dictionary = {}
+var _motion: Dictionary = {}
 var _walk_cycle := 0.0
 var _walk_weight := 0.0
 var _idle_cycle := 0.0
@@ -94,23 +91,25 @@ var _right := "R"                # which Blender side ends up at the character's
 var _left := "L"
 
 static func has_glb() -> bool:
-	return ResourceLoader.exists(GLB)
+	return not Content.ids("body").is_empty()
 
-func _glb_path() -> String:
-	var p: String = CosmeticDB.get_def("body", look.get("body", "")).get("glb", GLB)
-	return p if Content.has_model(p) else GLB
+func rig_bone(role: String) -> int:
+	if not _skel:
+		return -1
+	var names: Dictionary = _rig.get("bones", {})
+	return _skel.find_bone(names.get(role, role))
 
-var _eye_y := 1.3
+var _eye_y: float = 1.3
 
-func _build_glb() -> void:
-	var path := _glb_path()
-	_glb = Content.model(path).instantiate()
-	_glb.set_meta("path", path)
-	_glb.rotation.y = GLB_YAW
-	_glb.scale = Vector3.ONE * BODY_SCALE
+func _build_glb(scene: PackedScene, body: Dictionary) -> void:
+	_rig = Content.definition("rig", body["rig"])
+	_motion = Content.motion(_rig["motion"])
+	var scale_factor: float = float(body["scale"])
+	_glb = scene.instantiate() as Node3D
+	_glb.rotation.y = deg_to_rad(float(body["yaw"]))
+	_glb.scale = Vector3.ONE * scale_factor
 	add_child(_glb)
-	var sk := _glb.find_children("*", "Skeleton3D", true, false)
-	_skel = sk[0] if sk.size() > 0 else null
+	_skel = _glb.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
 	hips = MK.pivot(self, Vector3(0, HIP_Y, 0), "Hips")
 	torso = MK.pivot(hips, Vector3.ZERO, "Torso")
 	head = MK.pivot(torso, Vector3(0, 0.66, 0), "Head")
@@ -127,9 +126,14 @@ func _build_glb() -> void:
 		if not String(mi.name).begins_with("Hat_"):
 			top = maxf(top, (mi as MeshInstance3D).get_aabb().end.y)
 	var ib := _glb.transform.basis
+	var names: Dictionary = _rig.get("bones", {})
+	var roles: Dictionary = {}
+	for role in names:
+		roles[names[role]] = role
 	for i in _skel.get_bone_count():
 		var g := _skel.get_bone_global_rest(i)
-		_bones[_skel.get_bone_name(i)] = [i, _skel.get_bone_rest(i).basis.get_rotation_quaternion(), (ib * g.basis).orthonormalized(), (_glb.transform * g).origin]
+		var bone_name: String = _skel.get_bone_name(i)
+		_bones[roles.get(bone_name, bone_name)] = [i, _skel.get_bone_rest(i).basis.get_rotation_quaternion(), (ib * g.basis).orthonormalized(), (_glb.transform * g).origin]
 	if _bones.has("upper_arm.L"):
 		fused = (_bones["upper_arm.L"][2] * Vector3.UP).normalized().y < -0.5
 	if _bones.has("upper_arm.L") and _bones["upper_arm.L"][3].x < 0.0:
@@ -140,7 +144,7 @@ func _build_glb() -> void:
 		_left = "R"
 	if _bones.has("head"):
 		var neck_y: float = _bones["head"][3].y
-		_eye_y = (neck_y + (maxf(top, neck_y + 0.3) - neck_y) * 0.2) * BODY_SCALE
+		_eye_y = (neck_y + (maxf(top, neck_y + 0.3) - neck_y) * 0.2) * scale_factor
 	if _bones.has("thigh." + _left) and _bones.has("foot." + _left):
 		var hip: Vector3 = _bones["thigh." + _left][3]
 		var ankle: Vector3 = _bones["foot." + _left][3]
@@ -148,7 +152,7 @@ func _build_glb() -> void:
 
 	_fit_backpack()
 
-	var hb := _skel.find_bone("hand." + _right)
+	var hb := rig_bone("hand." + _right)
 	if hb >= 0:
 		var att := BoneAttachment3D.new()
 		att.bone_idx = hb
@@ -164,8 +168,8 @@ func _model_transform(part: Node3D) -> Transform3D:
 
 func _fit_backpack() -> void:
 	var marker := _mesh("Backpack")
-	var chest := _skel.find_bone("chest")
-	var source := Content.model(BACKPACK_PATH)
+	var chest := rig_bone("chest")
+	var source: PackedScene = Content.prop("survival_backpack")
 	if chest < 0 or not marker or not source:
 		return
 	var mesh_size := marker.get_aabb().size
@@ -346,9 +350,9 @@ func _apply_skeleton() -> void:
 		_pose("thigh." + leg[0], Basis(Vector3.RIGHT, lx))
 		_pose("shin." + leg[0], Basis(Vector3.RIGHT, -kn))
 		_pose("foot." + leg[0], Basis(Vector3.RIGHT, (kn - lx) * (1.0 if _grounded else 0.3)))
-		var hip_index := _skel.find_bone("thigh." + leg[0])
-		var knee_index := _skel.find_bone("shin." + leg[0])
-		var ankle_index := _skel.find_bone("foot." + leg[0])
+		var hip_index := rig_bone("thigh." + leg[0])
+		var knee_index := rig_bone("shin." + leg[0])
+		var ankle_index := rig_bone("foot." + leg[0])
 		if mini(hip_index, mini(knee_index, ankle_index)) < 0:
 			continue
 		var hp := _skel.get_bone_global_rest(hip_index).origin
@@ -365,8 +369,10 @@ func _apply_skeleton() -> void:
 		_skel.set_bone_pose_position(b[0], _skel.get_bone_rest(b[0]).origin + Vector3(0, _hips_dy, 0))
 
 func _build() -> void:
-	if has_glb():
-		_build_glb()
+	var body: Dictionary = CosmeticDB.get_def("body", look.get("body", ""))
+	var scene: PackedScene = Content.model(body.get("glb", ""))
+	if scene:
+		_build_glb(scene, body)
 		return
 	var skin: Color = CosmeticDB.get_def("skin", look["skin"])["color"]
 	var shirt: Dictionary = CosmeticDB.get_def("shirt", look["shirt"])
@@ -521,7 +527,9 @@ func _build_glasses(gl: Dictionary) -> void:
 
 ## anim: A enum, a0 = look pitch (rad), a1 = horizontal speed.
 func _walk_arm_swing() -> float:
-	var clip: Dictionary = MOTION.data["walk"]
+	if _motion.is_empty():
+		return sin(_phase)
+	var clip: Dictionary = _motion[_rig["clips"]["walk"]["clip"]]
 	var tracks: Dictionary = clip["tracks"]
 	var frame: float = _walk_cycle * (int(clip["count"]) - 1)
 	var index := floori(frame)
@@ -536,16 +544,21 @@ func _motion_track(track: Array, index: int, width: int) -> Vector3:
 	var at := index * width
 	return Vector3(track[at], track[at + 1], track[at + 2])
 
-func _blend_clip(key: String, normalized: float, weight: float, parts: Array, offset_axes: Vector3) -> void:
+func _blend_clip(role: String, normalized: float, weight: float) -> void:
 	if weight < 0.002 or not _skel:
 		return
-	var clip: Dictionary = MOTION.data[key]
+	var binding: Dictionary = _rig["clips"].get(role, {})
+	if binding.is_empty():
+		return
+	var clip: Dictionary = _motion[binding["clip"]]
+	var axes: Array = binding["offset"]
+	var offset_axes: Vector3 = Vector3(axes[0], axes[1], axes[2])
 	var sample := clampf(normalized, 0.0, 1.0) * (int(clip["count"]) - 1)
 	var first := floori(sample)
 	var last := mini(first + 1, int(clip["count"]) - 1)
 	var fraction := sample - first
 	var tracks: Dictionary = clip["tracks"]
-	for part: String in parts:
+	for part: String in binding["bones"]:
 		var target := part
 		if part.ends_with(".L"):
 			target = part.get_slice(".", 0) + "." + _left
@@ -606,7 +619,7 @@ func _settle_walk_support(delta: float) -> void:
 func pose_impact(key: String, progress: float, strength := 1.0) -> void:
 	var time := clampf(progress, 0.0, 1.0)
 	var weight := smoothstep(0.0, 0.17, time) * (1.0 - smoothstep(0.72, 1.0, time)) * strength
-	_blend_clip(key, time, weight, IMPACT_PARTS, Vector3(0.52, 0.25, 0.28))
+	_blend_clip(key, time, weight)
 
 var _scarf_motion := Vector3.ZERO
 var _scarf_velocity := Vector3.ZERO
@@ -806,9 +819,9 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_
 	_apply_skeleton()
 	_pose("bandana_drape", Basis.from_euler(_scarf_motion))
 	if anim in [A.IDLE, A.WALK, A.CARRY, A.RUN]:
-		_blend_clip("walk", _walk_cycle, _walk_weight, WALK_PARTS, Vector3(0.75, 0.42, 0.0))
+		_blend_clip("walk", _walk_cycle, _walk_weight)
 		var idle_sample := 1.0 - absf(1.0 - _idle_cycle)
-		_blend_clip("idle", idle_sample, _idle_weight, ["hips", "spine", "chest"], Vector3(0.33, 0.26, 0.0))
+		_blend_clip("idle", idle_sample, _idle_weight)
 	_settle_walk_support(dt)
 	_rest_finger_curl = lerpf(_rest_finger_curl, 0.54 if anim == A.RUN else 0.33, k)
 	_pose_digits(_left, _rest_finger_curl)
@@ -878,10 +891,10 @@ func pose_upper_body(offset: Vector3) -> void:
 	torso.rotation = base
 
 func _lower_drag_stance(surface: Vector3) -> void:
-	var shoulder_index := _skel.find_bone("upper_arm." + _right)
-	var elbow_index := _skel.find_bone("forearm." + _right)
-	var hand_index := _skel.find_bone("hand." + _right)
-	var pelvis := _skel.find_bone("hips")
+	var shoulder_index := rig_bone("upper_arm." + _right)
+	var elbow_index := rig_bone("forearm." + _right)
+	var hand_index := rig_bone("hand." + _right)
+	var pelvis := rig_bone("hips")
 	if mini(mini(shoulder_index, elbow_index), mini(hand_index, pelvis)) < 0:
 		return
 	_skel.force_update_all_bone_transforms()
@@ -896,7 +909,7 @@ func _lower_drag_stance(surface: Vector3) -> void:
 		return
 	var feet := {}
 	for suffix in [_left, _right]:
-		var index := _skel.find_bone("foot." + suffix)
+		var index := rig_bone("foot." + suffix)
 		if index >= 0:
 			feet[suffix] = _skel.get_bone_global_pose(index)
 	var parent := _skel.get_bone_parent(pelvis)
@@ -907,9 +920,9 @@ func _lower_drag_stance(surface: Vector3) -> void:
 		_plant_drag_foot(suffix, feet[suffix])
 
 func _plant_drag_foot(suffix: String, target: Transform3D) -> void:
-	var thigh := _skel.find_bone("thigh." + suffix)
-	var shin := _skel.find_bone("shin." + suffix)
-	var foot := _skel.find_bone("foot." + suffix)
+	var thigh := rig_bone("thigh." + suffix)
+	var shin := rig_bone("shin." + suffix)
+	var foot := rig_bone("foot." + suffix)
 	if mini(thigh, mini(shin, foot)) < 0:
 		return
 	_skel.force_update_all_bone_transforms()
@@ -944,9 +957,9 @@ func left_grip_body() -> RigidBody3D:
 func left_grip_span() -> Vector4:
 	if not _skel:
 		return Vector4.ZERO
-	var upper := _skel.find_bone("upper_arm." + _left)
-	var lower := _skel.find_bone("forearm." + _left)
-	var hand := _skel.find_bone("hand." + _left)
+	var upper := rig_bone("upper_arm." + _left)
+	var lower := rig_bone("forearm." + _left)
+	var hand := rig_bone("hand." + _left)
 	if mini(upper, mini(lower, hand)) < 0:
 		return Vector4.ZERO
 	_skel.force_update_all_bone_transforms()
@@ -1028,9 +1041,9 @@ func pose_grip(contacts: Dictionary, delta: float) -> void:
 		_pose_digits(suffix, lerpf(_rest_finger_curl, grip_curl, weight))
 
 func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -> void:
-	var upper := _skel.find_bone("upper_arm." + suffix)
-	var lower := _skel.find_bone("forearm." + suffix)
-	var hand := _skel.find_bone("hand." + suffix)
+	var upper := rig_bone("upper_arm." + suffix)
+	var lower := rig_bone("forearm." + suffix)
+	var hand := rig_bone("hand." + suffix)
 	if mini(upper, mini(lower, hand)) < 0:
 		return
 	_skel.force_update_all_bone_transforms()

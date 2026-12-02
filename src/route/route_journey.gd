@@ -1,6 +1,9 @@
 class_name RouteJourney extends Node3D
 
 const INPUT_TIMEOUT := 0.7
+const TEST_RANGE: PackedScene = preload("res://src/route/test_range.tscn")
+const WALKER_LAYER: int = 64
+const WALKER_WEIGHT: float = 640.0
 
 var plan: RoutePlan
 var terrain: RouteTerrain
@@ -9,13 +12,21 @@ var resources: RouteResources
 var rescue: RouteRescue
 var _last_checkpoint := 0
 var seed_value: int
+var level_number: int = 1
 var driver := 0
 const MAX_HEALTH := 160.0
 var finished := false
 var failed := false
 ## Seconds after a failed or finished route before the crew is sent back to camp.
-const RETURN_DELAY := 8.0
+const RETURN_DELAY: float = 3.0
 var _over_for := 0.0
+var settlement_error: String = ""
+var _start: Vector3
+var _vehicle_spawn: Transform3D
+var _finish_zone: CollisionShape3D
+var _wet_zones: Node3D
+var _recovery_y: float
+var _furthest_distance: float = 0.0
 ## Camps activated on this route (station index -> true); the start camp is not counted.
 var _camps := {}
 var health := {}
@@ -91,31 +102,57 @@ var _route_audio: Node
 var _last_impact_audio := -1.0
 var _last_part_impact := -1.0
 
-func setup(run_seed: int, loadout := {}) -> void:
+func setup(run_seed: int, loadout: Dictionary = {}, current_level: int = 1) -> void:
 	seed_value = run_seed
-	plan = RoutePlan.new(run_seed)
-	_environment()
-	terrain = RouteTerrain.new(plan, float(ProjectSettings.get_setting("route/density/vegetation", 1.0)))
+	level_number = current_level
+	var course: Node3D = TEST_RANGE.instantiate() as Node3D
+	add_child(course)
+	var start_marker: Marker3D = course.get_node("Start") as Marker3D
+	_start = start_marker.position
+	_yaw = start_marker.rotation.y
+	_finish_zone = course.get_node("Finish/Volume") as CollisionShape3D
+	_wet_zones = course.get_node("WetGround") as Node3D
+	_recovery_y = (course.get_node("Recovery") as Marker3D).position.y
+	plan = RoutePlan.new(run_seed, _start.y)
+	plan.rest_position = (course.get_node("Rest") as Marker3D).position
+	terrain = RouteTerrain.new(plan, 0.0)
 	add_child(terrain)
-	terrain.stream(5.0)
-	jeep = RouteVehicle.new()
-	add_child(jeep)
-	jeep.place(plan, 5.0, 0.0, false)
+	var render: bool = DisplayServer.get_name() != "headless"
+	terrain.dress_authored(course.get_node("Jungle") as Node3D, render)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = run_seed
+	for slot: Node3D in course.get_node("CourseModules").get_children():
+		var variants: Array[Node] = slot.get_children()
+		if not variants.is_empty():
+			terrain.dress_authored(variants[rng.randi_range(0, variants.size() - 1)] as Node3D, render)
+	if render:
+		add_child(preload("res://src/route/route_canopy_motes.gd").new())
 	if DisplayServer.get_name() != "headless":
 		_route_audio = preload("res://src/route/route_audio.gd").new()
 		add_child(_route_audio)
-		_route_audio.attach(jeep)
-	resources = RouteResources.new(plan, Net.is_server(),
-		int(ProjectSettings.get_setting("route/density/branch_props", 8)),
-		int(ProjectSettings.get_setting("route/density/verge_props", 5)))
+	resources = RouteResources.new(plan, Net.is_server(), 0, 0)
 	add_child(resources)
 	resources.asset_parts = terrain._asset
-	resources.surface_height = terrain.ground_surface_y
 	resources.impact_sound.connect(_sound_event)
 	rescue = RouteRescue.new()
 	add_child(rescue)
-	resources.stream(5.0, held)
-	resources.load_equipment(jeep, loadout)
+	resources.load_course(course.get_node("Supplies") as Node3D)
+	var parking: Marker3D = course.get_node("VehicleSpawn") as Marker3D
+	_vehicle_spawn = parking.global_transform
+	var vehicle_item: String = ""
+	if level_number == int(parking.get_meta("vehicle_level", level_number)):
+		vehicle_item = parking.get_meta("vehicle_item", "")
+	for id: String in loadout:
+		if TeamRules.quantity(loadout[id]) > 0 and Content.definition("item", id).get("use", "") == "vehicle":
+			vehicle_item = id
+			break
+	if not vehicle_item.is_empty() and Content.definition("item", vehicle_item).get("use", "") == "vehicle":
+		jeep = RouteVehicle.new()
+		add_child(jeep)
+		jeep.set_road_pose(_vehicle_spawn.origin, parking.rotation.y, Vector2.ZERO)
+	if _route_audio:
+		_route_audio.attach(jeep)
+	resources.load_equipment((course.get_node("Equipment") as Marker3D).global_transform, loadout)
 	_camera = ExpeditionView.new()
 	_camera.current = true
 	_camera.far = 270.0
@@ -142,43 +179,6 @@ func finish_capture() -> void:
 func _exit_tree() -> void:
 	finish_capture()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-
-func _environment() -> void:
-	var world_environment := WorldEnvironment.new()
-	var env := Environment.new()
-	var sky := Sky.new()
-	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color("377ab4")
-	sky_material.sky_horizon_color = Color("c7d8c2")
-	sky_material.ground_bottom_color = Color("657e65")
-	sky_material.ground_horizon_color = Color("c4d6be")
-	sky.sky_material = sky_material
-	env.sky = sky
-	env.background_mode = Environment.BG_SKY
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("adc7d7")
-	env.ambient_light_energy = 0.52
-	env.fog_enabled = true
-	env.fog_light_color = Color("819b87")
-	env.fog_density = 0.0042
-	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.12
-	env.adjustment_saturation = 1.11
-	env.ssao_enabled = true
-	env.ssao_radius = 1.35
-	env.ssao_intensity = 1.18
-	world_environment.environment = env
-	add_child(world_environment)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-37.0, -42.0, 0.0)
-	sun.light_color = Color("fff0ce")
-	sun.light_energy = 1.49
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 79.0
-	sun.shadow_blur = 1.24
-	add_child(sun)
-	if DisplayServer.get_name() != "headless":
-		add_child(preload("res://src/route/route_canopy_motes.gd").new())
 
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -224,8 +224,8 @@ func _build_hud() -> void:
 	menu.add_child(UIK.button("Продовжити", _toggle_pointer, 320))
 	menu.add_child(UIK.button("Налаштування", func(): get_parent().open_panel(preload("res://src/ui/settings_panel.gd").new()), 320))
 	if Net.is_server():
-		var back := UIK.button("Повернутися до табору", func(): get_parent().end_journey(), 320)
-		back.tooltip_text = "Завершує маршрут для всієї команди."
+		var back := UIK.button("Почати рівень заново" if level_number == 1 else "Повернутися до табору", func(): get_parent().end_journey(), 320)
+		back.tooltip_text = "Завершує виїзд на полігон для всієї команди."
 		menu.add_child(back)
 	else:
 		menu.add_child(UIK.button("Вийти в головне меню", func(): get_parent().quit_to_menu(), 320))
@@ -245,14 +245,17 @@ func _toggle_pointer() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 	_pause_menu.visible = Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
 
+func _spawn_position(slot: int) -> Vector3:
+	return _start + Vector3((slot % 3 - 1) * 0.95, 0.18, floori(slot / 3.0) * 0.75)
+
 func _update_roster() -> void:
 	for peer in Net.players:
 		if _peers.has(peer):
 			continue
 		var body := CharacterBody3D.new()
 		body.floor_max_angle = deg_to_rad(53.0)
-		body.collision_layer = 0
-		body.collision_mask = 31
+		body.collision_layer = WALKER_LAYER
+		body.collision_mask = 31 | WALKER_LAYER
 		body.floor_snap_length = 0.23
 		var shape := CollisionShape3D.new()
 		var capsule := CapsuleShape3D.new()
@@ -269,8 +272,8 @@ func _update_roster() -> void:
 			body.set_meta("visual", model)
 		add_child(body)
 		Voice.anchor(peer, body)
-		var start := RouteRescue.checkpoint_s(_last_checkpoint) + 0.74 * float(_peers.size())
-		body.position = plan.point(start, (RouteRescue.CHECKPOINT_SIDE - 1.4) * RouteRescue.camp_side(plan, _last_checkpoint)) + Vector3.UP * 0.18
+		body.position = _spawn_position(_peers.size())
+		body.set_meta("safe_ground", body.position)
 		_peers[peer] = body
 		walkers[peer] = true
 		_movement[peer] = ExpeditionMovement.new()
@@ -599,7 +602,7 @@ func _send_action(action: String) -> void:
 		target += "|" + _aimed_limb
 	if action == "slap":
 		target = str(_slap_target(Net.my_id()))
-	elif action == "throw_release":
+	elif action in ["place", "throw_release"]:
 		target = str(wrapf(_yaw, -PI, PI))
 	elif action == "shoot":
 		target = "%f,%f" % [wrapf(_yaw, -PI, PI), _pitch]
@@ -632,7 +635,7 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 			if on_foot and not _seat_steps.has(peer) and not _field_rescues.has(peer):
 				_select_slot(peer,int(action.right(1)))
 		"shift_up", "shift_down":
-			if driver == peer:
+			if jeep and driver == peer:
 				jeep.gear = clampi(jeep.gear + (1 if action == "shift_up" else -1), -1, 3)
 		"jump":
 			if on_foot:
@@ -650,7 +653,8 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 				_movement[peer].stamina = 1.0
 				_movement[peer].exhausted = false
 		"seat":
-			_change_seat(peer, body)
+			if jeep:
+				_change_seat(peer, body)
 		"carry":
 			if not on_foot:
 				return
@@ -679,32 +683,12 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 				_remove_vehicle_part(id.trim_prefix("jeep/"))
 				_sound_event("metal_hit",body.position,-16.0)
 				return
-			if jeep.loading_spot(body.position) and absf(body.position.y - jeep.position.y) < 2.0:
-				var cargo := _held_item(id)
-				if cargo:
-					_drop(peer)
-					var before := cargo.global_transform
-					jeep.load_cargo(cargo)
-					var proxy := RouteRescue.ragdoll(cargo)
-					if proxy:
-						cargo.global_basis = cargo.global_basis * Basis(Vector3.RIGHT, PI * 0.5)
-						proxy.move_with_root(before, cargo.global_transform)
-						proxy.launch(cargo.linear_velocity)
-			elif resources.mount(id, plan.index_at(-body.position.z), body.position):
-				held.erase(peer)
-				var material := _held_item(id)
-				_sound_event("wood_hit",material.position,-10.0)
-			else:
-				var item := _held_item(id)
-				if item:
-					var forward := -body.global_basis.z
-					var extent: float = item.get_meta("place_length",0.9)
-					var place_at := _walking_point(body.position + forward * extent)
-					var half := ExpeditionGrip.dimensions(item)*0.5
-					var orientation := item.global_basis.orthonormalized()
-					var support := absf(orientation.x.y)*half.x + absf(orientation.y.y)*half.y + absf(orientation.z.y)*half.z
-					item.global_transform = Transform3D(orientation,place_at+Vector3.UP*maxf(0.0,support-0.18))
-					_drop(peer)
+			var item: RigidBody3D = _held_item(id)
+			if item:
+				var yaw: float = body.rotation.y
+				if aimed is String and aimed.is_valid_float() and is_finite(float(aimed)):
+					yaw = wrapf(float(aimed), -PI, PI)
+				_place_free(peer, body, item, yaw)
 		"throw":
 			if on_foot and held.has(peer):
 				var pending: Array = _prop_actions.get(peer, [])
@@ -731,11 +715,11 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 		"recover":
 			_drop(peer)
 			if on_foot:
-				body.position = _walking_point(plan.point(jeep.progress - 4.0, 2.6))
-				body.set_meta("safe_ground",body.position)
-				body.velocity = Vector3.ZERO
+				_restore_walking_pose(body, _spawn_position(_peers.keys().find(peer)))
 
 		"recover_materials":
+			if not jeep:
+				return
 			var index := plan.index_at(jeep.progress)
 			var section := plan.segments[index]
 			if not on_foot or absf(body.position.z + float(section["obstacle_at"])) > 18.0:
@@ -865,7 +849,7 @@ func _vehicle_camera_impact(token: int, at: Vector3, strength: float) -> void:
 		_camera.impact(strength * proximity)
 
 func _can_install_part(item: String, where: Vector3) -> bool:
-	if not item.begins_with("jeep/") or absf(jeep.speed) > 0.5:
+	if not jeep or not item.begins_with("jeep/") or absf(jeep.speed) > 0.5:
 		return false
 	var id := item.trim_prefix("jeep/")
 	return id in jeep.missing_parts and where.distance_to(jeep.part_mount(id)) <= 2.25
@@ -899,10 +883,7 @@ func _update_loose_parts() -> void:
 			continue
 		if id.begins_with("wheel_"):
 			_check_loose_wheel(item)
-		var world := item.position
-		var distance := -world.z
-		var off_route := absf(world.x - plan.center_x(distance)) > RoutePlan.WIDTH + 1.0
-		if off_route or world.y < plan.height(distance,world.x-plan.center_x(distance))-7.0 or absf(distance-jeep.progress) > 100:
+		if item.position.y < _recovery_y or item.position.distance_to(jeep.position) > 100.0:
 			var side := signf(jeep.part_mount(id).x-jeep.position.x)
 			item.position = _walking_point(jeep.to_global(Vector3(2.5*side,0.0,1.2)))+Vector3.UP*0.4
 			item.linear_velocity = Vector3.ZERO
@@ -932,7 +913,7 @@ func _check_loose_wheel(wheel: RigidBody3D) -> void:
 func _select_slot(peer: int, index: int) -> void:
 	var selected := int(_active_slots.get(peer,0))
 	var current: String = held.get(peer,"")
-	if selected == index or current.begins_with(RouteRescue.PREFIX):
+	if selected == index or current.begins_with(RouteRescue.PREFIX) or current.begins_with("course/"):
 		return
 	_prop_actions.erase(peer)
 	var slots: Array = _pockets.get(peer,["","",""])
@@ -979,6 +960,37 @@ func _inventory_names(peer: int) -> PackedStringArray:
 		var id: String = held.get(peer,"") if index == int(_active_slots.get(peer,0)) else slots[index]
 		labels[index] = "Напарник" if id.begins_with(RouteRescue.PREFIX) else resources.item_name(id)
 	return labels
+
+func _place_free(peer: int, body: CharacterBody3D, item: RigidBody3D, yaw: float) -> void:
+	var half: Vector3 = ExpeditionGrip.dimensions(item) * 0.5
+	var orientation: Basis = item.global_basis.orthonormalized()
+	var forward: Vector3 = -Basis(Vector3.UP, yaw).z
+	var reach: float = (orientation.transposed() * forward).abs().dot(half)
+	var at: Vector3 = body.position + forward * clampf(reach + 0.55, 0.7, 3.3)
+	var vertical_reach: float = (orientation.transposed() * Vector3.UP).abs().dot(half)
+	at.y = maxf(item.position.y, body.position.y + vertical_reach + 0.04)
+	var collider: CollisionShape3D
+	for child: Node in item.get_children():
+		if child is CollisionShape3D:
+			collider = child
+			break
+	if not collider:
+		return
+	var query: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	query.shape = collider.shape
+	query.collision_mask = 31 | WALKER_LAYER
+	query.exclude = [body.get_rid(), item.get_rid()]
+	query.transform = Transform3D(orientation, at) * collider.transform
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	if not space.intersect_shape(query, 1).is_empty():
+		return
+	query.motion = Vector3.DOWN * 1.45
+	var travel: PackedFloat32Array = space.cast_motion(query)
+	if not travel.is_empty():
+		at += query.motion * maxf(0.0, travel[0] - 0.014)
+	item.global_transform = Transform3D(orientation, at)
+	item.angular_velocity = Vector3.ZERO
+	_drop(peer)
 
 func _drop(peer: int, impulse := Vector3.ZERO) -> void:
 	_prop_actions.erase(peer)
@@ -1183,19 +1195,20 @@ func _release_body_throw(peer: int, player: CharacterBody3D, id: String, yaw: fl
 		return
 	var forward := -Basis(Vector3.UP, yaw).z
 	var launch := forward * lerpf(1.30, 6.20, power) + Vector3.UP * lerpf(1.40, 4.50, power)
-	var spot := jeep.cargo_throw_target()
-	var horizontal := (spot - player.global_position) * Vector3(1, 0, 1)
-	var rear := jeep.to_local(player.global_position)
-	var behind_bed := absf(rear.x) < 3.1 and rear.z > 2.7 and rear.z < 7.1
-	var reach := lerpf(1.65, 5.40, power)
-	# Aimed throws have a soft landing point within the open bed.
-	if power >= 0.20 and absf(jeep.speed) < 0.85 and behind_bed and horizontal.length() < reach and horizontal.normalized().dot(forward) > 0.54:
-		var offset := spot - patient.global_position
-		var gravity := float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
-		var rise := lerpf(0.92, 1.56, power) + maxf(offset.y, 0.0)
-		var ascent := sqrt(2.0 * rise / gravity)
-		var descent := sqrt(2.0 * (rise - offset.y) / gravity)
-		launch = offset * Vector3(1, 0, 1) / (ascent + descent) + Vector3.UP * (ascent * gravity)
+	if jeep:
+		var spot := jeep.cargo_throw_target()
+		var horizontal := (spot - player.global_position) * Vector3(1, 0, 1)
+		var rear := jeep.to_local(player.global_position)
+		var behind_bed := absf(rear.x) < 3.1 and rear.z > 2.7 and rear.z < 7.1
+		var reach := lerpf(1.65, 5.40, power)
+		# Aimed throws have a soft landing point within the open bed.
+		if power >= 0.20 and absf(jeep.speed) < 0.85 and behind_bed and horizontal.length() < reach and horizontal.normalized().dot(forward) > 0.54:
+			var offset := spot - patient.global_position
+			var gravity := float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+			var rise := lerpf(0.92, 1.56, power) + maxf(offset.y, 0.0)
+			var ascent := sqrt(2.0 * rise / gravity)
+			var descent := sqrt(2.0 * (rise - offset.y) / gravity)
+			launch = offset * Vector3(1, 0, 1) / (ascent + descent) + Vector3.UP * (ascent * gravity)
 	patient.sleeping = false
 	patient.linear_velocity = launch
 	RouteRescue.ragdoll(patient).launch(launch)
@@ -1269,14 +1282,15 @@ func _hurt(peer: int, damage: float, impulse: Vector3, tumble: bool) -> RigidBod
 	return body
 
 func _check_failure() -> void:
-	if _peers.is_empty():
+	if failed or finished or _peers.is_empty():
 		return
 	for peer in _peers:
 		if float(health.get(peer,MAX_HEALTH)) > 0.0 and not rescue.lost.has(peer):
 			return
 	failed = true
-	finished = false
-	jeep.speed = 0.0
+	get_parent().end_journey.call_deferred()
+	if jeep:
+		jeep.speed = 0.0
 
 func _slap_target(peer: int) -> int:
 	var player: CharacterBody3D = _peers.get(peer)
@@ -1434,7 +1448,8 @@ func _knock_out(peer: int, force := Vector3.ZERO) -> RigidBody3D:
 	_drop(peer)
 	if driver == peer:
 		driver = 0
-		jeep.speed = 0.0
+		if jeep:
+			jeep.speed = 0.0
 	walkers[peer] = false
 	_seat_slots.erase(peer)
 	_seat_steps.erase(peer)
@@ -1461,13 +1476,12 @@ func _revive(station: int, everyone: bool) -> void:
 			continue
 		var body: RigidBody3D = rescue.bodies.get(peer)
 		if not everyone and body:
-			var transported := body.collision_layer == RouteVehicle.CARGO_LAYER and absf(jeep.progress-RouteRescue.checkpoint_s(station)) < 14.0
+			var transported := jeep != null and body.collision_layer == RouteVehicle.CARGO_LAYER and absf(jeep.progress-RouteRescue.checkpoint_s(station)) < 14.0
 			if not transported and body.position.distance_to(center) > RouteRescue.CHECKPOINT_RADIUS + 1.0:
 				continue
 		if body:
 			_sound_event("slap", body.position + Vector3.UP * 0.42,-10.0)
-		var s := RouteRescue.checkpoint_s(station) + float(walkers.values().count(true) % 4) * 0.65
-		_revive_at(peer,_walking_point(plan.point(s,(RouteRescue.CHECKPOINT_SIDE-1.4)*RouteRescue.camp_side(plan,station))),MAX_HEALTH)
+		_revive_at(peer, center + Vector3(0.65 * float(walkers.values().count(true) % 3 - 1), 0.18, 0.0), MAX_HEALTH)
 	_last_checkpoint = station
 	if station > 0:
 		_camps[station] = true
@@ -1515,10 +1529,39 @@ func report() -> Dictionary:
 			intact = false
 	return {
 		"finish": finished,
-		"distance": jeep.progress if jeep else 0.0,
+		"failed": failed,
+		"level": level_number,
+		"distance": _furthest_distance,
 		"camps": _camps.size(),
 		"intact": intact,
 	}
+
+func _check_finish() -> void:
+	var box: BoxShape3D = _finish_zone.shape as BoxShape3D
+	var bounds: AABB = AABB(-box.size * 0.5, box.size)
+	var together: bool = true
+	var arrived: int = 0
+	for peer: int in _peers:
+		if rescue.lost.has(peer):
+			continue
+		var body: Node3D = rescue.bodies.get(peer, _peers[peer])
+		_furthest_distance = maxf(_furthest_distance, _distance_from_start(body.position))
+		if bounds.has_point(_finish_zone.to_local(body.global_position)):
+			arrived += 1
+		else:
+			together = false
+	finished = together and arrived > 0
+
+func _distance_from_start(position: Vector3) -> float:
+	return Vector2(position.x - _start.x, position.z - _start.z).length()
+
+func _footing_at(position: Vector3) -> float:
+	for zone: Marker3D in _wet_zones.get_children():
+		var offset: Vector3 = zone.to_local(position)
+		var radii: Vector2 = zone.get_meta("radii")
+		if offset.y < -0.08 and (Vector2(offset.x, offset.z) / radii).length_squared() < 1.0:
+			return float(zone.get_meta("footing"))
+	return 1.0
 
 func _physics_process(delta: float) -> void:
 	if not plan or not Net.online():
@@ -1526,6 +1569,9 @@ func _physics_process(delta: float) -> void:
 	_physics_clock += delta
 	var me := Net.my_id()
 	_sync_carry_rotation(me)
+	for peer: int in _peers:
+		var body: CharacterBody3D = _peers[peer]
+		body.collision_layer = WALKER_LAYER if walkers.get(peer, false) and not _seat_steps.has(peer) else 0
 	if Net.is_server():
 		_update_aim(delta)
 		_inputs[me] = [_local_controls(),_yaw,_physics_clock,Input.is_physical_key_pressed(KEY_SHIFT),_carry_angles,_rotation_item,_local_crouch(),0,_aim_mode,_pitch,_swing]
@@ -1537,25 +1583,24 @@ func _physics_process(delta: float) -> void:
 				_update_seated(peer, delta)
 			elif walkers.get(peer, false):
 				_walk(peer, motion, float(sample[1]), delta, bool(sample[3]), fresh and sample.size() > 6 and bool(sample[6]))
-			elif peer == driver:
+			elif jeep and peer == driver:
 				_drive(motion, delta)
 		_update_drags(delta)
 		_update_prop_actions(delta)
-		jeep.settle_cabin(delta)
-		jeep.animate_doors(_open_doors(), delta)
-		for peer in _seat_slots:
-			if not _seat_steps.has(peer):
-				_update_seated(peer, delta)
-		_stream_ground(jeep.progress)
-		var protected := _protected_items()
-		resources.stream(jeep.progress,protected)
-		resources.recover(jeep.progress,protected)
-		_update_loose_parts()
-		for item in resources.active.values():
-			jeep.update_cargo(item)
+		var protected: Dictionary = _protected_items()
+		resources.recover_course(_recovery_y, protected)
+		if jeep:
+			jeep.settle_cabin(delta)
+			jeep.animate_doors(_open_doors(), delta)
+			for peer in _seat_slots:
+				if not _seat_steps.has(peer):
+					_update_seated(peer, delta)
+			_update_loose_parts()
+			for item in resources.active.values():
+				jeep.update_cargo(item)
 		for patient: int in rescue.bodies:
 			var friend: RigidBody3D = rescue.bodies[patient]
-			if RouteRescue.id_for(patient) not in held.values():
+			if jeep and RouteRescue.id_for(patient) not in held.values():
 				jeep.update_cargo(friend)
 			if not friend.freeze and friend.collision_layer == 2:
 				var floor_y := terrain.ground_sample_y(friend.position)
@@ -1570,7 +1615,9 @@ func _physics_process(delta: float) -> void:
 				if current > 0.0:
 					var push := Vector3.LEFT * current - friend.linear_velocity * Vector3(0.38, 0.0, 0.76)
 					friend.apply_central_force(push * friend.mass * 1.14)
-		rescue.update_losses(plan, jeep.progress, held)
+		rescue.update_losses(plan, -_start.z, held, _recovery_y)
+		if not finished and not failed:
+			_check_finish()
 		if not failed:
 			_update_field_rescues(delta)
 			_update_slaps(delta)
@@ -1583,7 +1630,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		_update_aim(delta)
 		_interpolate_network(delta)
-		jeep.animate_doors(_remote_doors, delta)
+		if jeep:
+			jeep.animate_doors(_remote_doors, delta)
 		_send_in -= delta
 		if _send_in <= 0.0:
 			# A swinging blade needs finer input for the host's hit sweep.
@@ -1591,8 +1639,9 @@ func _physics_process(delta: float) -> void:
 			_input_sequence += 1
 			_receive_input.rpc_id(1,seed_value,_local_controls(),_yaw,Input.is_physical_key_pressed(KEY_SHIFT),_carry_angles,_rotation_item,_local_crouch(),_input_sequence,_aim_mode,_pitch,_swing)
 	if _route_audio:
-		_route_audio.update_engine(jeep, driver != 0, delta)
-		_route_audio.update_doors(jeep, _open_doors() if Net.is_server() else _remote_doors)
+		if jeep:
+			_route_audio.update_engine(jeep, driver != 0, delta)
+			_route_audio.update_doors(jeep, _open_doors() if Net.is_server() else _remote_doors)
 		var state: ExpeditionMovement = _movement.get(me)
 		_route_audio.update_heartbeat(state.stamina if state else 1.0, rescue.down(me), delta)
 		for peer in _peers:
@@ -1624,7 +1673,6 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 	if aiming.size() > 8 and int(aiming[8]) != RouteWeapons.Mode.NONE and held.has(peer):
 		# Swinging, aiming or looking through binoculars faces where the camera looks.
 		body.rotation.y = lerp_angle(body.rotation.y, float(aiming[1]), 1.0 - exp(-delta * 14.0))
-	var s := -body.position.z
 	var movement: ExpeditionMovement = _movement[peer]
 	var dragged := _dragged_limb(peer)
 	if dragged:
@@ -1637,42 +1685,28 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 		direction *= DRAG_SPEED * (1.0 - 0.45 * tension * pulling_away)
 		if carrying_body:
 			direction *= 0.55
-	movement.step(body, direction, sprint and dragged == null, plan.current_at(body.position), delta, crouch)
+	movement.step(body, direction, sprint and dragged == null, plan.current_at(body.position), delta, crouch, _footing_at(body.position))
 	var fall_speed := body.velocity.y
-	var previous := body.position
 	body.move_and_slide()
-	s = -body.position.z
-	var ground := terrain.ground_sample_y(body.position)
-	var previous_ground := terrain.ground_sample_y(previous)
-	if is_nan(ground) or ground - body.position.y > 1.45:
-		var safe: Vector3 = body.get_meta("safe_ground",previous)
-		var safe_ground := terrain.ground_sample_y(safe)
-		if is_nan(safe_ground):
-			safe = _walking_point(plan.point(jeep.progress-3.0,2.6))
-		else:
-			safe.y = safe_ground + 0.22
-		body.position = safe
-		body.velocity = Vector3.ZERO
-		body.reset_physics_interpolation()
+	if body.position.y < _recovery_y:
+		_drop(peer)
+		_restore_walking_pose(body, body.get_meta("safe_ground", _start + Vector3.UP * 0.18))
 		return
-	var below_surface := ground - body.position.y
-	if below_surface > 0.06:
-		if not is_nan(previous_ground) and ground - previous_ground > 0.20 and previous.y >= previous_ground - 0.06:
-			body.position = previous
-			body.velocity = Vector3(0,-0.4,0)
-			return
-		body.position.y = ground + 0.035
-		body.velocity.y = maxf(body.velocity.y,-0.5)
-	if absf(body.position.y-ground) < 0.24 and body.velocity.y <= 0.0:
-		body.set_meta("safe_ground",Vector3(body.position.x,ground+0.22,body.position.z))
-	if fall_speed < -9.0 and (body.is_on_floor() or below_surface > 0.08):
+	if body.is_on_floor():
+		body.set_meta("safe_ground", body.position + Vector3.UP * 0.04)
+	if fall_speed < -9.0 and body.is_on_floor():
 		_hurt(peer,clampf((-fall_speed-8.0)*3.7,6.0,95.0),Vector3(body.velocity.x,0.2,body.velocity.z),fall_speed < -13.0)
 		return
+	var weighted_support: bool = false
 	for index in body.get_slide_collision_count():
-		var item := body.get_slide_collision(index).get_collider() as RigidBody3D
+		var contact: KinematicCollision3D = body.get_slide_collision(index)
+		var item := contact.get_collider() as RigidBody3D
 		if item and not item.get_meta("wheel", false) and item.linear_velocity.length_squared() > 16.0:
 			_hurt(peer,clampf(item.mass*item.linear_velocity.length()*0.65,4.0,80.0),item.linear_velocity*0.4,item.mass > 5.0)
 			return
+		if not weighted_support and item and not item.freeze and item.has_meta("grip_dimensions") and contact.get_normal().y >= cos(body.floor_max_angle):
+			item.apply_force(Vector3.DOWN * WALKER_WEIGHT, contact.get_position() - item.global_position)
+			weighted_support = true
 	if held.has(peer) and not _drags.has(peer):
 		var item: RigidBody3D = _held_item(held[peer])
 		if item:
@@ -1744,75 +1778,57 @@ func _held_tool_impacts(carrier: int, item: RigidBody3D, before: Transform3D, de
 func _drive(motion: Vector2, delta: float) -> void:
 	if finished or failed:
 		return
-	var index := plan.index_at(jeep.progress)
-	var section := plan.segments[index]
-	var at := float(section["obstacle_at"])
-	var challenge: String = section["challenge"]
-	var limit: float = RouteVehicle.GEAR_LIMITS[jeep.gear]
-	var near := absf(jeep.progress - at) < 15.0 and absf(jeep.lateral) < 8.0
-	if near:
-		match challenge:
-			"ford", "traction": limit = minf(limit, 2.6)
-			"bridge": limit = minf(limit, 3.15)
-	var target_speed := maxf(motion.y, 0.0) * limit * jeep.drive_condition() * (-1.0 if jeep.gear < 0 else 1.0)
-	if motion.y < 0.0:
-		target_speed = 0.0
-	var acceleration := (3.9 if jeep.gear <= 1 else 3.2) if motion.y > 0.0 else (8.0 if motion.y < 0.0 else 2.0)
+	var target_speed: float = maxf(motion.y, 0.0) * RouteVehicle.GEAR_LIMITS[jeep.gear] * jeep.drive_condition()
+	if jeep.gear < 0:
+		target_speed = -target_speed
+	var acceleration: float = 3.9 if motion.y > 0.0 else (8.0 if motion.y < 0.0 else 2.0)
 	jeep.speed = move_toward(jeep.speed, target_speed, delta * acceleration)
-	var heading := jeep.rotation.y
-	if absf(motion.x) > 0.04:
-		heading -= motion.x * signf(jeep.speed) * minf(absf(jeep.speed) * 0.36, 1.38) * delta
-		if absf(motion.x) < 0.65 and absf(jeep.lateral) < 2.6:
-			heading = lerp_angle(heading, plan.heading(jeep.progress), 1.0 - exp(-delta * 3.7))
-	elif absf(jeep.lateral) < 2.5:
-		heading = lerp_angle(heading, plan.heading(jeep.progress), 1.0 - exp(-delta * 6.0))
-	var travel := -(Basis(Vector3.UP, heading).z) * jeep.speed * delta
-	var crash_travel := travel / maxf(delta, 0.001)
-	# On the narrow trail the tires follow its camber when the wheel is centered.
-	if absf(motion.x) <= 0.04 and absf(jeep.lateral) < 0.35:
-		var following := clampf(jeep.progress - travel.z, 4.0, RoutePlan.LENGTH - 3.0)
-		travel.x = plan.center_x(following) - plan.center_x(jeep.progress)
-	var next := clampf(jeep.progress - travel.z, 4.0, RoutePlan.LENGTH - 3.0)
-	var x := jeep.position.x + travel.x - plan.center_x(next)
-	if challenge in ["bridge", "traction"] and absf(x) < 3.8 and next >= at - 4.5 and jeep.progress <= at + 4.5:
-		if not resources.repaired(index):
-			next = minf(next, at - 4.5)
-			jeep.speed = 0.0
-	var deck := challenge == "bridge" and resources.repaired(index) and absf(next - at) <= 2.72 and absf(x) < 1.7
-	var floor_y := plan.grade(next)+0.08 if deck else _walking_point(plan.point(next,x)).y - 0.24
-	var step := floor_y - jeep.position.y
-	var height := floor_y
-	var landing := 0.0
-	if jeep.falling_speed < 0.0 or step < -maxf(0.25, absf(jeep.speed)*delta*1.2):
+	var turn: float = motion.x * signf(jeep.speed) * minf(absf(jeep.speed) * 0.38, 1.45) * delta
+	var heading: float = wrapf(jeep.rotation.y - turn, -PI, PI)
+	var axes: Basis = Basis(Vector3.UP, heading)
+	var travel: Vector3 = -axes.z * jeep.speed * delta
+	var target: Vector3 = jeep.position + travel
+	var floor_y: float = _vehicle_floor(target)
+	var front_y: float = _vehicle_floor(target - axes.z * 1.41)
+	var rear_y: float = _vehicle_floor(target + axes.z * 1.41)
+	var right_y: float = _vehicle_floor(target + axes.x * 1.1)
+	var left_y: float = _vehicle_floor(target - axes.x * 1.1)
+	var lean: Vector2 = jeep.road_lean()
+	var falling: bool = floor_y < target.y - 0.65 or is_inf(floor_y)
+	if falling:
 		jeep.falling_speed -= 15.5 * delta
-		height = maxf(floor_y, jeep.position.y + jeep.falling_speed * delta)
-		if height <= floor_y:
-			landing = -jeep.falling_speed
-			jeep.falling_speed = 0.0
-	if absf(x) >= RoutePlan.WIDTH - 1.2:
-		jeep.impact = Vector3.DOWN * 5.0
-		_crash(crash_travel)
-		jeep.place(plan, RouteRescue.checkpoint_s(_last_checkpoint) + 4.0, 0.0, false)
+		target.y += jeep.falling_speed * delta
+	else:
+		var landing: float = maxf(0.0, -jeep.falling_speed)
+		jeep.falling_speed = 0.0
+		target.y = floor_y + 0.07
+		if not is_inf(front_y) and not is_inf(rear_y) and not is_inf(left_y) and not is_inf(right_y):
+			var slope: Vector2 = Vector2(atan2(front_y - rear_y, 2.82), atan2(right_y - left_y, 2.2))
+			lean = lean.lerp(slope.clamp(Vector2(-0.44, -0.38), Vector2(0.44, 0.38)), minf(delta * 14.0, 1.0))
+		if landing > 5.0:
+			jeep.impact = Vector3.DOWN * landing
+			_crash(travel / delta)
+	if target.y < _recovery_y:
+		jeep.set_road_pose(_vehicle_spawn.origin, _vehicle_spawn.basis.get_euler().y, Vector2.ZERO)
 		jeep.speed = 0.0
 		jeep.falling_speed = 0.0
 		return
-	var previous := jeep.position
-	var impact_speed := absf(jeep.speed)
-	if not jeep.advance(plan, next, x, deck, heading, height):
-		_crash(crash_travel)
-	else:
-		_hit_walkers_with_jeep(previous,impact_speed)
-		if landing > 5.0:
-			jeep.impact = Vector3.DOWN * landing
-			_crash(crash_travel)
-		elif landing > 2.1:
-			var strength := clampf(landing * 0.11, 0.23, 0.55)
-			_vehicle_camera_impact(seed_value, jeep.position, strength)
-			if Net.players.size() > 1:
-				_vehicle_camera_impact.rpc(seed_value, jeep.position, strength)
-	if jeep.progress >= RoutePlan.LENGTH - 3.01:
-		finished = true
+	if target.y > jeep.position.y + 0.47:
 		jeep.speed = 0.0
+		return
+	var previous: Vector3 = jeep.position
+	var impact_speed: float = absf(jeep.speed)
+	if jeep.advance_to(target, heading, lean):
+		jeep.progress = _distance_from_start(jeep.position)
+		_hit_walkers_with_jeep(previous, impact_speed)
+	else:
+		_crash(travel / delta)
+
+func _vehicle_floor(point: Vector3) -> float:
+	var ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		point + Vector3.UP * 1.15, point + Vector3.DOWN * 2.0, 1)
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(ray)
+	return -INF if hit.is_empty() else (hit["position"] as Vector3).y
 
 func _hit_walkers_with_jeep(previous: Vector3, impact_speed: float) -> void:
 	if impact_speed < 2.1:
@@ -1860,9 +1876,13 @@ func _publish() -> void:
 	if not batch.is_empty():
 		batches.append(batch)
 	var states := rescue.snapshot()
+	var route_state: Array = [finished, failed, health, _field_rescues, _pockets, _active_slots, _slaps, _drags, _prop_actions, _physics_clock]
+	var vehicle: Array = []
+	if jeep:
+		vehicle = [jeep.progress, jeep.lateral, jeep.speed, jeep.position.y, driver, jeep.glass_broken, _seat_slots, _seat_steps.keys(), _open_doors(), jeep.rotation.y, jeep.gear, jeep.missing_parts, jeep.position, jeep.road_lean()]
 	for peer in Net.players:
 		if peer != 1:
-			_snapshot.rpc_id(peer, seed_value, [jeep.progress, jeep.lateral, jeep.speed, jeep.position.y, driver, finished, jeep.glass_broken, _last_checkpoint, _seat_slots, _seat_steps.keys(), _open_doors(), jeep.rotation.y, jeep.gear, health, failed, jeep.missing_parts, _field_rescues, _pockets, _active_slots, _slaps, _drags, _prop_actions, _physics_clock], poses, walkers, resources.sockets, held, states)
+			_snapshot.rpc_id(peer, seed_value, route_state, vehicle, poses, walkers, held, states)
 			for objects in batches:
 				_object_snapshot.rpc_id(peer, seed_value, _snapshot_serial, objects, _physics_clock)
 			for downed in rescue.bodies:
@@ -1875,44 +1895,41 @@ func _ragdoll_snapshot(token: int, peer: int, poses: Array, at := -1.0) -> void:
 		RouteRescue.ragdoll(rescue.bodies[peer]).receive(poses, at)
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)
-func _snapshot(token: int, vehicle: Array, poses: Dictionary, seats: Dictionary, repairs: Dictionary, carried: Dictionary, downed: Dictionary) -> void:
+func _snapshot(token: int, route_state: Array, vehicle: Array, poses: Dictionary, seats: Dictionary, carried: Dictionary, downed: Dictionary) -> void:
 	if token != seed_value:
 		return
-	_vehicle_target = vehicle
-	jeep.gear = vehicle[12]
-	health = vehicle[13]
-	failed = vehicle[14]
-	var detached: Array = vehicle[15]
-	_field_rescues = vehicle[16]
-	_pockets = vehicle[17]
-	_active_slots = vehicle[18]
-	_slaps = vehicle[19]
-	_drags = vehicle[20] if vehicle.size() > 20 else {}
-	_prop_actions = vehicle[21] if vehicle.size() > 21 else {}
-	for part in jeep.missing_parts.duplicate():
-		if part not in detached:
-			_remove_vehicle_part(part)
-	for part in detached:
-		_spawn_vehicle_part(part,false)
-	driver = vehicle[4]
-	finished = vehicle[5]
-	jeep.set_glass_broken(vehicle[6])
-	_last_checkpoint = vehicle[7]
-	_seat_slots = vehicle[8]
-	_seat_steps.clear()
-	for peer in vehicle[9]:
-		_seat_steps[peer] = []
-	_remote_doors = vehicle[10]
+	finished = route_state[0]
+	failed = route_state[1]
+	health = route_state[2]
+	_field_rescues = route_state[3]
+	_pockets = route_state[4]
+	_active_slots = route_state[5]
+	_slaps = route_state[6]
+	_drags = route_state[7]
+	_prop_actions = route_state[8]
+	var host_time: float = float(route_state[9])
+	_note_host_time(host_time)
+	if jeep and not vehicle.is_empty():
+		_vehicle_target = vehicle
+		driver = vehicle[4]
+		jeep.set_glass_broken(vehicle[5])
+		_seat_slots = vehicle[6]
+		_seat_steps.clear()
+		for peer in vehicle[7]:
+			_seat_steps[peer] = []
+		_remote_doors = vehicle[8]
+		jeep.gear = vehicle[10]
+		var detached: Array = vehicle[11]
+		for part in jeep.missing_parts.duplicate():
+			if part not in detached:
+				_remove_vehicle_part(part)
+		for part in detached:
+			_spawn_vehicle_part(part, false)
+		_buffer_push("jeep", host_time, [vehicle[12], float(vehicle[9]), vehicle[13], float(vehicle[0])])
 	walkers = seats
 	held = carried
 	rescue.receive(downed, Net.players)
-	resources.sockets = repairs
-	_stream_ground(vehicle[0])
-	resources.stream(vehicle[0],_protected_items())
 	_sync_pocket_visibility()
-	var host_time := float(vehicle[22]) if vehicle.size() > 22 else -1.0
-	_note_host_time(host_time)
-	_buffer_push("jeep", host_time, [float(vehicle[0]), float(vehicle[1]), float(vehicle[3]), float(vehicle[11])])
 	var me := Net.my_id()
 	for peer in poses:
 		if not _peers.has(peer):
@@ -2002,13 +2019,12 @@ static func _blend_pose(a: Transform3D, b: Transform3D, weight: float) -> Transf
 func _interpolate_network(delta: float) -> void:
 	var at := render_time()
 	var vehicle := _buffer_sample("jeep", at)
-	if not vehicle.is_empty():
+	if jeep and not vehicle.is_empty():
 		var a: Array = vehicle[0]
 		var b: Array = vehicle[1]
 		var w: float = minf(vehicle[2], 1.0)
-		jeep.place(plan, lerpf(a[0], b[0], w), lerpf(a[1], b[1], w), false)
-		jeep.position.y = lerpf(a[2], b[2], w)
-		jeep.rotation.y = lerp_angle(a[3], b[3], w)
+		jeep.set_road_pose((a[0] as Vector3).lerp(b[0], w), lerp_angle(a[1], b[1], w), (a[2] as Vector2).lerp(b[2], w))
+		jeep.progress = lerpf(a[3], b[3], w)
 		if not _vehicle_target.is_empty():
 			jeep.speed = _vehicle_target[2]
 	var me := Net.my_id()
@@ -2039,6 +2055,8 @@ func _interpolate_network(delta: float) -> void:
 			_net_history.erase("item/" + String(id))
 			continue
 		var record: Array = _object_targets[id][1]
+		if resources._installed(id):
+			continue
 		if id == held.get(me, "") and RouteWeapons.handled(item) and walkers.get(me, false) and _prop_actions.get(me, []).is_empty():
 			# Own weapon follows this client's mouse at once; the host repeats the same pose.
 			item.global_transform = RouteWeapons.held_pose(_peers[me].global_transform, item, _eye_height(me), Vector2(_yaw, _pitch), _swing, _raise)
@@ -2081,7 +2099,7 @@ func _update_prediction(delta: float) -> void:
 	if _aim_mode != RouteWeapons.Mode.NONE:
 		body.rotation.y = lerp_angle(body.rotation.y, _yaw, 1.0 - exp(-delta * 14.0))
 	var movement: ExpeditionMovement = _movement[me]
-	movement.step(body, direction, Input.is_physical_key_pressed(KEY_SHIFT), plan.current_at(body.position), delta, _local_crouch())
+	movement.step(body, direction, Input.is_physical_key_pressed(KEY_SHIFT), plan.current_at(body.position), delta, _local_crouch(), _footing_at(body.position))
 	body.move_and_slide()
 	var ground := terrain.ground_sample_y(body.position)
 	if not is_nan(ground) and body.position.y < ground + 0.035:
@@ -2245,9 +2263,9 @@ func _update_view(delta: float) -> void:
 	var grounded: bool = on_foot and (local.is_on_floor() if Net.is_server() else _remote_grounded.get(me, true))
 	var speed_m := Vector2(local.velocity.x, local.velocity.z).length() if on_foot else 0.0
 	var running := state != null and state.running
-	var focus := jeep.position + Vector3.UP * 1.48
+	var focus := (jeep.position if jeep else _start) + Vector3.UP * 1.48
 	var eye := focus
-	var orientation := jeep.rotation.y + _yaw
+	var orientation := (jeep.rotation.y if jeep else 0.0) + _yaw
 	var distance := 5.0
 	var view_pitch := _pitch
 	if seated:
@@ -2353,14 +2371,18 @@ func _update_view(delta: float) -> void:
 			model.pose_tool_swing(body.global_basis.inverse() * -item.global_basis.z, delta)
 		model.pose_grip(grip, delta)
 	_over_for = _over_for + delta if failed or finished else 0.0
-	_progress_label.text = "Експедицію провалено" if failed else ("Ви дісталися цивілізації" if finished else "")
-	if failed or finished:
-		_progress_label.text += " · повернення до табору за %d с" % ceili(maxf(0.0, RETURN_DELAY - _over_for))
+	_progress_label.text = "РІВЕНЬ %d · %s" % [level_number, "ДЖУНГЛІ" if level_number == 1 else "ЕКСПЕДИЦІЯ"]
+	if not settlement_error.is_empty():
+		_progress_label.text = settlement_error
+	elif failed or finished:
+		var result: String = "Команда загинула" if failed else "Рівень %d пройдено" % level_number
+		_progress_label.text = result if failed else result + " · повернення за %d с" % ceili(maxf(0.0, RETURN_DELAY - _over_for))
 		if Net.is_server() and _over_for >= RETURN_DELAY:
 			get_parent().end_journey.call_deferred()
-	# the Esc menu has its own way back; this one is for a failed or finished route
-	_leave_button.visible = (failed or finished) and not _pause_menu.visible
-	if failed or finished:
+	var can_return: bool = failed or finished or not settlement_error.is_empty()
+	_leave_button.text = "Повторити збереження" if not settlement_error.is_empty() else "Повернутися до табору"
+	_leave_button.visible = can_return and not _pause_menu.visible
+	if can_return:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_aimed_item = ""
 	_aimed_limb = ""
@@ -2396,16 +2418,14 @@ func _update_view(delta: float) -> void:
 							hints.append(["ПКМ","Крутити"])
 				if _held_behavior(me) == "mic":
 					hints.append(["ЛКМ","Запис звуку"])
-			var carried: String = held[me]
-			var placement := "Встановити деталь" if _can_install_part(carried,local.position) else ("У кузов" if jeep.loading_spot(local.position) else "Укласти")
-			hints.append(["G",placement])
+			hints.append(["G","Покласти"])
 			hints.append(["Q","Кинути"])
 		else:
 			_aimed_item = _aimed_pickup(local)
 			if not _aimed_item.is_empty():
 				var label := resources.item_name(_aimed_item)
 				hints.append(["F","Волочити напарника" if not _aimed_limb.is_empty() else "Підняти " + label])
-			elif local.position.distance_to(jeep.position) < 4.4 and absf(jeep.speed) < 0.8:
+			elif jeep and local.position.distance_to(jeep.position) < 4.4 and absf(jeep.speed) < 0.8:
 				hints.append(["E","Сісти в джип"])
 		if not held.has(me) and _slap_target(me) != 0 and hints.is_empty():
 			hints.append(["ЛКМ","Ляпас"])

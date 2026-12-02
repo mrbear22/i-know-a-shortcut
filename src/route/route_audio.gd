@@ -5,15 +5,16 @@ var _heartbeat: AudioStreamPlayer
 var _steps := {}
 var _doors := {}
 
-func attach(jeep: RouteVehicle) -> void:
-	_engine = AudioStreamPlayer3D.new()
-	_engine.stream = Sfx.route_sample("engine")
-	_engine.position = Vector3(0,0.72,-1.66)
-	_engine.unit_size = 5.0
-	_engine.max_distance = 58.0
-	_engine.volume_db = -48.0
-	_engine.bus = "SFX"
-	jeep.add_child(_engine)
+func attach(jeep: RouteVehicle = null) -> void:
+	if jeep:
+		_engine = AudioStreamPlayer3D.new()
+		_engine.stream = Sfx.route_sample("engine")
+		_engine.position = Vector3(0,0.72,-1.66)
+		_engine.unit_size = 5.0
+		_engine.max_distance = 58.0
+		_engine.volume_db = -48.0
+		_engine.bus = "SFX"
+		jeep.add_child(_engine)
 	_heartbeat = AudioStreamPlayer.new()
 	_heartbeat.stream = Sfx.route_sample("heartbeat")
 	_heartbeat.volume_db = -48.0

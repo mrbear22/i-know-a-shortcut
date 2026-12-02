@@ -1,4 +1,4 @@
-# I know a Shortcut!
+# I Know a Shortcut!
 
 The game has a custom engine built on Godot. These rules define the target architecture. Verify the current implementation against code and assets.
 
@@ -6,9 +6,9 @@ The game has a custom engine built on Godot. These rules define the target archi
 - Route built-in content and mods through one discovery, validation, registration, and loading path. Use stable IDs and capability contracts. Adding or removing a pack must require no core changes.
 - Author geometry, rigs, animation, sockets, and map modules in Blender. Keep editable sources and reproducible exports. Assemble maps at runtime from authored modules and rules using a seed.
 - Define state ownership, lifecycle, dependency direction, and multiplayer authority. Separate content definitions from runtime instances.
-- Keep the three existing foundational tests. Run only the scenario relevant to a contract you are changing or explicitly auditing. Read its source only to diagnose a failure or audit that test. Add or change tests only at the user's explicit request.
+- Keep the two existing foundational tests for content and shared state. Run only the scenario relevant to a contract you are changing or explicitly auditing. Read its source only to diagnose a failure or audit that test. Add or change tests only at the user's explicit request.
 
-Read only the guides relevant to the task. Read all three for a full architecture audit. Exclude `archive/` and `.godot/` from routine inspection.
+Read only the guides relevant to the task. In chat, `audit` or `$architecture-audit` starts the read-only workflow in [AUDIT.md](AUDIT.md). Exclude `archive/` and `.godot/` from routine inspection.
 
 | Task | Guide |
 | --- | --- |

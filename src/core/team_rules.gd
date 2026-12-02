@@ -6,8 +6,10 @@ const START_STATE := {
 	"fans": 0,
 	"views": 0,
 	"day": 1,
+	"next_level": 1,
 	"owned": {"camera": 1, "tape_std": 3, "tripod": 1, "binoculars": 1, "banana": 2, "medkit": 1, "knife": 1, "revolver": 1},
 	"loadout": {},
+	"unavailable_loadout": {},
 	"contract": "",
 	"offers": [],
 	"research": {},
@@ -26,6 +28,7 @@ static func restore(saved: Dictionary) -> Dictionary:
 			state[key] = maxi(0, int(state[key]))
 		elif actual != expected:
 			state[key] = START_STATE.duplicate(true)[key]
+	state["next_level"] = maxi(1, state["next_level"])
 	var owned: Dictionary = state["owned"]
 	var pending = state.get("pending_gear", {})
 	if pending is Dictionary:
@@ -33,6 +36,7 @@ static func restore(saved: Dictionary) -> Dictionary:
 			owned[id] = quantity(owned.get(id)) + quantity(pending[id])
 	state["pending_gear"] = {}
 	var loadout: Dictionary = state["loadout"]
+	var unavailable: Dictionary = state["unavailable_loadout"]
 	var present := {}
 	for id in owned:
 		owned[id] = quantity(owned[id])
@@ -43,7 +47,18 @@ static func restore(saved: Dictionary) -> Dictionary:
 			owned[pair[1]] = 1
 	for id in loadout.keys():
 		if not id is String or not ItemDB.is_gear(id):
+			if id is String and quantity(owned.get(id)) > 0 and Content.definition("item", id).is_empty():
+				unavailable[id] = mini(quantity(owned[id]), quantity(loadout[id]))
 			loadout.erase(id)
+	for id in unavailable.keys():
+		if not id is String or quantity(owned.get(id)) == 0:
+			unavailable.erase(id)
+		elif ItemDB.is_gear(id):
+			if not loadout.has(id):
+				loadout[id] = unavailable[id]
+			unavailable.erase(id)
+		elif not Content.definition("item", id).is_empty():
+			unavailable.erase(id)
 	for id in owned:
 		if id is String and ItemDB.is_gear(id):
 			loadout[id] = mini(owned[id], quantity(loadout.get(id, owned[id])))
@@ -78,7 +93,8 @@ static func apply(state: Dictionary, command: String, args: Array) -> String:
 				return "Склад переповнений."
 			state["money"] -= price
 			state["owned"][id] = quantity(state["owned"].get(id)) + 1
-			state["loadout"][id] = quantity(state["loadout"].get(id)) + 1
+			if ItemDB.is_gear(id):
+				state["loadout"][id] = quantity(state["loadout"].get(id)) + 1
 		"loadout":
 			if args.size() != 2 or not args[1] is int or not ItemDB.is_gear(id):
 				return "Неправильна кількість спорядження."
@@ -104,6 +120,7 @@ static func finish_route(state: Dictionary, route: Dictionary) -> Dictionary:
 	var done := not task.is_empty() and ContractDB.met(task.get("need", {}), route)
 	var report := {
 		"day": int(state["day"]),
+		"level": int(route.get("level", state["next_level"])),
 		"contract": id,
 		"name": str(task.get("name", "")),
 		"done": done,
@@ -118,6 +135,8 @@ static func finish_route(state: Dictionary, route: Dictionary) -> Dictionary:
 	state["money"] = int(state["money"]) + report["reward"]
 	state["fans"] = int(state["fans"]) + report["fans"]
 	state["day"] = int(state["day"]) + 1
+	if report["finished"]:
+		state["next_level"] = maxi(int(state["next_level"]), int(report["level"]) + 1)
 	state["history"] = (state["history"] as Array).slice(-19) + [report]
 	state["last_report"] = report
 	if done:
@@ -132,7 +151,7 @@ static func finish_route(state: Dictionary, route: Dictionary) -> Dictionary:
 static func describe(report: Dictionary) -> String:
 	if report.is_empty():
 		return ""
-	var head := "Маршрут пройдено" if report.get("finished", false) else "Експедиція повернулася"
+	var head := "Фінішу досягнуто" if report.get("finished", false) else "Експедиція повернулася"
 	var stats := "%d м · таборів: %d · відео: %d с" % [int(report.get("distance", 0)), int(report.get("camps", 0)), int(report.get("footage", 0))]
 	if str(report.get("name", "")).is_empty():
 		return "%s. %s." % [head, stats]

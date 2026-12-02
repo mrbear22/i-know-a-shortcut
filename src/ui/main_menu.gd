@@ -40,7 +40,7 @@ func _ready() -> void:
 	var column := UIK.vbox(16)
 	column.custom_minimum_size.x = CARD_WIDTH
 	side.add_child(column)
-	var logo := UIK.label("I know a", 58, UIK.ORANGE, true)
+	var logo := UIK.label("I Know a", 58, UIK.ORANGE, true)
 	logo.add_theme_font_override("font", UIK.display())
 	logo.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
 	logo.add_theme_constant_override("shadow_offset_y", 5)
@@ -126,8 +126,8 @@ func _show(page: String) -> void:
 			ip_e.grab_focus.call_deferred()
 		"help":
 			_title("Як грати")
-			_note("Один гравець створює гру, решта приєднуються за його IP. Команда з'являється в таборі: тут можна ходити, дивитися записи експедицій на телевізорі, обрати завдання на дошці та спорядження на складі.")
-			_note("Хост вирушає біля вказівника «До джунглів». У джунглях сідайте в джип, долайте перешкоди й активуйте табори. Після маршруту команда повертається в табір, а за виконане завдання платять.")
+			_note("Один гравець створює гру, решта приєднуються за його IP. Після вступу команда потрапить у джунглі.")
+			_note("Досліджуйте місцевість пішки або на джипі й зберіться біля фінішу. Після фінішу відкриється табір із магазином, дошкою завдань і наступним виїздом. Якщо вся команда загине, кампанія почнеться знову.")
 			_note("Клавіші й чутливість миші — у Налаштуваннях.")
 			_actions("", Callable())
 		_:

@@ -535,7 +535,7 @@ func _refresh_hud() -> void:
 		return
 	var s := Game.state
 	_title.text = str(s.get("team", ""))
-	_stats.text = "День %d   ·   %s   ·   підписники %d" % [int(s.get("day", 1)), UIK.money(int(s.get("money", 0))), int(s.get("fans", 0))]
+	_stats.text = "Наступний рівень %d   ·   %s   ·   підписники %d" % [Game.next_level(), UIK.money(int(s.get("money", 0))), int(s.get("fans", 0))]
 	var task := Content.definition("contract", str(s.get("contract", "")))
 	_task.text = "Завдання: " + (str(task.get("name", "")) + " — " + ContractDB.summary(task.get("need", {})) if not task.is_empty() else "не обрано (дошка завдань)")
 	for row in _roster.get_children():

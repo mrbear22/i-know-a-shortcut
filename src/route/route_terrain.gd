@@ -30,9 +30,13 @@ var _assets := {}
 var _jungle_meshes := {}
 var _terrain_material: ShaderMaterial
 var _tree_materials := {}
+var _trunk_shapes: Dictionary = {}
+var _solid_shapes: Dictionary = {}
 
 func _init(route: RoutePlan, visual_density: float = 1.0) -> void:
 	plan = route
+	if is_finite(plan.flat_y):
+		return
 	density = clampf(visual_density, 0.0, 1.5)
 	_horizon_noise.seed = route.seed_value
 	_horizon_noise.frequency = 0.012
@@ -41,6 +45,8 @@ func _init(route: RoutePlan, visual_density: float = 1.0) -> void:
 	_terrain_material.set_shader_parameter("brush_masks",preload("res://assets/route/ground_brush_masks.png"))
 
 func stream(s: float, occupied := PackedFloat32Array(), view_at := NAN) -> void:
+	if is_finite(plan.flat_y):
+		return
 	var center := clampi(floori(s / CHUNK), 0, CHUNKS - 1)
 	var view := center if is_nan(view_at) else clampi(floori(view_at/CHUNK),0,CHUNKS-1)
 	var visible := {}
@@ -309,8 +315,7 @@ func _build(index: int) -> Node3D:
 func _asset(id: String) -> Array:
 	if _assets.has(id):
 		return _assets[id]
-	var path := "res://assets/route/" + id + ".glb"
-	var scene := Content.model(path)
+	var scene: PackedScene = Content.prop(id.to_lower())
 	var parts: Array = []
 	if scene:
 		var root := scene.instantiate() as Node3D
@@ -327,9 +332,10 @@ func _asset(id: String) -> Array:
 			var box := transform * mesh_node.get_aabb()
 			bounds = box if parts.is_empty() else bounds.merge(box)
 			var mesh := _paint_tree(mesh_node.mesh) if id in TREE_MODELS else mesh_node.mesh
-			parts.append([mesh, transform])
+			var trunk: ConcavePolygonShape3D = _collision_mesh(mesh_node.mesh, true) if id in TREE_MODELS else null
+			parts.append([mesh, transform, trunk])
 		root.free()
-		if not parts.is_empty():
+		if not parts.is_empty() and HEIGHTS.has(id):
 			var scale_factor := float(HEIGHTS[id]) / maxf(bounds.size.y, 0.01)
 			# The authored tree origin is at the trunk; an asymmetric crown can put
 			# its bounding-box center metres away from the actual foot of the tree.
@@ -383,6 +389,78 @@ func _sample_grid(position: Vector3, grid: Array) -> float:
 	var a := left if position.x < diagonal.x else diagonal
 	var b := diagonal if position.x < diagonal.x else right
 	return lerpf(a.y,b.y,inverse_lerp(a.x,b.x,position.x)) if b.x-a.x > 0.00001 else a.y
+
+func dress_authored(dressing: Node3D, render: bool) -> void:
+	var meshes: Dictionary = {}
+	var scatter: Dictionary = {}
+	for placement: Node3D in dressing.get_children():
+		var collision: String = placement.get_meta("collision", "")
+		if placement is Marker3D:
+			var model: String = placement.get_meta("model", "")
+			if model.is_empty():
+				continue
+			if not collision.is_empty():
+				for part: Array in _asset(model):
+					var shape: ConcavePolygonShape3D = part[2] if collision == "trunk" else _collision_mesh(part[0], false)
+					_attach_solid(dressing, placement.transform * (part[1] as Transform3D), shape)
+			if render:
+				if not scatter.has(model):
+					scatter[model] = []
+				scatter[model].append(placement.transform)
+			continue
+		for node: MeshInstance3D in placement.find_children("*", "MeshInstance3D", true, false):
+			var mesh: Mesh = node.mesh
+			if not mesh is ArrayMesh:
+				continue
+			if not collision.is_empty():
+				_attach_solid(node, Transform3D.IDENTITY, _collision_mesh(mesh, collision == "trunk"))
+			if render and collision == "trunk":
+				if not meshes.has(mesh):
+					meshes[mesh] = _paint_tree(mesh)
+				node.mesh = meshes[mesh]
+	if render:
+		_render_scatter(dressing, scatter)
+
+func _collision_mesh(mesh: ArrayMesh, trunk_only: bool) -> ConcavePolygonShape3D:
+	var cache: Dictionary = _trunk_shapes if trunk_only else _solid_shapes
+	if cache.has(mesh):
+		return cache[mesh]
+	var shape: ConcavePolygonShape3D
+	if not trunk_only:
+		shape = mesh.create_trimesh_shape()
+	else:
+		var faces: PackedVector3Array = PackedVector3Array()
+		for surface in mesh.get_surface_count():
+			var material: Material = mesh.surface_get_material(surface)
+			if not material or material.resource_name in ["Green", "DarkGreen"]:
+				continue
+			if mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			var arrays: Array = mesh.surface_get_arrays(surface)
+			var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			if arrays[Mesh.ARRAY_INDEX] == null or arrays[Mesh.ARRAY_INDEX].is_empty():
+				faces.append_array(positions)
+			else:
+				for index: int in arrays[Mesh.ARRAY_INDEX]:
+					faces.append(positions[index])
+		if not faces.is_empty():
+			shape = ConcavePolygonShape3D.new()
+			shape.set_faces(faces)
+	cache[mesh] = shape
+	return shape
+
+func _attach_solid(parent: Node3D, pose: Transform3D, shape: ConcavePolygonShape3D) -> void:
+	if not shape:
+		return
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = "SolidDressing"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.transform = pose
+	var collider: CollisionShape3D = CollisionShape3D.new()
+	collider.shape = shape
+	body.add_child(collider)
+	parent.add_child(body)
 
 func _paint_tree(mesh: Mesh) -> Mesh:
 	var painted := mesh.duplicate() as ArrayMesh

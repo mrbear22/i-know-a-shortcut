@@ -5,6 +5,7 @@ uniform vec4 dry_ochre : source_color = vec4(0.54,0.38,0.25,1.0);
 uniform vec4 leaf_litter : source_color = vec4(0.72,0.53,0.29,1.0);
 uniform vec4 moss : source_color = vec4(0.38,0.49,0.23,1.0);
 uniform vec4 mineral : source_color = vec4(0.38,0.42,0.35,1.0);
+uniform float track_strength : hint_range(0.0, 1.0) = 1.0;
 varying vec3 world_position;
 varying vec3 world_normal;
 
@@ -22,7 +23,7 @@ void fragment() {
 	vec2 p = world_position.xz;
 	vec4 broad = texture(brush_masks,p*0.10);
 	vec4 smaller = texture(brush_masks,mat2(vec2(0.81,0.59),vec2(-0.59,0.81))*p*0.22+vec2(0.38,0.07));
-	float on_track = 1.0 - smoothstep(0.58,1.95,abs(UV.x));
+	float on_track = (1.0 - smoothstep(0.58,1.95,abs(UV.x))) * track_strength;
 	float dry = (1.0 - COLOR.a*0.83);
 	float undercoat = smoothstep(0.09,0.66,broad.r);
 	float scrub = smoothstep(0.11,0.63,smaller.g);

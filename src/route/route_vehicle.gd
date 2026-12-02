@@ -41,6 +41,7 @@ var _door_pivots: Array[Node3D] = []
 var _door_colliders: Array[CollisionShape3D] = []
 var cabin_motion := Vector3.ZERO
 var _visual: Node3D
+var _chassis: CollisionShape3D
 var _rear_wheels: Array[Node3D] = []
 var _front_wheels: Array[Node3D] = []
 var _last_wheel_position := Vector3.ZERO
@@ -49,8 +50,6 @@ var _bed: AnimatableBody3D
 const BED_CENTER := Vector3(0.0, 1.49, 1.49)
 const BED_LAYER := 4
 const CARGO_LAYER := 8
-const WHEEL_ART := preload("res://assets/route/jeep_wheel.glb")
-const BODY_ART := preload("res://assets/route/jeep_body.glb")
 const FINISH := preload("res://src/route/route_vehicle_finish.gdshader")
 const BRUSH_MASKS := preload("res://assets/route/ground_brush_masks.png")
 static var _finishes: Dictionary = {}
@@ -74,7 +73,10 @@ func _panel(parent: Node3D, size: Vector3, paint: Color, at: Vector3, grime: flo
 	return mesh
 
 func _mount_wheel(parent: Node3D, side: float) -> void:
-	var art := WHEEL_ART.instantiate() as Node3D
+	var scene: PackedScene = Content.prop("jeep_wheel")
+	if not scene:
+		return
+	var art := scene.instantiate() as Node3D
 	parent.add_child(art)
 	if side < 0.0:
 		art.rotation.y = PI
@@ -87,7 +89,10 @@ func _mount_wheel(parent: Node3D, side: float) -> void:
 				0.30 if steel else 0.52, not steel))
 
 func _build_body(paint: Color, dark: Color) -> void:
-	var body := BODY_ART.instantiate() as Node3D
+	var scene: PackedScene = Content.prop("jeep_body")
+	if not scene:
+		return
+	var body := scene.instantiate() as Node3D
 	_visual.add_child(body)
 	for child in body.find_children("*", "MeshInstance3D", true, false):
 		var mesh := child as MeshInstance3D
@@ -108,13 +113,13 @@ func _build_body(paint: Color, dark: Color) -> void:
 
 func _ready() -> void:
 	collision_layer = 0
-	collision_mask = 18
-	var shape := CollisionShape3D.new()
+	collision_mask = 19
+	_chassis = CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = SIZE
-	shape.shape = box
-	shape.position = Vector3(0, 1.01, 0.0)
-	add_child(shape)
+	_chassis.shape = box
+	_chassis.position = Vector3(0, 1.01, 0.0)
+	add_child(_chassis)
 	_visual = Node3D.new()
 	add_child(_visual)
 	var paint := Color("be953e")
@@ -368,6 +373,26 @@ func place(plan: RoutePlan, s: float, x: float, deck: bool) -> void:
 	lateral = x
 	position = _position(plan, s, x, deck)
 	rotation.y = plan.heading(s)
+	_update_wheels()
+	set_lean(Vector2(atan2(plan.grade(s + 1.0) - plan.grade(s - 1.0), 2.0),
+		0.0 if deck else atan2(plan.height(s, x + 0.85) - plan.height(s, x - 0.85), 1.7)))
+
+func set_road_pose(at: Vector3, heading: float, lean: Vector2) -> void:
+	position = at
+	rotation.y = heading
+	set_lean(lean)
+	_update_wheels()
+
+func set_lean(lean: Vector2) -> void:
+	_visual.rotation = Vector3(lean.x, 0.0, lean.y)
+	_chassis.rotation = _visual.rotation
+	_chassis.position = _chassis.basis * Vector3(0.0, 1.23, 0.0)
+	_bed.rotation = _visual.rotation
+
+func road_lean() -> Vector2:
+	return Vector2(_visual.rotation.x, _visual.rotation.z)
+
+func _update_wheels() -> void:
 	if _wheel_position_known:
 		var traveled := (position - _last_wheel_position).dot(-basis.z)
 		if absf(traveled) < 7.0:
@@ -377,14 +402,9 @@ func place(plan: RoutePlan, s: float, x: float, deck: bool) -> void:
 				wheel.rotate_object_local(Vector3.RIGHT,spin)
 	_last_wheel_position = position
 	_wheel_position_known = true
-	_visual.rotation.x = atan2(plan.grade(s + 1.0) - plan.grade(s - 1.0), 2.0)
-	_visual.rotation.z = 0.0 if deck else atan2(plan.height(s, x + 0.85) - plan.height(s, x - 0.85), 1.7)
-	_bed.rotation = _visual.rotation
 
-func advance(plan: RoutePlan, s: float, x: float, deck: bool, heading := NAN, height_override := NAN) -> bool:
-	var target := _position(plan, s, x, deck)
-	if not is_nan(height_override):
-		target.y = height_override
+func advance_to(target: Vector3, heading: float, lean: Vector2) -> bool:
+	set_lean(lean)
 	var ignored: Array[RigidBody3D] = []
 	var collision := move_and_collide(target - position, true, 0.002)
 	while collision and ignored.size() < 8:
@@ -410,10 +430,7 @@ func advance(plan: RoutePlan, s: float, x: float, deck: bool, heading := NAN, he
 		impact = -normal * absf(speed) * approach * resistance
 		speed = 0.0
 		return false
-	place(plan, s, x, deck)
-	position.y = target.y
-	if not is_nan(heading):
-		rotation.y = heading
+	set_road_pose(target, heading, lean)
 	return true
 
 func _position(plan: RoutePlan, s: float, x: float, deck: bool) -> Vector3:

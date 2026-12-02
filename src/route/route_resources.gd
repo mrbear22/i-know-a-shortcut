@@ -3,7 +3,7 @@ class_name RouteResources extends Node3D
 signal impact_sound(cue: String, at: Vector3, volume: float)
 
 const PROP_MODELS := {"log":"WoodLog_Moss", "branch":"WoodLog", "stone":"Rock_Moss_5",
-	"crate":"FirstAidKit_Hard", "barrel":"PropaneTank", "shovel":"Shovel", "axe":"Axe",
+	"barrel":"PropaneTank", "shovel":"Shovel", "axe":"Axe",
 	"torch":"Torch", "paddle":"Raft_Paddle"}
 ## Pack models whose working end points up (+Y) and so turns the other way onto -Z.
 const HEAD_UP := {"Axe": -1}
@@ -30,6 +30,7 @@ var equipment := {}
 var asset_parts: Callable
 var surface_height: Callable
 var _window := -999
+var _equipment_spawns: Dictionary = {}
 
 func _init(route: RoutePlan, authority: bool, stash_count: int = 8, verge_count: int = 5) -> void:
 	plan = route
@@ -67,11 +68,36 @@ func _init(route: RoutePlan, authority: bool, stash_count: int = 8, verge_count:
 			var kinds := ["plank", "crate", "log", "branch", "stone", "barrel", "plank"]
 			_define(i, "verge%d" % j, kinds[j], s, (3.7 + j * 0.4) * side, 0.2 * j)
 
-func load_equipment(jeep: RouteVehicle, loadout: Dictionary) -> void:
+func load_course(supplies: Node3D) -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = plan.seed_value
+	for site: Node3D in supplies.get_children():
+		var layouts: Array[Node] = site.get_children()
+		if layouts.is_empty():
+			continue
+		var layout: Node = layouts[rng.randi_range(0, layouts.size() - 1)]
+		for marker: Marker3D in layout.get_children():
+			var kind: String = marker.get_meta("kind")
+			var id: String = "course/%s/%s" % [site.name, marker.name]
+			specs[id] = [0, kind, marker.global_transform, marker]
+			_spawn(id)
+
+func recover_course(floor_y: float, held: Dictionary) -> void:
+	for id in active:
+		if _installed(id) or id in held.values() or (not specs.has(id) and not _equipment_spawns.has(id)):
+			continue
+		var spawn: Transform3D = specs[id][2] if specs.has(id) else _equipment_spawns.get(id, Transform3D.IDENTITY)
+		var body: RigidBody3D = active[id]
+		if body.position.y < floor_y:
+			body.global_transform = spawn
+			body.linear_velocity = Vector3.ZERO
+			body.angular_velocity = Vector3.ZERO
+
+func load_equipment(origin: Transform3D, loadout: Dictionary) -> void:
 	var slot := 0
 	for id in loadout:
 		var def := Content.definition("item", id)
-		if def.is_empty():
+		if def.is_empty() or not ItemDB.is_gear(id) or def.get("use", "") == "vehicle":
 			continue
 		# Identical surplus units travel as a single stack once the bed is crowded.
 		var count := TeamRules.quantity(loadout[id])
@@ -82,23 +108,25 @@ func load_equipment(jeep: RouteVehicle, loadout: Dictionary) -> void:
 			body.set_meta("quantity", count-4 if unit == 4 else 1)
 			body.mass = float(def.get("mass", 1.0))
 			body.continuous_cd = true
-			body.collision_layer = RouteVehicle.CARGO_LAYER
+			body.collision_layer = 2
 			body.collision_mask = 15
 			var model := ItemModels.build(id)
 			var shell: Node3D = model[0]
-			if id == "medkit" and _add_pack_model(body,"FirstAidKit_Hard",model[1]):
-				shell.free()
-			else:
-				body.add_child(shell)
+			body.add_child(shell)
 			var shape := BoxShape3D.new()
 			shape.size = (model[1] as Vector3).max(Vector3(0.09,0.09,0.09))
 			var collision := CollisionShape3D.new()
 			collision.shape = shape
 			body.add_child(collision)
 			add_child(body)
-			var bed := Vector3((slot % 4 - 1.5) * 0.55, 1.25 + floori(slot / 12.0) * 0.40, 1.35 + (floori(slot / 4.0) % 3) * 0.55)
-			body.global_transform = Transform3D(jeep.global_basis, jeep.to_global(bed))
-			body.freeze = not authoritative
+			var position: Vector3 = Vector3(
+				(slot % 4) * 0.88,
+				shape.size.y * 0.5 + 0.025 + floori(slot / 12.0) * 0.45,
+				(floori(slot / 4.0) % 3) * 0.72
+			)
+			body.global_transform = Transform3D(origin.basis, origin * position)
+			_equipment_spawns[key] = body.global_transform
+			body.freeze = true
 			active[key] = body
 			equipment[key] = id
 			slot += 1
@@ -110,7 +138,7 @@ func item_name(id: String) -> String:
 		return String(Content.definition("item", equipment[id]).get("name",equipment[id]))
 	if not specs.has(id):
 		return ""
-	var names := {"plank":"дошку", "log":"колоду", "branch":"гілку", "crate":"кейс", "barrel":"балон", "stone":"камінь", "shovel":"лопату", "axe":"сокиру", "torch":"ліхтар", "paddle":"весло"}
+	var names := {"plank":"дошку", "log":"колоду", "branch":"гілку", "crate":"ящик", "barrel":"балон", "stone":"камінь", "shovel":"лопату", "axe":"сокиру", "torch":"ліхтар", "paddle":"весло"}
 	return names.get(specs[id][1], "")
 
 func _define(index: int, label: String, kind: String, s: float, x: float, yaw: float) -> void:
@@ -153,6 +181,7 @@ func stream(s: float, held: Dictionary) -> void:
 func _spawn(id: String) -> void:
 	var spec: Array = specs[id]
 	var kind: String = spec[1]
+	var authored: Marker3D = spec[3] if spec.size() > 3 else null
 	var body := RigidBody3D.new()
 	body.name = id.replace("/", "_")
 	body.set_meta("kind", kind)
@@ -169,9 +198,20 @@ func _spawn(id: String) -> void:
 	var shape := BoxShape3D.new()
 	shape.size = size
 	collision.shape = shape
+	if authored:
+		size = authored.get_meta("dimensions")
+		body.set_meta("grip_dimensions", size)
+		body.mass = authored.get_meta("mass")
+		body.physics_material_override = authored.get_meta("material")
+		body.freeze = not authoritative
+		collision.shape = authored.get_meta("shape")
+		collision.rotation = authored.get_meta("shape_rotation", Vector3.ZERO)
 	body.add_child(collision)
 	var color := Color(MATERIALS[kind]["color"])
-	if not _add_pack_model(body,PROP_MODELS.get(kind,""),size):
+	var model_id: String = PROP_MODELS.get(kind, "")
+	if authored:
+		model_id = authored.get_meta("model", model_id)
+	if not _add_pack_model(body, model_id, size):
 		match kind:
 			"log", "branch":
 				MK.part(body, MK.cyl(size.x * 0.5, size.x * 0.45, size.z, 8), color, Vector3.ZERO, Vector3(90, 0, 0))
@@ -197,7 +237,7 @@ func _spawn(id: String) -> void:
 		body.position.y += correction
 	if _installed(id):
 		_fix_in_place(body)
-	body.sleeping = not id.ends_with("/blocker")
+	body.sleeping = not authored and not id.ends_with("/blocker")
 	active[id] = body
 	if authoritative and kind in ["plank","log","branch","crate","barrel"]:
 		body.contact_monitor = true

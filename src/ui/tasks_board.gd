@@ -74,7 +74,7 @@ func _fill() -> void:
 	side.add_child(UIK.label("День %d · бюджет %s · підписники %d" % [int(Game.state.get("day", 1)), UIK.money(int(Game.state.get("money", 0))), int(Game.state.get("fans", 0))], 16, UIK.INK))
 	var last: Dictionary = Game.state.get("last_report", {})
 	side.add_child(UIK.label("Останній вихід", 22, UIK.INK, true))
-	side.add_child(UIK.label(TeamRules.describe(last) if not last.is_empty() else "Команда ще не виходила в джунглі.", 15, UIK.MUTED))
+	side.add_child(UIK.label(TeamRules.describe(last) if not last.is_empty() else "Команда ще не виїжджала на полігон.", 15, UIK.MUTED))
 	var history: Array = Game.state.get("history", [])
 	if history.size() > 1:
 		side.add_child(UIK.label("Раніше", 18, UIK.INK, true))

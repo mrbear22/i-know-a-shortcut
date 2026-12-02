@@ -14,20 +14,20 @@ var recovery := 0.0
 var queued_jump := 0.0
 var crouching := false
 
-func step(body: CharacterBody3D, input: Vector3, sprint: bool, flow: float, delta: float, crouch := false) -> void:
+func step(body: CharacterBody3D, input: Vector3, sprint: bool, flow: float, delta: float, crouch := false, footing: float = 1.0) -> void:
 	var flooded := flow > 0.0
 	var grounded := body.is_on_floor()
 	var moving := input.length_squared() > 0.04
 	if exhausted and stamina >= 0.26:
 		exhausted = false
 	crouching = crouch and not flooded
-	running = sprint and moving and not exhausted and not flooded and grounded and not crouching
+	running = sprint and moving and not exhausted and not flooded and grounded and not crouching and is_equal_approx(footing, 1.0)
 	if running:
 		spend(0.22 * delta)
 	elif recovery <= 0.0 and grounded:
 		stamina = minf(1.0, stamina + (0.11 if moving else 0.16) * delta)
 	recovery = maxf(0.0, recovery - delta)
-	var velocity := input * (RUN if running else (CROUCH if crouching else WALK))
+	var velocity := input * (RUN if running else (CROUCH if crouching else WALK)) * footing
 	if flooded:
 		velocity = velocity * 0.75 + Vector3.LEFT * flow
 	var acceleration := 29.0 if grounded else 9.0

@@ -21,6 +21,16 @@ func host_load() -> void:
 	state = TeamRules.restore(saved if _save_supported else {})
 	state_changed.emit()
 
+func next_level() -> int:
+	return maxi(1, int(state.get("next_level", 1)))
+
+func reset_campaign() -> Error:
+	if not Net.is_server():
+		return ERR_UNAUTHORIZED
+	if not _save_supported:
+		return ERR_FILE_UNRECOGNIZED
+	return _commit(TeamRules.restore({}))
+
 func send_snapshot(peer: int) -> void:
 	_receive_state.rpc_id(peer, state)
 
@@ -46,34 +56,37 @@ func _handle(peer: int, command: String, args: Array) -> void:
 	if not rejection.is_empty():
 		_notify(peer, rejection)
 		return
-	candidate["schema_version"] = SAVE_VERSION
-	var error := JsonStore.write(SAVE_PATH, candidate)
-	if error != OK:
-		push_warning("Team save failed: " + error_string(error))
+	if _commit(candidate) != OK:
 		_notify(peer, "Не вдалося зберегти зміни.")
-		return
-	state = candidate
-	state_changed.emit()
-	for id in Net.players:
-		if id != 1:
-			send_snapshot(id)
 
-## Host: settles the expedition that just ended and tells the crew how it went.
-func complete_route(route: Dictionary) -> void:
-	if not Net.is_server() or not _save_supported:
-		return
-	var candidate := state.duplicate(true)
-	var report := TeamRules.finish_route(candidate, route)
+## Commit the route while the host still owns the live expedition.
+func complete_route(route: Dictionary) -> Error:
+	if not Net.is_server():
+		return ERR_UNAUTHORIZED
+	if not _save_supported:
+		return ERR_FILE_UNRECOGNIZED
+	var candidate: Dictionary = state.duplicate(true)
+	TeamRules.finish_route(candidate, route)
+	return _commit(candidate)
+
+func _commit(candidate: Dictionary) -> Error:
 	candidate["schema_version"] = SAVE_VERSION
-	var error := JsonStore.write(SAVE_PATH, candidate)
+	var error: Error = JsonStore.write(SAVE_PATH, candidate)
 	if error != OK:
 		push_warning("Team save failed: " + error_string(error))
+		return error
 	state = candidate
 	state_changed.emit()
-	var message := TeamRules.describe(report)
 	for id in Net.players:
 		if id != 1:
 			send_snapshot(id)
+	return OK
+
+func announce_route_result() -> void:
+	if not Net.is_server():
+		return
+	var message: String = TeamRules.describe(state["last_report"])
+	for id in Net.players:
 		_notify(id, message)
 
 func _notify(peer: int, message: String) -> void:

@@ -117,12 +117,16 @@ static func checkpoint_s(index: int) -> float:
 	return 12.0 if index == 0 else index * RoutePlan.SEGMENT - CHECKPOINT_LEAD
 
 static func station_position(plan: RoutePlan, index: int) -> Vector3:
+	if index == 0 and plan.rest_position.is_finite():
+		return plan.rest_position
 	return plan.point(checkpoint_s(index), camp_side(plan, index) * CHECKPOINT_SIDE)
 
 static func camp_side(plan: RoutePlan, index: int) -> float:
 	return 1.0 if index == 0 else float(plan.segments[index - 1]["side"])
 
 static func nearest_station(plan: RoutePlan, where: Vector3) -> int:
+	if plan.rest_position.is_finite():
+		return 0 if where.distance_to(plan.rest_position) <= CHECKPOINT_RADIUS else -1
 	var index := roundi((-where.z + CHECKPOINT_LEAD) / RoutePlan.SEGMENT)
 	if index < 0 or index >= plan.segments.size():
 		return -1
@@ -216,7 +220,7 @@ func receive(states: Dictionary, roster: Dictionary) -> void:
 			body.transform = data[0]
 			body.collision_layer = data[1]
 
-func update_losses(plan: RoutePlan, progress: float, held: Dictionary) -> void:
+func update_losses(plan: RoutePlan, progress: float, held: Dictionary, recovery_y: float = NAN) -> void:
 	for peer in bodies.keys():
 		if id_for(peer) in held.values():
 			continue
@@ -224,6 +228,6 @@ func update_losses(plan: RoutePlan, progress: float, held: Dictionary) -> void:
 		if body.collision_layer == RouteVehicle.CARGO_LAYER:
 			continue
 		var s := -body.position.z
-		if absf(s - progress) > 112.0 or absf(body.position.x - plan.center_x(s)) > RoutePlan.WIDTH + 2.0 or body.position.y < plan.height(s, body.position.x - plan.center_x(s)) - 10.0:
+		if (is_finite(recovery_y) and body.position.y < recovery_y) or absf(s - progress) > 112.0 or absf(body.position.x - plan.center_x(s)) > RoutePlan.WIDTH + 2.0 or body.position.y < plan.height(s, body.position.x - plan.center_x(s)) - 10.0:
 			remove_body(peer)
 			lost[peer] = true

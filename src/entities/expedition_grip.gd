@@ -2,6 +2,8 @@ class_name ExpeditionGrip extends RefCounted
 ## Geometry and hand targets shared by the authoritative carry pose and client visuals.
 
 static func dimensions(item: RigidBody3D) -> Vector3:
+	if item.has_meta("grip_dimensions"):
+		return item.get_meta("grip_dimensions")
 	for child in item.get_children():
 		var collider := child as CollisionShape3D
 		if not collider:

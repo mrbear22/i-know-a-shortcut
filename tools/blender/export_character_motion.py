@@ -1,15 +1,19 @@
 """Export the CC0 Universal Animation Library 2 clips used by PlayerModel."""
+import argparse
 import bisect
 import json
 import struct
-import sys
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-source, destination = sys.argv[1:]
-data = Path(source).read_bytes()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("source", type=Path)
+parser.add_argument("destination", type=Path)
+parser.add_argument("--mapping", type=Path, help="JSON with source-to-runtime clips and bones dictionaries")
+args = parser.parse_args()
+data = args.source.read_bytes()
 size = struct.unpack_from("<I", data, 12)[0]
 gltf = json.loads(data[20:20 + size])
 buffers = data[28 + size:]
@@ -65,6 +69,13 @@ for side in ("l", "r"):
 
 clips = {"Walk_Carry_Loop": "walk", "Idle_No_Loop": "idle", "Melee_Hook": "slap",
          "Hit_Knockback": "hit", "OverhandThrow": "throw"}
+if args.mapping is not None:
+    mapping = json.loads(args.mapping.read_text(encoding="utf-8"))
+    clips = mapping["clips"]
+    parts = mapping.get("bones", parts)
+missing = set(clips) - {animation["name"] for animation in gltf["animations"]}
+if missing:
+    parser.error(f"source clips not found: {', '.join(sorted(missing))}")
 output = {}
 for animation in gltf["animations"]:
     key = clips.get(animation["name"])
@@ -75,10 +86,12 @@ for animation in gltf["animations"]:
         i = channel["target"]["node"]
         name = nodes[i]["name"]
         prop = channel["target"]["path"]
-        if name in parts and (prop == "rotation" or (name == "pelvis" and prop == "translation")):
+        if name in parts and (prop == "rotation" or (parts[name] == "hips" and prop == "translation")):
             sampler = animation["samplers"][channel["sampler"]]
             times = read(sampler["input"]).ravel()
             tracks[(i, prop)] = (times, read(sampler["output"]))
+    if not tracks:
+        parser.error(f"no mapped tracks in {animation['name']}")
     length = max(float(times[-1]) for times, values in tracks.values())
     count = round(length * 24) + 1
     result = {}
@@ -98,4 +111,4 @@ for animation in gltf["animations"]:
             output_track.extend(round(float(x), 5) for x in value)
         result[bone] = output_track
     output[key] = {"count": count, "length": round(length, 5), "tracks": result}
-Path(destination).write_text(json.dumps(output, separators=(",", ":")) + "\n", encoding="utf8")
+args.destination.write_text(json.dumps(output, separators=(",", ":")) + "\n", encoding="utf8")

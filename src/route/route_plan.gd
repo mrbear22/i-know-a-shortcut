@@ -22,12 +22,18 @@ const THEMES := {
 }
 
 var seed_value: int
+var flat_y: float = NAN
+var rest_position: Vector3 = Vector3.INF
 var segments: Array[Dictionary] = []
 var _phase: float
 var _noise := FastNoiseLite.new()
 
-func _init(run_seed: int) -> void:
+func _init(run_seed: int, floor_height: float = NAN) -> void:
 	seed_value = run_seed
+	flat_y = floor_height
+	if is_finite(flat_y):
+		segments.append({"id": "", "start": 0.0, "challenge": "", "obstacle_at": INF, "branch_at": INF, "side": 1.0, "seed": run_seed})
+		return
 	_noise.seed = run_seed
 	_noise.frequency = 0.041
 	var rng := RandomNumberGenerator.new()
@@ -64,6 +70,8 @@ func index_at(s: float) -> int:
 	return clampi(floori(s / SEGMENT), 0, segments.size() - 1)
 
 func center_x(s: float) -> float:
+	if is_finite(flat_y):
+		return 0.0
 	var meander := sin(s * 0.032 + _phase) * 12.5 + sin(s * 0.012 - _phase) * 16.0
 	var section := segments[index_at(s)]
 	var distance := s - float(section["obstacle_at"])
@@ -73,6 +81,8 @@ func center_x(s: float) -> float:
 	return meander + sin(s * 0.076 + _phase * 1.6) * 6.5 * bend_weight
 
 func grade(s: float) -> float:
+	if is_finite(flat_y):
+		return flat_y
 	var elevation := sin(s * 0.013 + _phase) * 7.2 + sin(s * 0.037 - _phase) * 2.35
 	var section := segments[index_at(s)]
 	var distance := s - float(section["obstacle_at"])
@@ -93,6 +103,8 @@ func side_gap(section: Dictionary) -> float:
 		_: return 0.0
 
 func height(s: float, lateral: float) -> float:
+	if is_finite(flat_y):
+		return flat_y
 	var index := index_at(s)
 	var section := segments[index]
 	var theme: Dictionary = THEMES[section["id"]]

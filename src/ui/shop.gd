@@ -7,7 +7,7 @@ var notice_label: Label
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var m := UIK.modal("Магазин обладнання", Vector2(1000, 680), "Куплене потрапляє на склад команди і береться в експедицію з дошки. Загублене в джунглях — втрачено.")
+	var m := UIK.modal("Магазин обладнання", Vector2(1000, 680), "Покупки надходять на склад команди. Спорядження для полігону можна вибрати на складі.")
 	add_child(m[0])
 	var v: VBoxContainer = m[1]
 	money_l = UIK.label("", 22, UIK.GREEN, true)

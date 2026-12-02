@@ -1,11 +1,11 @@
 extends Control
-## Camp gear store: how many of each owned item goes into the jeep on the next expedition.
+## Camp gear store: select which owned items appear at the start of the course.
 
 var list: VBoxContainer
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var m := UIK.modal("Склад спорядження", Vector2(860, 680), "Скільки чого кладемо в кузов джипа. Загублене в джунглях не повертається. Камери їдуть із касетами (довгі першими).")
+	var m := UIK.modal("Склад спорядження", Vector2(860, 680), "Виберіть, скільки спорядження буде на старті полігону.")
 	add_child(m[0])
 	var v: VBoxContainer = m[1]
 	list = UIK.vbox(8)

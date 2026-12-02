@@ -19,7 +19,8 @@ func _ready() -> void:
 			player_name = a.substr(7)
 	if not FileAccess.file_exists(PATH):
 		var bodies: Array = CosmeticDB.ids("body")
-		look["body"] = bodies[randi() % bodies.size()]
+		if not bodies.is_empty():
+			look["body"] = bodies.pick_random()
 	if player_name.strip_edges() == "":
 		player_name = "Оператор %d" % (randi() % 90 + 10)
 
