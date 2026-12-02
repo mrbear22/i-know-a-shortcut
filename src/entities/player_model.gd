@@ -753,15 +753,31 @@ func pose_impact(key: String, progress: float, strength := 1.0) -> void:
 ## Turn the shoulders about the vertical axis on top of the current pose. Positive
 ## brings the right shoulder forward. Spine and chest share the turn.
 func twist_upper_body(yaw: float) -> void:
-	if not _skel or absf(yaw) < 0.001:
+	_turn_bones(global_basis.y, {"spine": yaw * 0.5, "chest": yaw * 0.5})
+
+## Bend the spine, chest and head after a raised weapon: `pitch` > 0 follows an aim
+## upwards. `weight` 0..1 is how far the weapon is raised; the head also drops a little
+## onto the stock or the eyepieces.
+func pose_aim(pitch: float, weight: float) -> void:
+	if weight < 0.01:
 		return
-	var up := (_skel.global_transform.basis.inverse() * global_basis.y).normalized()
-	for role in ["spine", "chest"]:
+	var tilt := pitch * weight
+	# The three shares add up to the whole aim, so the face points where the weapon does.
+	_turn_bones(global_basis.x, {"spine": tilt * 0.10, "chest": tilt * 0.20, "head": tilt * 0.70 - 0.08 * weight})
+
+## Rotate the named bones about one model-space axis on top of their current pose,
+## parents first, so each child adds its share.
+func _turn_bones(axis_global: Vector3, angles: Dictionary) -> void:
+	if not _skel:
+		return
+	var axis := (_skel.global_transform.basis.inverse() * axis_global).normalized()
+	for role: String in angles:
+		var angle: float = angles[role]
 		var index := rig_bone(role)
-		if index < 0:
+		if index < 0 or absf(angle) < 0.0005:
 			continue
 		_skel.force_update_all_bone_transforms()
-		_set_bone_basis(index, Basis(up, yaw * 0.5) * _skel.get_bone_global_pose(index).basis, 1.0)
+		_set_bone_basis(index, Basis(axis, angle) * _skel.get_bone_global_pose(index).basis, 1.0)
 	_skel.force_update_all_bone_transforms()
 
 var _scarf_motion := Vector3.ZERO

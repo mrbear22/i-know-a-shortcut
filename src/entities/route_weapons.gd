@@ -7,7 +7,7 @@ enum Mode { NONE, SWING, AIM, LOOK }
 ## damage: hit points at a full-speed swing; hands: 1 or 2; grip: metres from the +Z end.
 const MELEE := {
 	"knife": {"damage": 22.0, "hands": 1, "grip": 0.06},
-	"hatchet": {"damage": 28.0, "hands": 1, "grip": 0.06},
+	"hatchet": {"damage": 28.0, "hands": 2, "grip": 0.06},
 	"axe": {"damage": 34.0, "hands": 2, "grip": 0.07},
 	"shovel": {"damage": 26.0, "hands": 2, "grip": 0.10},
 	"paddle": {"damage": 20.0, "hands": 2, "grip": 0.14},
@@ -83,6 +83,13 @@ static func melee_pose(player: Transform3D, item: RigidBody3D, height: float, sw
 	var low := Transform3D(low_blade, low_hand - low_blade * grip)
 	return low.interpolate_with(swung, smoothstep(0.0, 1.0, raise))
 
+## Raised guns and binoculars turn with the head about the neck, which sits this far
+## below the eye point, so they stay on the face when aiming up or down.
+const NECK_DROP := 0.29
+
+static func neck_pivot(player: Transform3D, height: float) -> Vector3:
+	return player.origin + Vector3.UP * (height - NECK_DROP)
+
 static func _look_basis(look: Vector2) -> Basis:
 	return Basis(Vector3.UP, look.x) * Basis(Vector3.RIGHT, look.y)
 
@@ -105,21 +112,33 @@ static func gun_pose(player: Transform3D, item: RigidBody3D, height: float, look
 		low_rear = player * Vector3(0.31, height * 0.60, -0.13)
 	var low := Transform3D(low_basis, low_rear - low_basis * rear)
 	var aim := _look_basis(look)
-	var eye := player.origin + Vector3.UP * height
-	# Raised: the butt touches the cheek just in front of the face; a pistol is held at arm's length.
-	var aim_rear := eye + aim * (Vector3(0.0, -0.11, -0.44) if pistol else Vector3(0.05, -0.09, -0.27))
+	# Raised: the butt rests on the right cheek below the eyes (the toy face is 0.30-0.40 m
+	# in front of the eye point and the eyes about 0.08 m under it); a pistol is held out
+	# past the face.
+	var aim_rear := neck_pivot(player, height) + aim * ((Vector3(0.02, -0.17, -0.50) if pistol else Vector3(0.09, -0.21, -0.38)) + Vector3.UP * NECK_DROP)
 	var aimed := Transform3D(aim, aim_rear - aim * rear)
 	return low.interpolate_with(aimed, smoothstep(0.0, 1.0, raise))
 
 static func binocular_pose(player: Transform3D, item: RigidBody3D, height: float, look: Vector2, raise: float) -> Transform3D:
 	var body := player.basis.orthonormalized()
-	# Low in front of the belly, then up to just in front of the face: the big toy head
-	# reaches about 0.25 m forward of the eye point.
+	# Low in front of the belly, then up to the eyes, which sit about 0.08 m below the eye
+	# point and up to 0.40 m in front of it on the big toy head.
 	var low := Transform3D(body * Basis(Vector3.RIGHT, -0.35), player * Vector3(0.0, height * 0.64, -0.56))
 	var aim := _look_basis(look)
-	var eye := player.origin + Vector3.UP * height
-	var raised := Transform3D(aim, eye + aim * Vector3(0.0, -0.03, -0.28 - ExpeditionGrip.dimensions(item).z * 0.5))
+	var raised := Transform3D(aim, neck_pivot(player, height) + aim * Vector3(0.0, NECK_DROP - 0.085, -0.43 - ExpeditionGrip.dimensions(item).z * 0.5))
 	return low.interpolate_with(raised, smoothstep(0.0, 1.0, raise))
+
+## Let the body follow a raised weapon: read the aim from where the item points, so
+## every client can do it from the replicated item alone. Melee follows at half strength.
+static func pose_body(model: PlayerModel, player: Transform3D, item: RigidBody3D, height: float) -> void:
+	var mode := mode_for(kind(item))
+	if mode == Mode.NONE:
+		return
+	var rise := item.global_position.y - player.origin.y
+	var weight := smoothstep(height * 0.56, height * 0.74, rise) if mode == Mode.SWING else smoothstep(height * 0.66, height * 0.86, rise)
+	var forward := -item.global_basis.z.normalized()
+	var pitch := asin(clampf(forward.y, -0.95, 0.95))
+	model.pose_aim(pitch * (0.5 if mode == Mode.SWING else 1.0), weight)
 
 ## Palm contacts in world space, in the format PlayerModel.pose_grip expects.
 static func contacts(item: RigidBody3D) -> Dictionary:

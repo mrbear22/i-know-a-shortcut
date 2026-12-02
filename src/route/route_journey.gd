@@ -3017,6 +3017,9 @@ func _update_view(delta: float) -> void:
 		if item and RouteWeapons.mode_for(RouteWeapons.kind(item)) == RouteWeapons.Mode.SWING and prop_action.is_empty() and not in_cabin \
 				and item.global_position.y > body.global_position.y + float(body.get_meta("eye_height", 1.45)) * 0.56:
 			model.pose_tool_swing(body.global_basis.inverse() * -item.global_basis.z, delta)
+		# Spine, chest and head follow a raised gun, binoculars or blade.
+		if item and prop_action.is_empty() and not in_cabin:
+			RouteWeapons.pose_body(model, body.global_transform, item, _eye_height(peer))
 		if ExpeditionGrip.placeable(item):
 			model.pose_carried_grip(grip, delta)
 		else:
