@@ -19,9 +19,75 @@ static func field_compression(elapsed: float) -> float:
 	var depth := 0.0
 	for pulse in FIELD_PUMPS:
 		var phase: float = elapsed - pulse
-		var down := smoothstep(-0.12, 0.0, phase)
-		depth = maxf(depth, down * (1.0 - smoothstep(0.01, 0.16, phase)))
+		var down: float = smoothstep(-0.086, 0.015, phase)
+		depth = maxf(depth, down * (1.0 - smoothstep(0.043, 0.164, phase)))
 	return depth
+
+static func _limb_rebound(elapsed: float, delay: float) -> float:
+	var rebound: float = 0.0
+	for pulse: float in FIELD_PUMPS:
+		var time: float = elapsed - pulse - delay
+		var lift: float = smoothstep(0.0, 0.105, time) * (1.0 - smoothstep(0.11, 0.235, time))
+		var bounce: float = 0.24 * smoothstep(0.205, 0.269, time) * (1.0 - smoothstep(0.27, 0.38, time))
+		rebound = maxf(rebound, lift + bounce)
+	return rebound
+
+static func _limb_spread(elapsed: float, delay: float, rebound: float) -> float:
+	var settled: float = 0.87 * smoothstep(0.045, 0.20, elapsed - FIELD_PUMPS[0] - delay)
+	return lerpf(settled, 1.0, rebound)
+
+## Let the limbs stay where the first press knocked them, with small reactions on later presses.
+static func pose_field_patient(proxy: RouteRagdoll, elapsed: float) -> void:
+	proxy.torso_press = field_compression(elapsed)
+	var chest: RigidBody3D = proxy.drag_segment("chest")
+	var head: RigidBody3D = proxy.drag_segment("head")
+	if not chest or not head or elapsed < FIELD_PUMPS[0]:
+		return
+	var long_axis: Vector3 = (chest.global_position - head.global_position).slide(Vector3.UP).normalized()
+	if long_axis.is_zero_approx():
+		long_axis = proxy.global_basis.z.slide(Vector3.UP).normalized()
+	var across: Vector3 = long_axis.cross(Vector3.UP).normalized()
+	var left_arm: RigidBody3D = proxy.drag_segment("upper_arm.L")
+	var right_arm: RigidBody3D = proxy.drag_segment("upper_arm.R")
+	if left_arm and right_arm and across.dot(left_arm.global_position - right_arm.global_position) < 0.0:
+		across = -across
+	for side: String in ["L", "R"]:
+		var is_left: bool = side == "L"
+		var outer: Vector3 = across if is_left else -across
+		var delay: float = 0.0 if is_left else 0.048
+		var arm_opening: float = 0.48 if is_left else 0.33
+		var knee_opening: float = 0.26 if is_left else 0.17
+		var knee_height: float = 0.22 if is_left else 0.10
+		var shoulder: float = _limb_rebound(elapsed, delay)
+		var elbow: float = _limb_rebound(elapsed, delay + 0.031)
+		var wrist: float = _limb_rebound(elapsed, delay + 0.076)
+		var hip: float = _limb_rebound(elapsed, 0.044 - delay * 0.6)
+		var knee: float = _limb_rebound(elapsed, 0.083 - delay * 0.6)
+		var ankle: float = _limb_rebound(elapsed, 0.12 - delay * 0.6)
+		var shoulder_spread: float = _limb_spread(elapsed, delay, shoulder)
+		var elbow_spread: float = _limb_spread(elapsed, delay + 0.031, elbow)
+		var hip_spread: float = _limb_spread(elapsed, 0.044 - delay * 0.6, hip)
+		var knee_spread: float = _limb_spread(elapsed, 0.083 - delay * 0.6, knee)
+		if maxf(shoulder_spread, elbow_spread) > 0.001:
+			proxy.limb_reactions["arm." + side] = [
+				PackedStringArray(["upper_arm." + side, "forearm." + side, "hand." + side]),
+				PackedVector3Array([
+					long_axis + outer * (arm_opening + shoulder * 0.19) + Vector3.UP * (0.01 + shoulder * 0.05),
+					long_axis + outer * (arm_opening - 0.28 + elbow * 0.14) + Vector3.UP * (0.01 + elbow * 0.10),
+					Vector3.UP,
+				]),
+				Vector3(shoulder_spread, elbow_spread, wrist * 0.16),
+			]
+		if maxf(hip_spread, knee_spread) > 0.001:
+			proxy.limb_reactions["leg." + side] = [
+				PackedStringArray(["thigh." + side, "shin." + side, "foot." + side]),
+				PackedVector3Array([
+					long_axis + outer * (knee_opening + hip * 0.12) + Vector3.UP * (knee_height + hip * 0.04),
+					long_axis + outer * (knee_opening - 0.13 + knee * 0.09) + Vector3.UP * (0.04 - knee_height * 0.60 + knee * 0.07),
+					Vector3.UP,
+				]),
+				Vector3(hip_spread, knee_spread, ankle * 0.19),
+			]
 
 ## Turn the shoulders into the swing while the opposite hand keeps its grip.
 static func field_body_pose(elapsed: float) -> Vector3:
@@ -32,13 +98,16 @@ static func field_body_pose(elapsed: float) -> Vector3:
 			turn -= 0.81 * smoothstep(-0.085, 0.065, phase)
 			turn *= 1.0 - smoothstep(0.065, 0.23, phase)
 			return Vector3(-0.10, turn, turn * 0.48)
-	return Vector3(-0.31 * sin(elapsed * PI / FIELD_GRAB_END), 0.09, 0.0) if elapsed < FIELD_GRAB_END else Vector3(-0.60 * field_compression(elapsed), 0.0, 0.0)
+	if elapsed < FIELD_GRAB_END:
+		return Vector3(-0.31 * sin(elapsed * PI / FIELD_GRAB_END), 0.09, 0.0)
+	var press: float = field_compression(elapsed)
+	return Vector3(-0.10 - 0.38 * press, 0.09 * press, -0.10 * press)
 
 static func pose_field_rescuer(model: PlayerModel, helper: Transform3D, proxy: RouteRagdoll, elapsed: float, delta: float) -> void:
 	var upper := field_body_pose(elapsed)
 	var roll := sin(clampf(elapsed / FIELD_GRAB_END, 0.0, 1.0) * PI)
 	var press := field_compression(elapsed)
-	model.pose_rescue_stance(upper, press + 0.40 * roll, upper.y * 1.7 + press * 0.12)
+	model.pose_rescue_stance(upper, 1.08 * press + 0.40 * roll, upper.y * 1.7 + press * 0.20)
 	model.pose_grip(field_grip(helper, proxy, elapsed), delta)
 
 ## The same timed contact targets drive the host, remote poses and replay cameras.
@@ -54,7 +123,8 @@ static func field_grip(helper: Transform3D, proxy: RouteRagdoll, elapsed: float)
 		return {-1: [collar - right * 0.12, front, 0.95], 1: [collar + right * 0.12, front, 0.95]}
 
 	var depth := field_compression(elapsed)
-	var press := chest.global_position + front * (0.22 - 0.12 * depth)
+	var palm_height: float = 0.19 - (0.18 + RouteRagdoll.TORSO_PRESS_TRAVEL) * depth
+	var press: Vector3 = chest.global_position + front * 0.17 + Vector3.UP * palm_height
 	for pulse in FIELD_SLAPS:
 		var phase: float = elapsed - pulse
 		if phase < -0.25 or phase > 0.23:
@@ -71,7 +141,7 @@ static func field_grip(helper: Transform3D, proxy: RouteRagdoll, elapsed: float)
 			palm = palm.lerp(press, smoothstep(0.075, 0.23, phase))
 		var lifted_collar := collar.lerp(head.global_position + front * 0.10, 0.27)
 		return {-1: [lifted_collar - outward * 0.09, front, 0.83], 1: [palm, outward, 0.0]}
-	return {-1: [press - right * 0.065, front, 0.10], 1: [press + right * 0.065, front, 0.0]}
+	return {-1: [press - right * 0.043, front, 0.10], 1: [press + right * 0.045 + Vector3.UP * 0.075, front, 0.08]}
 
 ## Apply this only on the host. Segment transforms and the attempt clock are replicated.
 static func drive_field_rescue(helper: Transform3D, proxy: RouteRagdoll, elapsed: float, delta: float) -> void:
@@ -98,9 +168,9 @@ static func drive_field_rescue(helper: Transform3D, proxy: RouteRagdoll, elapsed
 				if lift > 0.0:
 					head.linear_velocity.y = maxf(head.linear_velocity.y, 0.0)
 
-	for pulse in FIELD_PUMPS:
+	for pulse: float in FIELD_PUMPS:
 		if chest and elapsed < pulse and elapsed + delta >= pulse:
-			chest.apply_central_impulse(Vector3.DOWN * 2.8)
+			chest.apply_central_impulse(Vector3.DOWN * 5.9)
 	for pulse in FIELD_SLAPS:
 		if chest and head and elapsed < pulse and elapsed + delta >= pulse:
 			var direction := -helper.basis.x.normalized()

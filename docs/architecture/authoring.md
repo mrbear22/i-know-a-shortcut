@@ -6,7 +6,7 @@
 - Author map modules, paths, sockets, clearance, biomes, transitions, weights, placement rules, spawn zones, and dressing. The runtime builds topology, selects and places modules by seed, and checks connectivity, reachability, clearance, and overlaps. Keep visual dressing separate from topology.
 - Verify reproducibility under the actual networking model. Provide diagnostics and a controlled fallback for unsatisfiable constraints. Support layout inspection and explain module selection or rejection. Define budgets for generation, streaming, and cleanup.
 
-The [first level](../../src/route/jungle_shortcut.tscn) supplies the solid terrain, checkpoint positions, water bounds, and seeded loose-object arrangements. The host simulates loose objects and water forces. Water markers specify the surface height and breath limit. Floating objects declare their maximum displacement in kilograms. Players can drag a drowned teammate to an authored checkpoint and revive them there.
+The [first level](../../src/route/jungle_shortcut.tscn) supplies the solid terrain, checkpoint positions, water bounds, and seeded loose-object arrangements. The host simulates loose objects and water forces. Water markers specify the surface height, breath limit, and mud depth. Floating objects declare their maximum displacement in kilograms. Stones with authored mud bearing settle into the mud. Checkpoint supply markers reference the medkit item definition. The host consumes a kit when the existing rescue sequence completes.
 
 ## Character rigs and clips
 

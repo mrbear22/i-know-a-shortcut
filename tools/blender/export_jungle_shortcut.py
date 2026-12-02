@@ -243,7 +243,7 @@ size = Vector3(6.3, 3.8, 4.0)
         else:
             resources += f'\n[sub_resource type="BoxShape3D" id="{kind}_shape"]\nsize = Vector3{size}\n'
     lines = [
-        '[node name="JungleShortcut" type="Node3D"]', 'metadata/checkpoint_rescue_only = true',
+        '[node name="JungleShortcut" type="Node3D"]',
         '', '[node name="Environment" type="WorldEnvironment" parent="."]', 'environment = SubResource("Forest")',
         '', '[node name="Sun" type="DirectionalLight3D" parent="."]', 'rotation_degrees = Vector3(-52, -52, 0)',
         'light_color = Color(1, 0.95, 0.79, 1)', 'light_energy = 1.43', 'shadow_enabled = true',
@@ -276,13 +276,16 @@ size = Vector3(6.3, 3.8, 4.0)
     add("WetGround")
     marker("Marsh", 0.0, -7.54, "WetGround", WATER, ("metadata/half_extents = Vector2(12.6, 3.43)",
            "metadata/footing = 0.10", "metadata/wading_depth = 0.21", "metadata/viscous_depth = 0.98",
-           "metadata/breath_seconds = 2.8"))
+           "metadata/breath_seconds = 2.8", "metadata/mud_depth = 0.44"))
     add("Checkpoints")
     for name, x, z in (("NearBank", 2.15, -1.4), ("FarBank", -2.10, -12.83)):
         marker(name, x, z, "Checkpoints", fields=("metadata/radius = 1.9",))
         add("Marker", "Label3D", f"Checkpoints/{name}", ("position = Vector3(0, 1.0, 0)", "billboard = 1",
             'text = "МІСЦЕ ЗБОРУ"', "font_size = 36", "pixel_size = 0.0044", "outline_size = 8",
             "modulate = Color(1, 0.85, 0.45, 1)"))
+
+        marker("Medkit", 0.83, 0.32, f"Checkpoints/{name}",
+               ground(x + 0.83, z + 0.32) - ground(x, z), fields=('metadata/item = "medkit"',))
 
     def plant(name, model, x, z, scale, yaw, parent="Jungle", collision="", y=None):
         fields = [f"rotation = Vector3(0, {yaw:.4f}, 0)", f"scale = Vector3({scale}, {scale}, {scale})",
@@ -351,6 +354,8 @@ size = Vector3(6.3, 3.8, 4.0)
                 fields = [f"rotation = Vector3(0, {yaw:g}, 0)", f'metadata/kind = "{kind}"',
                           f'metadata/dimensions = Vector3{size}', f"metadata/mass = {mass}",
                           f'metadata/material = SubResource("{kind}_surface")', f'metadata/shape = SubResource("{kind}_shape")']
+                if kind == "stone":
+                    fields.append("metadata/mud_bearing = 9200.0")
                 if buoyancy:
                     fields.append(f"metadata/water_displacement = {buoyancy}")
                 if kind == "plank":

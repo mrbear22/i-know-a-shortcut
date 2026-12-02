@@ -19,11 +19,15 @@ const LINKS := [
 ]
 ## Clothes slide over the ground, so a rescuer can drag a teammate at walking pace.
 static var SLIDE := _slide_material()
+const TORSO_PRESS_TRAVEL: float = 0.095
+
 var _root: RigidBody3D
 var _model: PlayerModel
 var _skeleton: Skeleton3D
 var _segments := {}
 var _bindings: Array = []
+var limb_reactions: Dictionary = {}
+var torso_press: float = 0.0
 var _targets: Array = []
 var _authority := true
 var _front_in_chest := Vector3.FORWARD
@@ -100,14 +104,63 @@ func _process(delta: float) -> void:
 	if not _skeleton:
 		return
 	var to_skeleton := _skeleton.global_transform.affine_inverse()
+	var world_poses: Dictionary = {}
 	for i in _bindings.size():
 		var binding: Array = _bindings[i]
 		var part: RigidBody3D = binding[1]
 		if not _authority and i > 0 and i - 1 < _targets.size() and _received.size() < 2:
 			var target: Transform3D = _targets[i - 1]
 			part.global_transform = target if part.global_position.distance_to(target.origin) > 3.0 else part.global_transform.interpolate_with(target, 1.0 - exp(-delta * 18.0))
-		var pose: Transform3D = to_skeleton * part.global_transform * binding[2]
-		_skeleton.set_bone_global_pose_override(binding[0], pose, 1.0, true)
+		world_poses[binding[0]] = part.global_transform * binding[2]
+	for chain: Array in limb_reactions.values():
+		_react_chain(world_poses, chain[0], chain[1], chain[2])
+	if torso_press > 0.0:
+		_press_torso(world_poses)
+	for bone: int in world_poses:
+		_skeleton.set_bone_global_pose_override(bone, to_skeleton * world_poses[bone], 1.0, true)
+
+func _press_torso(world_poses: Dictionary) -> void:
+	var travel: float = TORSO_PRESS_TRAVEL * torso_press
+	var chest_bone: int = _model.rig_bone("chest")
+	if world_poses.has(chest_bone):
+		var chest: Transform3D = world_poses[chest_bone]
+		chest.origin.y -= travel
+		chest.basis = chest.basis.scaled(Vector3(1.0, 1.0 - 0.18 * torso_press, 1.0))
+		world_poses[chest_bone] = chest
+	for name: String in ["head", "hips", "upper_arm.L", "upper_arm.R", "forearm.L", "forearm.R", "thigh.L", "thigh.R"]:
+		var bone: int = _model.rig_bone(name)
+		if world_poses.has(bone):
+			var pose: Transform3D = world_poses[bone]
+			pose.origin.y -= travel * (0.72 if name.begins_with("upper_arm") else 0.27)
+			world_poses[bone] = pose
+
+## Pose over the simulated body during an action, keeping the chain attached at its joints.
+func _react_chain(poses: Dictionary, names: PackedStringArray, targets: PackedVector3Array, weight: Vector3) -> void:
+	var base_bone: int = _model.rig_bone(names[0])
+	var joint_bone: int = _model.rig_bone(names[1])
+	var tip_bone: int = _model.rig_bone(names[2])
+	if not poses.has(base_bone) or not poses.has(joint_bone) or not poses.has(tip_bone):
+		return
+	var base: Transform3D = poses[base_bone]
+	var joint: Transform3D = poses[joint_bone]
+	var tip: Transform3D = poses[tip_bone]
+	var first_turn: Transform3D = _swing_at(base.origin, joint.origin - base.origin, targets[0], weight.x)
+	base = first_turn * base
+	joint = first_turn * joint
+	tip = first_turn * tip
+	var second_turn: Transform3D = _swing_at(joint.origin, tip.origin - joint.origin, targets[1], weight.y)
+	joint = second_turn * joint
+	tip = second_turn * tip
+	tip.basis = Basis(targets[2], weight.z) * tip.basis
+	poses[base_bone] = base
+	poses[joint_bone] = joint
+	poses[tip_bone] = tip
+
+static func _swing_at(pivot: Vector3, from: Vector3, toward: Vector3, weight: float) -> Transform3D:
+	if from.is_zero_approx():
+		return Transform3D.IDENTITY
+	var rotation: Basis = Basis(Quaternion.IDENTITY.slerp(Quaternion(from.normalized(), toward.normalized()), weight))
+	return Transform3D(rotation, pivot - rotation * pivot)
 
 func drag_segment(limb: String) -> RigidBody3D:
 	return _segments.get(limb)

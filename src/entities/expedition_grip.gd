@@ -90,68 +90,40 @@ static func sweep(space: PhysicsDirectSpaceState3D, shapes: Array[CollisionShape
 			fraction = minf(fraction, hit[0])
 	return fraction
 
-static func constrain_carry(item: RigidBody3D, desired: Transform3D, holder: CharacterBody3D, mask: int) -> Transform3D:
-	var start: Transform3D = item.global_transform
-	if start.is_equal_approx(desired):
-		return start
+## Try grips measured from the explorer, even if the item started inside geometry.
+## Null means that there is no reachable space to hold the item in this direction.
+static func constrain_carry(item: RigidBody3D, desired: Transform3D, holder: CharacterBody3D, mask: int) -> Variant:
 	var shapes: Array[CollisionShape3D] = colliders(item)
 	if shapes.is_empty():
-		return start
+		return desired
 	var space: PhysicsDirectSpaceState3D = item.get_world_3d().direct_space_state
-	var query: PhysicsShapeQueryParameters3D = shape_query(mask, [item.get_rid(), holder.get_rid()])
-	if not fits(space, shapes, query, start):
-		# A grounded item can start a few millimetres inside its support when picked up.
-		var cleared: bool = false
-		for lift: float in [0.02, 0.05, 0.10]:
-			var above: Transform3D = start.translated(Vector3.UP * lift)
-			if fits(space, shapes, query, above):
-				start = above
-				cleared = true
-				break
-		if not cleared:
-			return start
-	if desired.origin.y > start.origin.y + 0.025:
-		# Raise the item off its support before swinging it past nearby geometry.
-		var lift: Vector3 = Vector3.UP * minf(desired.origin.y - start.origin.y, 0.45)
-		var above: Transform3D = start.translated(lift * sweep(space, shapes, query, start, lift))
-		if fits(space, shapes, query, above):
-			start = above
-	var pivot: Vector3 = holder.global_position
-	var from: Vector3 = (start.origin - pivot) * Vector3(1, 0, 1)
-	var to: Vector3 = (desired.origin - pivot) * Vector3(1, 0, 1)
-	var turn: float = from.signed_angle_to(to, Vector3.UP) if from.length() > 0.12 and to.length() > 0.12 else 0.0
-	var radius: float = dimensions(item).length() * 0.5
-	var rotation: float = start.basis.get_rotation_quaternion().angle_to(desired.basis.get_rotation_quaternion())
-	var travel: float = start.origin.distance_to(desired.origin) + rotation * radius + absf(turn) * minf(from.length(), to.length())
-	var steps: int = maxi(1, ceili(travel / 0.13))
-	var current: Transform3D = start
-	for index: int in range(1, mini(steps, 16) + 1):
-		var blend: float = float(index) / float(steps)
-		var next: Transform3D = start.interpolate_with(desired, blend)
-		if absf(turn) > 0.01:
-			var radial: Vector3 = from.normalized().rotated(Vector3.UP, turn * blend)
-			var arc: Vector3 = pivot + radial * lerpf(from.length(), to.length(), blend)
-			next.origin.x = arc.x
-			next.origin.z = arc.z
-		var motion: Vector3 = next.origin - current.origin
-		var fraction: float = sweep(space, shapes, query, current, motion) if motion.length_squared() > 0.000001 else 1.0
-		var moved: Transform3D = current.translated(motion * fraction)
-		if fraction < 1.0 and absf(motion.y) > 0.001:
-			var along: Vector3 = motion * Vector3(1, 0, 1) * (1.0 - fraction)
-			if not along.is_zero_approx():
-				moved.origin += along * sweep(space, shapes, query, moved, along)
-				var vertical: Vector3 = Vector3.UP * motion.y * (1.0 - fraction)
-				moved.origin += vertical * sweep(space, shapes, query, moved, vertical)
-		next.origin = moved.origin
-		if fits(space, shapes, query, next):
-			current = next
-		else:
-			if fits(space, shapes, query, moved):
-				current = moved
-			break
-		if fraction < 1.0:
-			break
-	return current
+	var query: PhysicsShapeQueryParameters3D = shape_query(mask, [item.get_rid()])
+	var shoulder: Vector3 = holder.global_position + Vector3.UP * 0.88
+	var ray := PhysicsRayQueryParameters3D.create(shoulder, desired.origin, mask, [item.get_rid(), holder.get_rid()])
+	ray.hit_from_inside = true
+	if _available_grip(space, shapes, query, ray, desired):
+		return desired
+
+	var horizontal: Vector3 = (desired.origin - holder.global_position).slide(Vector3.UP)
+	var closer: Transform3D = desired
+	for retraction: float in [0.12, 0.18, 0.28, 0.42, 0.58]:
+		closer.origin = desired.origin - horizontal * retraction
+		if _available_grip(space, shapes, query, ray, closer):
+			return closer
+		var raised: Transform3D = closer.translated(Vector3.UP * 0.28)
+		if _available_grip(space, shapes, query, ray, raised):
+			return raised
+	var side: Vector3 = horizontal.normalized().cross(Vector3.UP) * 0.28
+	for offset: Vector3 in [side, -side]:
+		var tucked: Transform3D = closer.translated(offset + Vector3.UP * 0.16)
+		if _available_grip(space, shapes, query, ray, tucked):
+			return tucked
+	return null
+
+static func _available_grip(space: PhysicsDirectSpaceState3D, shapes: Array[CollisionShape3D],
+		query: PhysicsShapeQueryParameters3D, ray: PhysicsRayQueryParameters3D, pose: Transform3D) -> bool:
+	ray.to = pose.origin
+	return space.intersect_ray(ray).is_empty() and fits(space, shapes, query, pose)
 
 static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vector3.ZERO, reach: float = 0.0) -> Transform3D:
 	if RouteWeapons.handled(item):
@@ -224,6 +196,9 @@ static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
 			off.x = radial.x*half.x
 			off.y = radial.y*half.y
 			normal = radial
+		elif placeable(item) and surface == "ellipsoid":
+			# Reach the near side of a broad stone instead of wrapping around its widest part.
+			off = item.to_local(player * Vector3(side * 0.31, 0.78, -0.12))
 		elif both:
 			var axis := local_right.abs().max_axis_index()
 			normal[axis] = signf(local_right[axis]) * side

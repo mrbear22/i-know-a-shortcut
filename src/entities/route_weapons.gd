@@ -23,8 +23,8 @@ const FIREARMS := {
 const BUILDING := ["plank", "log", "branch", "stone", "crate", "barrel"]
 ## A melee weapon at rest: raised in front, angled slightly to the right.
 const SWING_REST := Vector2(0.05, -0.30)
-const SWING_PITCH := Vector2(-1.25, 1.45)
-const SWING_YAW := Vector2(-1.35, 1.05)
+const SWING_PITCH := Vector2(-0.48, 0.57)
+const SWING_YAW := Vector2(-0.72, 0.39)
 ## Seconds for raising a gun or binoculars to the eyes.
 const RAISE_TIME := 0.32
 
@@ -49,13 +49,15 @@ static func can_rotate(item: RigidBody3D, id: String) -> bool:
 static func clamp_swing(swing: Vector2) -> Vector2:
 	return Vector2(clampf(swing.x, SWING_PITCH.x, SWING_PITCH.y), clampf(swing.y, SWING_YAW.x, SWING_YAW.y))
 
-## Where the held item goes. `look` is the camera (yaw, pitch); `swing` the melee angles
-## relative to the body; `raise` 0..1 brings a gun or binoculars up to the eyes.
-static func held_pose(player: Transform3D, item: RigidBody3D, height: float, look: Vector2, swing: Vector2, raise: float) -> Transform3D:
+## The raised weapon uses the same camera-local pose on the host and in first person.
+static func held_pose(player: Transform3D, item: RigidBody3D, height: float, look: Vector2, swing: Vector2, raise: float, melee_active: bool = false) -> Transform3D:
 	var item_kind := kind(item)
 	match mode_for(item_kind):
 		Mode.SWING:
-			return melee_pose(player, item, height, swing)
+			if melee_active:
+				var eye := Transform3D(_look_basis(look), player.origin + Vector3.UP * height)
+				return eye * melee_view_pose(item, swing)
+			return melee_pose(player, item, height, SWING_REST)
 		Mode.AIM:
 			return gun_pose(player, item, height, look, raise)
 		Mode.LOOK:
@@ -73,6 +75,16 @@ static func melee_pose(player: Transform3D, item: RigidBody3D, height: float, sw
 	var blade := aim * Basis(Vector3.RIGHT, 0.55)
 	var grip := Vector3(0.0, 0.0, size.z * 0.5 - float(spec["grip"]))
 	return Transform3D(blade, hand - blade * grip)
+
+static func melee_view_pose(item: RigidBody3D, swing: Vector2, kick: float = 0.0) -> Transform3D:
+	var size: Vector3 = ExpeditionGrip.dimensions(item)
+	var spec: Dictionary = MELEE[kind(item)]
+	var pivot := Vector3(0.23 if int(spec["hands"]) == 1 else 0.16, -0.24, -0.10)
+	var arc := Basis(Vector3.UP, swing.y) * Basis(Vector3.RIGHT, swing.x)
+	var grip_position: Vector3 = pivot + arc * Vector3(0.0, -0.07, -0.36 + kick * 0.033)
+	var blade: Basis = arc * Basis(Vector3.RIGHT, 0.57 + kick * 0.065)
+	var grip := Vector3(0.0, 0.0, size.z * 0.5 - float(spec["grip"]))
+	return Transform3D(blade, grip_position - blade * grip)
 
 static func _look_basis(look: Vector2) -> Basis:
 	return Basis(Vector3.UP, look.x) * Basis(Vector3.RIGHT, look.y)

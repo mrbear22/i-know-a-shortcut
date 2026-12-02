@@ -5,7 +5,8 @@ const SHADOW := Color(0.06,0.09,0.08,0.90)
 const HEART := Color("ed817c")
 const ENERGY := Color("ead18f")
 var _lens_zoom := 0.0
-var _throw_charge := -1.0
+var _interaction_progress: float = -1.0
+var _interaction_tint: Color = ENERGY
 var _health := 1.0
 var _stamina := 1.0
 var _shown_health := 1.0
@@ -69,8 +70,9 @@ func _rebuild_hints() -> void:
 		title.add_theme_color_override("font_outline_color",SHADOW)
 		row.add_child(title)
 
-func set_throw_charge(value: float) -> void:
-	_throw_charge = value
+func set_interaction_progress(value: float, rescuing: bool = false) -> void:
+	_interaction_progress = value
+	_interaction_tint = HEART if rescuing else ENERGY.lerp(Color("f6ad63"), clampf(value, 0.0, 1.0))
 
 func set_viewfinder(zoom: float) -> void:
 	_lens_zoom = zoom
@@ -230,9 +232,9 @@ func _draw_inventory() -> void:
 			draw_string(font,at+Vector2(7,32),label,HORIZONTAL_ALIGNMENT_LEFT,67,12,IVORY)
 
 func _draw() -> void:
-	if _throw_charge >= 0.0:
+	if _interaction_progress >= 0.0:
 		var at := size * 0.5 + Vector2(-47.0, 32.0)
-		_meter(at, 94, 5, _throw_charge, ENERGY.lerp(Color("f6ad63"), _throw_charge))
+		_meter(at, 94, 5, _interaction_progress, _interaction_tint)
 	if _ammo >= 0 and _lens_zoom <= 0.0:
 		_draw_ammo()
 	if _lens_zoom > 0.0:

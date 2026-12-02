@@ -27,6 +27,7 @@ var saved := {}
 var sockets := {}
 var specs := {}
 var equipment := {}
+var equipment_remaining: Dictionary = {}
 var asset_parts: Callable
 var surface_height: Callable
 var _window := -999
@@ -84,7 +85,7 @@ func load_course(supplies: Node3D) -> void:
 
 func recover_course(floor_y: float, held: Dictionary) -> void:
 	for id in active:
-		if _installed(id) or id in held.values() or (not specs.has(id) and not _equipment_spawns.has(id)):
+		if _installed(id) or equipment_spent(id) or id in held.values() or (not specs.has(id) and not _equipment_spawns.has(id)):
 			continue
 		var spawn: Transform3D = specs[id][2] if specs.has(id) else _equipment_spawns.get(id, Transform3D.IDENTITY)
 		var body: RigidBody3D = active[id]
@@ -103,33 +104,70 @@ func load_equipment(origin: Transform3D, loadout: Dictionary) -> void:
 		var count := TeamRules.quantity(loadout[id])
 		for unit in mini(count, 5):
 			var key := "gear/%s/%d" % [id, unit]
-			var body := RigidBody3D.new()
-			body.set_meta("kind", id)
-			body.set_meta("quantity", count-4 if unit == 4 else 1)
-			body.mass = float(def.get("mass", 1.0))
-			body.continuous_cd = true
-			body.collision_layer = 2
-			body.collision_mask = 15
-			var model := ItemModels.build(id)
-			var shell: Node3D = model[0]
-			body.add_child(shell)
-			var shape := BoxShape3D.new()
-			shape.size = (model[1] as Vector3).max(Vector3(0.09,0.09,0.09))
-			var collision := CollisionShape3D.new()
-			collision.shape = shape
-			body.add_child(collision)
-			add_child(body)
-			var position: Vector3 = Vector3(
-				(slot % 4) * 0.88,
-				shape.size.y * 0.5 + 0.025 + floori(slot / 12.0) * 0.45,
-				(floori(slot / 4.0) % 3) * 0.72
-			)
-			body.global_transform = Transform3D(origin.basis, origin * position)
-			_equipment_spawns[key] = body.global_transform
-			body.freeze = true
-			active[key] = body
-			equipment[key] = id
+			var mass: float = float(def.get("mass", 1.0))
+			var offset: Vector3 = Vector3((slot % 4) * 0.88, 0.025 + floori(slot / 12.0) * 0.45, (floori(slot / 4.0) % 3) * 0.72)
+			_spawn_equipment(key, id, origin.translated_local(offset), count - 4 if unit == 4 else 1, mass)
 			slot += 1
+
+func load_checkpoint_supplies(checkpoints: Node3D) -> void:
+	if not checkpoints:
+		return
+	for station: Node in checkpoints.get_children():
+		for marker: Node in station.get_children():
+			if marker is not Marker3D or not marker.has_meta("item"):
+				continue
+			var id: String = marker.get_meta("item")
+			var definition: Dictionary = Content.definition("item", id)
+			if definition.is_empty():
+				continue
+			var at: Transform3D = marker.global_transform.translated(Vector3.UP * 0.025)
+			_spawn_equipment("checkpoint/%s/%s" % [station.name, marker.name], id, at, 1, float(definition.get("mass", 1.0)))
+
+func _spawn_equipment(key: String, id: String, base: Transform3D, quantity: int, mass: float) -> void:
+	var body: RigidBody3D = RigidBody3D.new()
+	body.set_meta("kind", id)
+	body.set_meta("quantity", quantity)
+	body.mass = mass
+	body.continuous_cd = true
+	body.collision_layer = 2
+	body.collision_mask = 15
+	var model: Array = ItemModels.build(id)
+	var visual: Node3D = model[0]
+	visual.name = "Visual"
+	body.add_child(visual)
+	var shape: BoxShape3D = BoxShape3D.new()
+	shape.size = (model[1] as Vector3).max(Vector3(0.09, 0.09, 0.09))
+	var collision: CollisionShape3D = CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	add_child(body)
+	body.global_transform = base.translated(Vector3.UP * shape.size.y * 0.5)
+	body.freeze = true
+	_equipment_spawns[key] = body.global_transform
+	active[key] = body
+	equipment[key] = id
+
+func equipment_spent(id: String) -> bool:
+	return equipment_remaining.get(id, 1) <= 0
+
+func consume_equipment(id: String) -> bool:
+	var body: RigidBody3D = active[id]
+	_set_equipment_quantity(id, maxi(0, int(body.get_meta("quantity")) - 1))
+	return equipment_spent(id)
+
+func apply_equipment_usage(remaining: Dictionary) -> void:
+	for id: String in remaining:
+		if active.has(id) and equipment_remaining.get(id, -1) != remaining[id]:
+			_set_equipment_quantity(id, int(remaining[id]))
+
+func _set_equipment_quantity(id: String, count: int) -> void:
+	equipment_remaining[id] = count
+	var body: RigidBody3D = active[id]
+	body.set_meta("quantity", count)
+	if count == 0:
+		body.hide()
+		body.freeze = true
+		body.collision_layer = 0
 
 func item_name(id: String) -> String:
 	if id.begins_with("jeep/"):
@@ -201,6 +239,8 @@ func _spawn(id: String) -> void:
 	if authored:
 		size = authored.get_meta("dimensions")
 		body.set_meta("grip_dimensions", size)
+		if authored.has_meta("mud_bearing"):
+			body.set_meta("mud_bearing", authored.get_meta("mud_bearing"))
 		if authored.has_meta("water_displacement"):
 			body.set_meta("water_displacement", authored.get_meta("water_displacement"))
 		body.mass = authored.get_meta("mass")
@@ -302,7 +342,7 @@ func find_near(pos: Vector3, range_m: float = 3.5, held: Dictionary = {}) -> Str
 	var best := ""
 	for id in active:
 		var body: RigidBody3D = active[id]
-		if _installed(id) or id in held.values():
+		if _installed(id) or equipment_spent(id) or id in held.values():
 			continue
 		var dist := body.position.distance_to(pos)
 		if dist < range_m:
@@ -347,7 +387,7 @@ func recover(s: float, held: Dictionary) -> void:
 	for id in active:
 		if not specs.has(id):
 			continue
-		if _installed(id) or id in held.values():
+		if _installed(id) or equipment_spent(id) or id in held.values():
 			continue
 		var body: RigidBody3D = active[id]
 		var longitudinal := -body.position.z

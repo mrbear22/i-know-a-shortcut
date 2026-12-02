@@ -4,6 +4,7 @@ class_name ExpeditionView extends Camera3D
 var first_person := false
 var carry_view: bool = false
 var camera_aim := false
+var immediate_look: bool = false
 var optical_zoom := 1.0
 var selfie := false
 ## Field of view while camera_aim is on, when no lens zoom applies (a raised blade).
@@ -38,7 +39,7 @@ static func shake(camera: Camera3D, phase: float, strength: float) -> void:
 	camera.rotate_object_local(Vector3.FORWARD, sin(phase*11.0) * strength * 0.052)
 
 func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: float, seated: bool, speed: float, running: bool, grounded: bool, delta: float, ride := 0.0) -> void:
-	if carry_view or not _aim_initialized or position.distance_to(eye) > 12.0:
+	if carry_view or immediate_look or not _aim_initialized or position.distance_to(eye) > 12.0:
 		_orbit_yaw = yaw
 		_orbit_pitch = pitch
 		_aim_initialized = true
