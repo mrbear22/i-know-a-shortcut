@@ -395,7 +395,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_G:
 				_send_action("place")
 			KEY_R:
-				_send_action("recover")
+				# With a gun in hand R reloads; otherwise it returns to the start.
+				if RouteWeapons.FIREARMS.has(RouteWeapons.kind(_held_item(held.get(Net.my_id(), "")))):
+					_start_local_reload()
+				else:
+					_send_action("recover")
 			KEY_H:
 				_send_action("revive")
 			KEY_T:
@@ -455,11 +459,59 @@ func _eye_height(peer: int) -> float:
 	var crouched: bool = _movement.has(peer) and _movement[peer].crouching
 	return float(body.get_meta("eye_height", 1.45)) - (0.42 if crouched else 0.0)
 
+## The local player's view of the gun in hand: item id, rounds left, and the local clock
+## (seconds) at which a running reload ends or the next shot is allowed. The host corrects it.
+var _gun_id := ""
+var _gun_rounds := 0
+var _gun_reload_end := 0.0
+var _gun_ready_at := 0.0
+
+## Local: keep the ammo counter about the gun currently in hand.
+func _update_gun_hud() -> void:
+	var id: String = held.get(Net.my_id(), "")
+	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(_held_item(id)), {})
+	if spec.is_empty():
+		_hud.set_ammo(-1, 0, 0.0)
+		return
+	if id != _gun_id:
+		_gun_id = id
+		_gun_rounds = int(spec["rounds"])
+		_gun_reload_end = 0.0
+		# Someone else may have fired this gun; the host answers with its magazine.
+		_send_action("gun_state")
+	var now := _local_clock()
+	if _gun_reload_end > 0.0 and now >= _gun_reload_end:
+		_gun_reload_end = 0.0
+		_gun_rounds = int(spec["rounds"])
+	var progress := 1.0 - (_gun_reload_end - now) / float(spec["reload"]) if _gun_reload_end > 0.0 else -1.0
+	_hud.set_ammo(_gun_rounds, int(spec["rounds"]), progress)
+
+func _start_local_reload() -> void:
+	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(_held_item(_gun_id)), {})
+	if spec.is_empty() or _gun_reload_end > 0.0 or _gun_rounds >= int(spec["rounds"]):
+		return
+	_gun_reload_end = _local_clock() + float(spec["reload"])
+	_send_action("reload")
+	Sfx.ui("reload", -8.0)
+
 func _fire() -> void:
 	var item := _held_item(held.get(Net.my_id(), ""))
 	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(item), {})
 	if spec.is_empty() or _raise < 0.85:
 		return
+	var now := _local_clock()
+	# No kick while the gun cannot fire: between shots, while reloading or when empty.
+	if now < _gun_ready_at or _gun_reload_end > 0.0:
+		return
+	if _gun_rounds <= 0:
+		Sfx.ui("dry_fire", -6.0)
+		_start_local_reload()
+		return
+	_gun_rounds -= 1
+	_gun_ready_at = now + float(spec["cooldown"])
+	if _gun_rounds == 0:
+		_gun_reload_end = now + float(spec["cooldown"]) + float(spec["reload"])
+		get_tree().create_timer(float(spec["cooldown"])).timeout.connect(Sfx.ui.bind("reload", -8.0))
 	_send_action("shoot")
 	if _camera:
 		_camera.impact(float(spec["kick"]) * 3.0)
@@ -473,9 +525,14 @@ func _shoot(peer: int, look: Vector2) -> void:
 	var spec: Dictionary = RouteWeapons.FIREARMS.get(item_kind, {})
 	if spec.is_empty() or float(_raises.get(peer, 0.0)) < 0.6:
 		return
-	if _physics_clock < float(_next_shot.get(peer, 0.0)):
+	var id: String = held[peer]
+	var rounds := _magazine(id, spec)
+	if _physics_clock < float(_next_shot.get(peer, 0.0)) or rounds <= 0:
+		_send_gun_state(peer, id)
 		return
 	_next_shot[peer] = _physics_clock + float(spec["cooldown"])
+	rounds -= 1
+	_magazines[id] = [rounds, _physics_clock + float(spec["cooldown"]) + float(spec["reload"]) if rounds == 0 else 0.0]
 	var body: CharacterBody3D = _peers[peer]
 	var eye := body.global_position + Vector3.UP * _eye_height(peer)
 	var muzzle := item.to_global(Vector3(0, 0, -ExpeditionGrip.dimensions(item).z * 0.5))
@@ -490,6 +547,49 @@ func _shoot(peer: int, look: Vector2) -> void:
 	_shot_effect(seed_value, item_kind, muzzle, ends, flare)
 	if Net.players.size() > 1:
 		_shot_effect.rpc(seed_value, item_kind, muzzle, ends, flare)
+
+## Host: rounds and reload end (physics clock, 0 = none) per gun item id. Guns start full.
+var _magazines := {}
+
+func _magazine(id: String, spec: Dictionary) -> int:
+	var state: Array = _magazines.get(id, [int(spec["rounds"]), 0.0])
+	if float(state[1]) > 0.0 and _physics_clock >= float(state[1]):
+		state = [int(spec["rounds"]), 0.0]
+		_magazines[id] = state
+	return -1 if float(state[1]) > 0.0 else int(state[0])
+
+func _reload(peer: int) -> void:
+	var id: String = held.get(peer, "")
+	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(_held_item(id)), {})
+	if spec.is_empty():
+		return
+	var rounds := _magazine(id, spec)
+	if rounds >= 0 and rounds < int(spec["rounds"]):
+		_magazines[id] = [rounds, _physics_clock + float(spec["reload"])]
+	_send_gun_state(peer, id)
+
+func _send_gun_state(peer: int, id: String) -> void:
+	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(_held_item(id)), {})
+	if spec.is_empty():
+		return
+	var rounds := _magazine(id, spec)
+	var state: Array = _magazines.get(id, [int(spec["rounds"]), 0.0])
+	var remaining := maxf(float(state[1]) - _physics_clock, 0.0) if rounds < 0 else 0.0
+	var ready := maxf(float(_next_shot.get(peer, 0.0)) - _physics_clock, 0.0)
+	if peer == Net.my_id():
+		_gun_state(seed_value, id, maxi(rounds, 0), remaining, ready)
+	else:
+		_gun_state.rpc_id(peer, seed_value, id, maxi(rounds, 0), remaining, ready)
+
+@rpc("authority", "call_remote", "reliable")
+func _gun_state(token: int, id: String, rounds: int, reload_left: float, ready_in: float) -> void:
+	if token != seed_value:
+		return
+	var now := _local_clock()
+	_gun_id = id
+	_gun_rounds = rounds
+	_gun_reload_end = now + reload_left if reload_left > 0.0 else 0.0
+	_gun_ready_at = maxf(_gun_ready_at, now + ready_in)
 
 func _trace_shot(shooter: int, eye: Vector3, direction: Vector3, reach: float, damage: float, gun: RigidBody3D) -> Vector3:
 	var query := PhysicsRayQueryParameters3D.create(eye, eye + direction * reach, 1 | 2 | 16 | 32, [gun.get_rid()])
@@ -595,7 +695,7 @@ func _light_flare(at: Vector3) -> void:
 	burn.tween_callback(flare.queue_free)
 
 func _send_action(action: String) -> void:
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and action != "gun_state":
 		return
 	var target := _aimed_item if action == "carry" else ""
 	if action == "carry" and not _aimed_limb.is_empty():
@@ -628,6 +728,12 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 			var parts := String(aimed).split(",") if aimed != null else PackedStringArray()
 			if on_foot and held.has(peer) and parts.size() == 2 and parts[0].is_valid_float() and parts[1].is_valid_float():
 				_shoot(peer, Vector2(wrapf(float(parts[0]), -PI, PI), clampf(float(parts[1]), -1.1, 0.6)))
+		"reload":
+			if held.has(peer):
+				_reload(peer)
+		"gun_state":
+			if held.has(peer):
+				_send_gun_state(peer, held[peer])
 		"slap":
 			if on_foot and not held.has(peer) and not _field_rescues.has(peer):
 				_start_slap(peer,int(String(aimed)) if aimed != null else 0)
@@ -2147,6 +2253,7 @@ func _update_weapon_view(peer: int) -> void:
 	var item := _held_item(held.get(peer, ""))
 	var item_kind := RouteWeapons.kind(item)
 	var optic := 0
+	_camera.aim_rate = 8.0 if _aim_mode == RouteWeapons.Mode.NONE else 32.0
 	match _aim_mode:
 		RouteWeapons.Mode.SWING:
 			_camera.camera_aim = true
@@ -2172,6 +2279,7 @@ func _update_weapon_view(peer: int) -> void:
 			hide.hide()
 		_optic_hidden = hide
 	_hud.set_optic(optic, _camera.optical_zoom, _aim_mode == RouteWeapons.Mode.AIM and _raise > 0.55 and optic == 0)
+	_update_gun_hud()
 
 func _update_camera_recording(peer: int, delta: float) -> void:
 	var mode := _held_behavior(peer)
@@ -2223,6 +2331,11 @@ func _slap_grip(peer: int) -> Dictionary:
 static func slap_body_weight(t: float) -> float:
 	return lerpf(1.0, 0.22, smoothstep(0.14, 0.21, t))
 
+## The clip leaves the right shoulder behind the chest at the strike, so the arm would
+## pass through the body. The shoulders turn forward into the hit and back after it.
+static func slap_shoulder_turn(t: float) -> float:
+	return 0.75 * smoothstep(0.12, 0.20, t) * (1.0 - smoothstep(0.32, 0.48, t))
+
 ## Palm path of a standing slap. The wind-up is unchanged; after the hit the hand
 ## follows through and returns in front of the slapper's chest instead of through it.
 static func slap_palm(player: Transform3D, height: float, t: float, contact: Vector3) -> Vector3:
@@ -2233,7 +2346,7 @@ static func slap_palm(player: Transform3D, height: float, t: float, contact: Vec
 	var follow_local := local_contact - Vector3(height * 0.20, 0.0, 0.0)
 	follow_local.z = minf(follow_local.z, -height * 0.40)
 	var follow := player * follow_local
-	var recover := player * Vector3(height * 0.08, height * 0.70, -height * 0.40)
+	var recover := player * Vector3(height * 0.17, height * 0.68, -height * 0.46)
 	if t < 0.11:
 		return rest.lerp(windup, smoothstep(0.0, 0.11, t))
 	if t < 0.20:
@@ -2366,6 +2479,7 @@ func _update_view(delta: float) -> void:
 		if _slaps.has(peer):
 			var slap_time := float(_slaps[peer][1])
 			model.pose_impact("slap", slap_time / 0.60, slap_body_weight(slap_time))
+			model.twist_upper_body(slap_shoulder_turn(slap_time))
 			grip = _slap_grip(peer)
 		if item and RouteWeapons.mode_for(RouteWeapons.kind(item)) == RouteWeapons.Mode.SWING and prop_action.is_empty() and not in_cabin:
 			model.pose_tool_swing(body.global_basis.inverse() * -item.global_basis.z, delta)

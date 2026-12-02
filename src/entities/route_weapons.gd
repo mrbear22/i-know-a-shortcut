@@ -12,11 +12,12 @@ const MELEE := {
 	"shovel": {"damage": 26.0, "hands": 2, "grip": 0.10},
 	"paddle": {"damage": 20.0, "hands": 2, "grip": 0.14},
 }
+## rounds: magazine size; reload: seconds to refill it.
 const FIREARMS := {
-	"revolver": {"damage": 55.0, "pellets": 1, "spread": 0.006, "cooldown": 0.55, "range": 90.0, "zoom": 1.35, "pistol": true, "sound": "gunshot", "kick": 0.05},
-	"flaregun": {"damage": 12.0, "pellets": 1, "spread": 0.012, "cooldown": 2.2, "range": 70.0, "zoom": 1.2, "pistol": true, "flare": true, "sound": "flare", "kick": 0.03},
-	"shotgun": {"damage": 17.0, "pellets": 8, "spread": 0.05, "cooldown": 0.95, "range": 45.0, "zoom": 1.25, "sound": "shotgun", "kick": 0.09},
-	"rifle": {"damage": 95.0, "pellets": 1, "spread": 0.0015, "cooldown": 1.3, "range": 220.0, "zoom": 4.5, "scope": true, "sound": "gunshot", "kick": 0.07},
+	"revolver": {"damage": 55.0, "pellets": 1, "spread": 0.006, "cooldown": 0.55, "range": 90.0, "zoom": 1.35, "pistol": true, "sound": "gunshot", "kick": 0.05, "rounds": 6, "reload": 2.2},
+	"flaregun": {"damage": 12.0, "pellets": 1, "spread": 0.012, "cooldown": 2.2, "range": 70.0, "zoom": 1.2, "pistol": true, "flare": true, "sound": "flare", "kick": 0.03, "rounds": 1, "reload": 1.6},
+	"shotgun": {"damage": 17.0, "pellets": 8, "spread": 0.05, "cooldown": 0.95, "range": 45.0, "zoom": 1.25, "sound": "shotgun", "kick": 0.09, "rounds": 2, "reload": 2.0},
+	"rifle": {"damage": 95.0, "pellets": 1, "spread": 0.0015, "cooldown": 1.3, "range": 220.0, "zoom": 4.5, "scope": true, "sound": "rifle", "kick": 0.07, "rounds": 5, "reload": 2.8},
 }
 ## Only building materials may be turned in the hands with the right mouse button.
 const BUILDING := ["plank", "log", "branch", "stone", "crate", "barrel"]

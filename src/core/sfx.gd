@@ -33,9 +33,12 @@ func _ready() -> void:
 	bank["whoosh"] = _make(0.3, func(t, d): return rng.randf_range(-1, 1) * sin(PI * t / d) * 0.3)
 	bank["tape"] = _make(0.35, func(t, d): return (rng.randf_range(-1, 1) * exp(-t * 40) + rng.randf_range(-1, 1) * exp(-abs(t - 0.22) * 60)) * 0.6)
 	bank["chirp"] = _make(0.25, func(t, d): return sin(TAU * (2600 + 1200 * sin(TAU * 18 * t)) * t) * _env(t, d, 0.01, 0.08) * 0.3)
-	# Gunfire: a noise crack over a low body thump, then a short rolling tail.
-	bank["gunshot"] = _make(0.9, func(t, d): return clampf((rng.randf_range(-1, 1) * exp(-t * 34.0) * 1.4 + sin(TAU * (95 - 40 * t) * t) * exp(-t * 11.0) + rng.randf_range(-1, 1) * 0.18 * exp(-t * 4.5)), -1.0, 1.0))
-	bank["shotgun"] = _make(1.1, func(t, d): return clampf((rng.randf_range(-1, 1) * exp(-t * 22.0) * 1.5 + sin(TAU * (70 - 25 * t) * t) * exp(-t * 7.0) * 1.1 + rng.randf_range(-1, 1) * 0.22 * exp(-t * 3.2)), -1.0, 1.0))
+	# Gunfire: a supersonic crack, a muzzle blast with a falling thump, a jungle echo tail.
+	bank["gunshot"] = _make_shot(rng, 1.3, 150.0, 48.0, 4.6, 0.55, 2.4)
+	bank["rifle"] = _make_shot(rng, 1.7, 115.0, 36.0, 3.4, 0.72, 2.8)
+	bank["shotgun"] = _make_shot(rng, 1.6, 78.0, 24.0, 3.0, 0.38, 3.0)
+	bank["reload"] = _make(0.85, func(t, d): return _click(t, 0.02, rng) * 0.8 + _click(t, 0.38, rng) + _click(t, 0.62, rng) * 1.1)
+	bank["dry_fire"] = _make(0.15, func(t, d): return _click(t, 0.0, rng) * 0.9)
 	bank["flare"] = _make(0.8, func(t, d): return (rng.randf_range(-1, 1) * exp(-t * 30.0) * 0.8 + rng.randf_range(-1, 1) * 0.35 * smoothstep(0.0, 0.12, t) * exp(-t * 3.0)) * 0.8)
 	bank["ambient"] = _make_ambient(rng)
 	bank["theme"] = _make_theme()
@@ -62,6 +65,49 @@ var _lp := 0.0
 func _splash(t: float, d: float, rng: RandomNumberGenerator) -> float:
 	_lp = lerpf(_lp, rng.randf_range(-1, 1), 0.35)
 	return _lp * exp(-t * 5.0) * 1.4
+
+## A metal click with a short ring, starting at `start` seconds.
+func _click(t: float, start: float, rng: RandomNumberGenerator) -> float:
+	var lt := t - start
+	if lt < 0.0 or lt > 0.12:
+		return 0.0
+	return rng.randf_range(-1, 1) * exp(-lt * 400.0) * 0.9 + sin(TAU * 2350.0 * lt) * exp(-lt * 70.0) * 0.35 + sin(TAU * 3900.0 * lt) * exp(-lt * 110.0) * 0.2
+
+## A gunshot: `thump` Hz body, `blast` decay of the muzzle blast, `tail` decay of the echo,
+## `bright` 0..1 how sharp the blast noise is, `drive` soft-clip gain for punch.
+func _make_shot(rng: RandomNumberGenerator, dur: float, thump: float, blast: float, tail: float, bright: float, drive: float) -> AudioStreamWAV:
+	var n := int(dur * RATE)
+	var dry := PackedFloat32Array()
+	dry.resize(n)
+	var blast_noise := 0.0
+	var tail_noise := 0.0
+	var phase := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var noise := rng.randf_range(-1, 1)
+		blast_noise = lerpf(blast_noise, noise, bright)
+		tail_noise = lerpf(tail_noise, noise, 0.05)
+		phase += TAU * thump * (1.0 + 1.2 * exp(-t * 35.0)) / RATE
+		var crack := noise * exp(-t * 1100.0) * 1.8
+		var muzzle := blast_noise * exp(-t * blast) * 1.6
+		var body := sin(phase) * exp(-t * 13.0) * 1.3
+		var roll := tail_noise * 5.0 * exp(-t * tail) * smoothstep(0.0, 0.03, t)
+		dry[i] = crack + muzzle + body + roll
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var wet := dry[i]
+		# Two soft reflections off the trees.
+		for echo: Vector2 in [Vector2(0.13, 0.32), Vector2(0.31, 0.18)]:
+			var back := i - int(echo.x * RATE)
+			if back >= 0:
+				wet += dry[back] * echo.y
+		data.encode_s16(i * 2, int(tanh(wet * drive * 0.45) * 30000))
+	var s := AudioStreamWAV.new()
+	s.format = AudioStreamWAV.FORMAT_16_BITS
+	s.mix_rate = RATE
+	s.data = data
+	return s
 
 func _make(dur: float, fn: Callable) -> AudioStreamWAV:
 	var n := int(dur * RATE)

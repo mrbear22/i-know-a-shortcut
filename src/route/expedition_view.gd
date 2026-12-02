@@ -7,6 +7,8 @@ var optical_zoom := 1.0
 var selfie := false
 ## Field of view while camera_aim is on, when no lens zoom applies (a raised blade).
 var fov_override := 0.0
+## How fast an aimed view follows the mouse. Weapons and binoculars need it crisp.
+var aim_rate := 8.0
 var _blend := 0.0
 var _obstruction := 0.0
 var _bob := 0.0
@@ -40,7 +42,7 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 		_orbit_pitch = pitch
 		_aim_initialized = true
 	else:
-		var rate := 8.0 if camera_aim else (22.0 if seated else 18.0)
+		var rate := aim_rate if camera_aim else (22.0 if seated else 18.0)
 		var turn := 1.0 - exp(-delta*rate)
 		_orbit_yaw = lerp_angle(_orbit_yaw,yaw,turn)
 		_orbit_pitch = lerpf(_orbit_pitch,pitch,turn)
@@ -59,7 +61,7 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 			first_person = false
 	_blend = move_toward(_blend, 1.0 if first_person else 0.0, delta * 4.8)
 	var target := open.lerp(eye, smoothstep(0.0, 1.0, _blend))
-	var smooth := 1.0 - exp(-delta * (24.0 if seated else (10.0 if camera_aim else 18.0)))
+	var smooth := 1.0 - exp(-delta * (24.0 if seated else (maxf(10.0, aim_rate) if camera_aim else 18.0)))
 	var step := target if position.distance_to(target) > 8.0 else position.lerp(target, smooth)
 	if not (camera_aim and selfie):
 		position = step if seated and _blend > 0.95 else _clear_position(focus, step)
@@ -79,7 +81,8 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 		_bob += delta * speed * 1.45
 	var intensity := clampf(speed / (ExpeditionMovement.RUN if running else ExpeditionMovement.WALK), 0.0, 1.0)
 	if camera_aim:
-		intensity *= 0.57 / sqrt(optical_zoom)
+		# Magnification magnifies every wobble too.
+		intensity *= 0.57 / optical_zoom
 	_amplitude = lerpf(_amplitude, (0.085 if running else 0.04) * intensity if moving else 0.0, 1.0 - exp(-delta * 5.0))
 	v_offset = (cos(_bob * 2.0) - 1.0) * 0.5 * _amplitude
 	h_offset = sin(_bob) * _amplitude * 0.45
@@ -87,7 +90,7 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 	_ride_strength = lerpf(_ride_strength, ride, 1.0 - exp(-delta * 11.0))
 	_ride_time += delta * (0.87 + _ride_strength * 0.38)
 	shake(self, _ride_time, _ride_strength)
-	shake(self, _impact_time, _impact * (0.55 if camera_aim else 1.0))
+	shake(self, _impact_time, _impact * (0.55 / sqrt(optical_zoom) if camera_aim else 1.0))
 	_impact_time += delta
 	_impact *= exp(-delta * 6.8)
 	var target_fov := (fov_override if fov_override > 0.0 else lens_fov(optical_zoom)) if camera_aim else 68.0 + (9.0 if running and moving else 0.0)

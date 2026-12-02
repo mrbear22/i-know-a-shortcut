@@ -621,6 +621,20 @@ func pose_impact(key: String, progress: float, strength := 1.0) -> void:
 	var weight := smoothstep(0.0, 0.17, time) * (1.0 - smoothstep(0.72, 1.0, time)) * strength
 	_blend_clip(key, time, weight)
 
+## Turn the shoulders about the vertical axis on top of the current pose. Positive
+## brings the right shoulder forward. Spine and chest share the turn.
+func twist_upper_body(yaw: float) -> void:
+	if not _skel or absf(yaw) < 0.001:
+		return
+	var up := (_skel.global_transform.basis.inverse() * global_basis.y).normalized()
+	for role in ["spine", "chest"]:
+		var index := rig_bone(role)
+		if index < 0:
+			continue
+		_skel.force_update_all_bone_transforms()
+		_set_bone_basis(index, Basis(up, yaw * 0.5) * _skel.get_bone_global_pose(index).basis, 1.0)
+	_skel.force_update_all_bone_transforms()
+
 var _scarf_motion := Vector3.ZERO
 var _scarf_velocity := Vector3.ZERO
 var _scarf_phase := 0.0
@@ -690,12 +704,14 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_
 			var swing_step := sin(_phase) * pace
 			var flight := cos(_phase)
 			hip_y = HIP_Y - 0.16
-			lean = 0.30 + 0.045 * pace
+			# A deeper fold tears the skinned shorts at the seat and knees, so the
+			# squat stays moderate and the torso leans further forward instead.
+			lean = 0.40 + 0.045 * pace
 			waddle = swing_step * 0.045
-			leg_l_r = -1.0 + swing_step * 0.39
-			leg_r_r = -1.0 - swing_step * 0.39
-			knee_l = 1.75 + maxf(0.0, -flight) * 0.30 * pace
-			knee_r = 1.75 + maxf(0.0, flight) * 0.30 * pace
+			leg_l_r = -0.72 + swing_step * 0.32
+			leg_r_r = -0.72 - swing_step * 0.32
+			knee_l = 1.30 + maxf(0.0, -flight) * 0.24 * pace
+			knee_r = 1.30 + maxf(0.0, flight) * 0.24 * pace
 			elbow = lerpf(0.90, 0.54, pace)
 			# The unloaded arm balances the opposite step. A held contact
 			# can replace either arm after this locomotion pose is evaluated.

@@ -99,22 +99,23 @@ uniform vec2 right_center;
 uniform float radius = 300.0;
 void fragment() {
 	vec2 at = UV * screen;
-	float inside = max(1.0 - smoothstep(radius - 3.0, radius + 3.0, distance(at, left_center)),
-		1.0 - smoothstep(radius - 3.0, radius + 3.0, distance(at, right_center)));
-	float edge = max(smoothstep(radius * 0.82, radius, distance(at, left_center)) * (1.0 - smoothstep(radius - 3.0, radius + 3.0, distance(at, left_center))),
-		smoothstep(radius * 0.82, radius, distance(at, right_center)) * (1.0 - smoothstep(radius - 3.0, radius + 3.0, distance(at, right_center))));
-	COLOR = vec4(0.01, 0.015, 0.01, max(1.0 - inside, edge * 0.55));
+	// One outline around both lenses, so the overlap in the middle stays clear.
+	float gap = min(distance(at, left_center), distance(at, right_center)) - radius;
+	float dark = smoothstep(-radius * 0.22, 2.0, gap);
+	COLOR = vec4(0.01, 0.015, 0.01, dark * dark * (3.0 - 2.0 * dark));
 }
 """
 var _optic_mask: ColorRect
 
 func _draw_optic() -> void:
 	var center := size * 0.5
-	var radius := size.y * (0.36 if _optic == 1 else 0.44)
-	var holes: Array = [center + Vector2(-radius * 0.74, 0.0), center + Vector2(radius * 0.74, 0.0)] if _optic == 1 else [center, center]
+	var radius := size.y * (0.43 if _optic == 1 else 0.44)
+	var holes: Array = [center + Vector2(-radius * 0.58, 0.0), center + Vector2(radius * 0.58, 0.0)] if _optic == 1 else [center, center]
 	if not _optic_mask:
 		_optic_mask = ColorRect.new()
 		_optic_mask.mouse_filter = MOUSE_FILTER_IGNORE
+		# Under the HUD's own drawing, so the zoom label and ammo stay readable.
+		_optic_mask.show_behind_parent = true
 		_optic_mask.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		var shader := Shader.new()
 		shader.code = OPTIC_SHADER
@@ -137,7 +138,7 @@ func _draw_optic() -> void:
 		draw_circle(center, 1.6, Color("ff4a3a"), true)
 	var font := ThemeDB.fallback_font
 	var label := "%.1f×" % _optic_zoom + ("   Колесо · Зум" if _optic == 1 else "")
-	var at := Vector2(center.x - font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x * 0.5, center.y + radius - 34.0)
+	var at := Vector2(center.x - font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x * 0.5, center.y + radius - (64.0 if _optic == 1 else 34.0))
 	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, SHADOW)
 	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, IVORY)
 
@@ -165,6 +166,40 @@ func _viewfinder() -> void:
 	var wheel_at := Vector2(bounds.end.x-font.get_string_size(wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x,at.y)
 	draw_string_outline(font,wheel_at,wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14,4,SHADOW)
 	draw_string(font,wheel_at,wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14,IVORY)
+
+## Rounds in the gun in hand (-1 hides the counter); `reload` 0..1 while reloading, else -1.
+var _ammo := -1
+var _ammo_capacity := 0
+var _ammo_reload := -1.0
+
+func set_ammo(rounds: int, capacity: int, reload: float) -> void:
+	if rounds == _ammo and capacity == _ammo_capacity and is_equal_approx(reload, _ammo_reload):
+		return
+	_ammo = rounds
+	_ammo_capacity = capacity
+	_ammo_reload = reload
+	queue_redraw()
+
+func _draw_ammo() -> void:
+	var font := ThemeDB.fallback_font
+	var corner := Vector2(size.x - 34.0, size.y - 40.0)
+	var label := "Перезарядка…" if _ammo_reload >= 0.0 else "%d / %d" % [_ammo, _ammo_capacity]
+	var width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
+	var at := corner - Vector2(width, 0.0)
+	var tint := Color("ff6a4a") if _ammo == 0 and _ammo_reload < 0.0 else IVORY
+	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 5, SHADOW)
+	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, tint)
+	# One pip per round, spent ones hollow.
+	var pip := Vector2(corner.x - 10.0, corner.y - 40.0)
+	for index in _ammo_capacity:
+		var center := pip - Vector2(index * 14.0, 0.0)
+		draw_circle(center, 5.5, SHADOW, true)
+		if _ammo_reload < 0.0 and index < _ammo:
+			draw_circle(center, 4.0, Color("f2c46b"), true)
+		else:
+			draw_arc(center, 4.0, 0.0, TAU, 12, Color(IVORY, 0.5), 1.2, true)
+	if _ammo_reload >= 0.0:
+		_meter(Vector2(corner.x - 150.0, corner.y + 14.0), 150, 4, clampf(_ammo_reload, 0.0, 1.0), ENERGY)
 
 var _inventory := PackedStringArray()
 var _selected := 0
@@ -198,6 +233,8 @@ func _draw() -> void:
 	if _throw_charge >= 0.0:
 		var at := size * 0.5 + Vector2(-47.0, 32.0)
 		_meter(at, 94, 5, _throw_charge, ENERGY.lerp(Color("f6ad63"), _throw_charge))
+	if _ammo >= 0 and _lens_zoom <= 0.0:
+		_draw_ammo()
 	if _lens_zoom > 0.0:
 		_viewfinder()
 		return
