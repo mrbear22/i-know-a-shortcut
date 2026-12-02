@@ -46,6 +46,8 @@ func set_look(p_look: Dictionary) -> void:
 	_rig = {}
 	_motion = {}
 	_backpack = null
+	_pack_items = null
+	_pack_kinds = []
 	_skel = null
 	_bones.clear()
 	for c in get_children():
@@ -110,6 +112,7 @@ func _build_glb(scene: PackedScene, body: Dictionary) -> void:
 	_glb.scale = Vector3.ONE * scale_factor
 	add_child(_glb)
 	_skel = _glb.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	_show_cloth_inside(_glb)
 	hips = MK.pivot(self, Vector3(0, HIP_Y, 0), "Hips")
 	torso = MK.pivot(hips, Vector3.ZERO, "Torso")
 	head = MK.pivot(torso, Vector3(0, 0.66, 0), "Head")
@@ -159,6 +162,47 @@ func _build_glb(scene: PackedScene, body: Dictionary) -> void:
 		_skel.add_child(att)
 		hand_r = MK.pivot(att, Vector3(0, 0, 0), "Hand")
 
+## A raised arm or a deep knee bend folds thin shirt and shorts panels inside out at the
+## armpit and knee. With back faces culled those folds read as holes in the cloth, so
+## every surface of the character also draws its inside. The materials are shared by all
+## characters, so this runs once per material.
+## Skin under a raised arm or a bent knee also slides a few centimetres outside the cloth,
+## so shirts, shorts and trousers are pushed out slightly along their normals to stay on top.
+## Base panels move out a centimetre; everything sewn or strapped on top of them moves a
+## little further so the layers keep their order.
+const CLOTH_GROW := {
+	"Shirt": 0.010, "Shirt_long": 0.010, "Shorts": 0.032, "Pants": 0.032, "Trouser_turnups": 0.010,
+	"Shirt_details": 0.013, "Shirt_placket": 0.013, "Shirt_collar": 0.013, "Shirt_cuffs": 0.013,
+	"Shirt_flowers": 0.013, "Shirt_tree": 0.013, "Field_shirt_panel": 0.013, "Pants_cargo_pockets": 0.035,
+	"Vest": 0.015, "Vest_details": 0.017, "Vest_binding_L": 0.017, "Vest_binding_R": 0.017,
+	"Jacket_cuffs": 0.013, "Jacket_zip": 0.013, "Jacket_hood": 0.013,
+	"Footwear_field": 0.026, "Footwear_hiker": 0.026, "Footwear_sneaker": 0.026,
+	"Pack_straps": 0.016, "Pack_straps_vest": 0.019, "Belt": 0.036, "Belt_buckle": 0.038, "Hip_pouches": 0.037,
+}
+
+static func _show_cloth_inside(root: Node) -> void:
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mesh: Mesh = (node as MeshInstance3D).mesh
+		if not mesh:
+			continue
+		if mesh.has_meta("cloth_ready"):
+			continue
+		mesh.set_meta("cloth_ready", true)
+		var grow: float = CLOTH_GROW.get(String(node.name), 0.0)
+		if is_zero_approx(grow):
+			continue
+		for surface in mesh.get_surface_count():
+			var material := mesh.surface_get_material(surface) as BaseMaterial3D
+			if not material:
+				continue
+			# Parts can share one material but need different offsets: each mesh gets its own.
+			material = material.duplicate()
+			material.cull_mode = BaseMaterial3D.CULL_DISABLED
+			if not is_zero_approx(grow):
+				material.grow = true
+				material.grow_amount = grow
+			mesh.surface_set_material(surface, material)
+
 func _model_transform(part: Node3D) -> Transform3D:
 	var pose := Transform3D.IDENTITY
 	while part and part != self:
@@ -166,25 +210,110 @@ func _model_transform(part: Node3D) -> Transform3D:
 		part = part.get_parent() as Node3D
 	return pose
 
+## Model-space frame of the fitted backpack: centre and size. Items carried in the pockets
+## hang from it (see set_pack_items).
+var _pack_center := Vector3.ZERO
+var _pack_size := Vector3.ZERO
+var _pack_items: Node3D
+var _pack_kinds: Array = []
+
+## The modelled "Backpack" mesh only marks where the pack goes. The canvas rucksack prop
+## is fitted into that space, its straps towards the back, and follows the chest bone.
 func _fit_backpack() -> void:
 	var marker := _mesh("Backpack")
 	var chest := rig_bone("chest")
-	var source: PackedScene = Content.prop("survival_backpack")
+	var source: PackedScene = Content.prop("backpack")
 	if chest < 0 or not marker or not source:
 		return
-	var mesh_size := marker.get_aabb().size
-	var anchor := _model_transform(_skel).affine_inverse() * (_model_transform(marker) * marker.get_aabb().get_center())
+	var slot: AABB = _model_transform(marker) * marker.get_aabb()
 	var pack := source.instantiate() as Node3D
-	var rest_inverse := _skel.get_bone_global_rest(chest).affine_inverse()
-	var depth := maxf(0.10, mesh_size.z * 0.79)
-	var size := minf(mesh_size.x / 3.343, mesh_size.y / 3.119)
+	var bounds := AABB()
+	var first := true
+	for node in pack.find_children("*", "MeshInstance3D", true, false):
+		var box: AABB = ItemModels._relative(pack, node as Node3D) * (node as MeshInstance3D).get_aabb()
+		bounds = box if first else bounds.merge(box)
+		first = false
+	if first:
+		pack.free()
+		return
+	# Uniform scale: as wide as the marked slot and a little taller, so it reads as a real
+	# rucksack rather than a flat box.
+	var fit := minf(slot.size.x * 1.30 / bounds.size.x, slot.size.y * 1.45 / bounds.size.y)
+	var turn := Basis(Vector3.UP, PI)
+	_pack_size = (turn * (bounds.size * fit)).abs()
+	# The front face sits where the slot's front face is, so the pack rests on the back.
+	_pack_center = slot.get_center() + Vector3(0.0, slot.size.y * 0.10, (_pack_size.z - slot.size.z) * 0.5)
+	_pack_center.x = 0.0
+	var model_pose := Transform3D(turn.scaled(Vector3.ONE * fit), _pack_center - turn * (bounds.get_center() * fit))
+	var to_bone := _skel.get_bone_global_rest(chest).affine_inverse() * _model_transform(_skel).affine_inverse()
 	_backpack = BoneAttachment3D.new()
 	_backpack.bone_idx = chest
 	_skel.add_child(_backpack)
 	_backpack.add_child(pack)
-	pack.transform = rest_inverse * Transform3D(Basis.from_scale(Vector3(size, size, depth / 1.746)), anchor)
+	pack.transform = to_bone * model_pose
+	_tint_pack(pack)
+	_pack_items = Node3D.new()
+	_pack_items.name = "PackItems"
+	_backpack.add_child(_pack_items)
+	_pack_items.transform = to_bone * Transform3D(Basis.IDENTITY, _pack_center)
 	marker.hide()
 	_backpack.visible = look["shirt"] != "field_safari"
+
+## The pack prop is plain grey canvas; field packs are olive drab with leather trim.
+static func _tint_pack(pack: Node3D) -> void:
+	for node in pack.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance := node as MeshInstance3D
+		for surface in mesh_instance.mesh.get_surface_count():
+			var material := mesh_instance.get_active_material(surface) as StandardMaterial3D
+			if not material:
+				continue
+			var tint := material.albedo_color
+			if tint.s < 0.18 and tint.v > 0.25:
+				material = material.duplicate()
+				material.albedo_color = Color("6f7443").darkened(clampf(0.55 - tint.v, -0.3, 0.3))
+				mesh_instance.set_surface_override_material(surface, material)
+
+## Show what is stowed in the inventory on the backpack: long guns and tools strapped
+## diagonally across it, mid-sized gear sticking out of the top, small things in the side
+## pockets. `kinds` are item ids; the list is rebuilt only when it changes.
+func set_pack_items(kinds: Array) -> void:
+	if not _pack_items or kinds == _pack_kinds:
+		return
+	_pack_kinds = kinds.duplicate()
+	for child in _pack_items.get_children():
+		_pack_items.remove_child(child)
+		child.queue_free()
+	var half := _pack_size * 0.5
+	var long_count := 0
+	var top_count := 0
+	var side_count := 0
+	for item_kind: String in kinds:
+		if item_kind.is_empty() or Content.definition("item", item_kind).is_empty():
+			continue
+		var built: Array = ItemModels.build(item_kind)
+		var visual: Node3D = built[0]
+		var size: Vector3 = built[1]
+		var length := maxf(size.z, maxf(size.x, size.y))
+		var pose: Transform3D
+		if length >= 0.8:
+			# Diagonal across the back, muzzle or head up over the shoulder.
+			var lean := 0.62 if long_count % 2 == 0 else -0.62
+			var basis := Basis(Vector3.BACK, lean) * Basis(Vector3.RIGHT, -PI * 0.5)
+			pose = Transform3D(basis, Vector3(0.0, half.y * 0.45 + length * 0.08, half.z + 0.05 + long_count * 0.06))
+			long_count += 1
+		elif length >= 0.3:
+			# Upright out of the top flap, one at each side.
+			var side := 1.0 if top_count % 2 == 0 else -1.0
+			var basis := Basis(Vector3.BACK, side * 0.22) * Basis(Vector3.RIGHT, PI * 0.5 if size.z >= size.y else 0.0)
+			pose = Transform3D(basis, Vector3(side * half.x * 0.42, half.y * 0.70 + length * 0.22, half.z * 0.15))
+			top_count += 1
+		else:
+			# In a side pocket.
+			var side := 1.0 if side_count % 2 == 0 else -1.0
+			pose = Transform3D(Basis(Vector3.UP, side * PI * 0.5), Vector3(side * (half.x + size.x * 0.25), -half.y * 0.25, 0.0))
+			side_count += 1
+		visual.transform = pose
+		_pack_items.add_child(visual)
 
 ## Where held cameras sit while filming (chest for sculpted toys, face otherwise), model space.
 func aim_anchor() -> Vector3:
@@ -624,15 +753,31 @@ func pose_impact(key: String, progress: float, strength := 1.0) -> void:
 ## Turn the shoulders about the vertical axis on top of the current pose. Positive
 ## brings the right shoulder forward. Spine and chest share the turn.
 func twist_upper_body(yaw: float) -> void:
-	if not _skel or absf(yaw) < 0.001:
+	_turn_bones(global_basis.y, {"spine": yaw * 0.5, "chest": yaw * 0.5})
+
+## Bend the spine, chest and head after a raised weapon: `pitch` > 0 follows an aim
+## upwards. `weight` 0..1 is how far the weapon is raised; the head also drops a little
+## onto the stock or the eyepieces.
+func pose_aim(pitch: float, weight: float) -> void:
+	if weight < 0.01:
 		return
-	var up := (_skel.global_transform.basis.inverse() * global_basis.y).normalized()
-	for role in ["spine", "chest"]:
+	var tilt := pitch * weight
+	# The three shares add up to the whole aim, so the face points where the weapon does.
+	_turn_bones(global_basis.x, {"spine": tilt * 0.10, "chest": tilt * 0.20, "head": tilt * 0.70 - 0.08 * weight})
+
+## Rotate the named bones about one model-space axis on top of their current pose,
+## parents first, so each child adds its share.
+func _turn_bones(axis_global: Vector3, angles: Dictionary) -> void:
+	if not _skel:
+		return
+	var axis := (_skel.global_transform.basis.inverse() * axis_global).normalized()
+	for role: String in angles:
+		var angle: float = angles[role]
 		var index := rig_bone(role)
-		if index < 0:
+		if index < 0 or absf(angle) < 0.0005:
 			continue
 		_skel.force_update_all_bone_transforms()
-		_set_bone_basis(index, Basis(up, yaw * 0.5) * _skel.get_bone_global_pose(index).basis, 1.0)
+		_set_bone_basis(index, Basis(axis, angle) * _skel.get_bone_global_pose(index).basis, 1.0)
 	_skel.force_update_all_bone_transforms()
 
 var _scarf_motion := Vector3.ZERO
@@ -706,12 +851,15 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_
 			hip_y = HIP_Y - 0.16
 			# A deeper fold tears the skinned shorts at the seat and knees, so the
 			# squat stays moderate and the torso leans further forward instead.
-			lean = 0.40 + 0.045 * pace
+			# The shin stays nearly upright: tilting it forward bent the boot at the
+			# ankle until its lining showed through the leg below the knee.
+			# A deeper fold at the hip stretched the seat of the shorts open.
+			lean = 0.46 + 0.045 * pace
 			waddle = swing_step * 0.045
-			leg_l_r = -0.72 + swing_step * 0.32
-			leg_r_r = -0.72 - swing_step * 0.32
-			knee_l = 1.30 + maxf(0.0, -flight) * 0.24 * pace
-			knee_r = 1.30 + maxf(0.0, flight) * 0.24 * pace
+			leg_l_r = -0.70 + swing_step * 0.30
+			leg_r_r = -0.70 - swing_step * 0.30
+			knee_l = 0.98 + maxf(0.0, -flight) * 0.22 * pace
+			knee_r = 0.98 + maxf(0.0, flight) * 0.22 * pace
 			elbow = lerpf(0.90, 0.54, pace)
 			# The unloaded arm balances the opposite step. A held contact
 			# can replace either arm after this locomotion pose is evaluated.

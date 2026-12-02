@@ -9,7 +9,7 @@ signal disconnected
 
 const DEFAULT_PORT := 24680
 const MAX_PLAYERS := 6
-const PROTOCOL_VERSION: int = 32
+const PROTOCOL_VERSION: int = 33
 
 var players := {}   # peer_id -> {name, look}
 

@@ -116,10 +116,10 @@ static func _build_template(type: String, n: Node3D) -> Array:
 				MK.part(n, MK.box(Vector3(0.23, 0.04, 0.37)), Color("e8792e"), Vector3(0, -0.1, 0))
 			size = Vector3(0.24, 0.24, 0.5)
 		"tape_std", "tape_long", "tape_rec":
-			MK.part(n, MK.box(Vector3(0.16, 0.04, 0.1)), Color("202024"))
+			MK.part(n, MK.box(Vector3(0.22, 0.055, 0.14)), Color("202024"))
 			var lc: Color = {"tape_std": Color("f4f0e6"), "tape_long": Color("f2c21b"), "tape_rec": Color("d9393b")}[type]
-			MK.part(n, MK.box(Vector3(0.12, 0.042, 0.05)), lc, Vector3(0, 0.001, 0.01))
-			size = Vector3(0.18, 0.06, 0.12)
+			MK.part(n, MK.box(Vector3(0.16, 0.058, 0.07)), lc, Vector3(0, 0.001, 0.014))
+			size = Vector3(0.24, 0.07, 0.16)
 		"tripod":
 			for k in 3:
 				var a := TAU * k / 3.0

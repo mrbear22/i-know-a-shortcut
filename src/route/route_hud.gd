@@ -25,8 +25,8 @@ func _ready() -> void:
 	_hints.alignment = BoxContainer.ALIGNMENT_CENTER
 	_hints.add_theme_constant_override("separation", 26)
 	_hints.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	_hints.offset_top = -119
-	_hints.offset_bottom = -83
+	_hints.offset_top = -184
+	_hints.offset_bottom = -148
 	add_child(_hints)
 
 func update_status(health_ratio: float, stamina: float, on_foot: bool, reticle: bool, target: bool, hints: Array, delta: float) -> void:
@@ -204,32 +204,175 @@ func _draw_ammo() -> void:
 		_meter(Vector2(corner.x - 150.0, corner.y + 14.0), 150, 4, clampf(_ammo_reload, 0.0, 1.0), ENERGY)
 
 var _inventory := PackedStringArray()
+var _inventory_kinds := PackedStringArray()
 var _selected := 0
 var _inventory_visible := false
+## Smoothly animated highlight position (slot index) of the active slot.
+var _selected_shown := 0.0
 
-func set_inventory(items: PackedStringArray, selected: int, shown: bool) -> void:
+func set_inventory(items: PackedStringArray, selected: int, shown: bool, kinds := PackedStringArray()) -> void:
 	_inventory = items
 	_selected = selected
 	_inventory_visible = shown
+	_inventory_kinds = kinds
+	for item_kind in kinds:
+		_request_icon(item_kind)
+
+const SLOT := 74.0
+const SLOT_GAP := 12.0
 
 func _draw_inventory() -> void:
 	var font := ThemeDB.fallback_font
-	var start := Vector2(size.x*0.5-129.0,size.y-61.0)
-	for index in _inventory.size():
-		var at := start+Vector2(index*88.0,0.0)
+	var count := _inventory.size()
+	var width := count * SLOT + (count - 1) * SLOT_GAP
+	var start := Vector2(size.x * 0.5 - width * 0.5, size.y - SLOT - 24.0)
+	# A rough slab behind the slots, like a split plank.
+	_slab(_shard(Rect2(start - Vector2(14, 12), Vector2(width + 28, SLOT + 24)), 11, 18.0), Color(0.05, 0.07, 0.06, 0.42), false)
+	for index in count:
 		var active := index == _selected
-		var frame := StyleBoxFlat.new()
-		frame.bg_color = Color(0.10,0.14,0.11,0.58 if active else 0.38)
-		frame.border_color = ENERGY if active else Color(IVORY,0.34)
-		frame.set_border_width_all(1)
-		frame.set_corner_radius_all(5)
-		draw_style_box(frame,Rect2(at,Vector2(81,40)))
-		draw_string(font,at+Vector2(7,15),str(index+1),HORIZONTAL_ALIGNMENT_LEFT,-1,12,ENERGY if active else IVORY)
-		var label := _inventory[index]
-		if label.is_empty() and active:
-			label = "Рука"
-		if not label.is_empty():
-			draw_string(font,at+Vector2(7,32),label,HORIZONTAL_ALIGNMENT_LEFT,67,12,IVORY)
+		var lift := 7.0 * clampf(1.0 - absf(_selected_shown - index), 0.0, 1.0)
+		var rect := Rect2(start + Vector2(index * (SLOT + SLOT_GAP), -lift), Vector2(SLOT, SLOT))
+		var outline := _shard(rect, 31 + index * 7, 21.0)
+		if active:
+			# A hard gold shadow offset down-right instead of a soft glow.
+			var offset := PackedVector2Array()
+			for point in outline:
+				offset.append(point + Vector2(4, 4))
+			draw_colored_polygon(offset, Color(ENERGY.darkened(0.45), 0.9))
+		_slab(outline, Color(0.17, 0.21, 0.15, 0.92) if active else Color(0.09, 0.12, 0.10, 0.74), true)
+		_edge(outline, ENERGY if active else Color(IVORY, 0.30), 3.0 if active else 1.5)
+		var item_kind: String = _inventory_kinds[index] if index < _inventory_kinds.size() else ""
+		var icon: Texture2D = _icons.get(item_kind)
+		if icon:
+			draw_texture_rect(icon, rect.grow(-1.0), false)
+		elif not _inventory[index].is_empty():
+			draw_string(font, rect.position + Vector2(7, rect.size.y * 0.58), _inventory[index], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 14, 12, IVORY)
+		# Number on a chipped triangle in the corner.
+		var tip := rect.position + Vector2(-3, -3)
+		var badge := PackedVector2Array([tip, tip + Vector2(27, 2), tip + Vector2(23, 9), tip + Vector2(3, 25)])
+		draw_colored_polygon(badge, ENERGY if active else Color(0.03, 0.05, 0.04, 0.92))
+		_edge(badge, Color(0, 0, 0, 0.55), 1.2)
+		draw_string(font, tip + Vector2(5, 16), str(index + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("29251d") if active else IVORY)
+	# Name of what is in the hands on a torn tag above the slots.
+	var label: String = _inventory[_selected] if _selected < count else ""
+	if label.is_empty():
+		label = "Порожні руки"
+	var text_size := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+	var tag := Rect2(Vector2(size.x * 0.5 - text_size.x * 0.5 - 16, start.y - 48), Vector2(text_size.x + 32, 28))
+	_slab(_shard(tag, 5, 11.0), Color(0.05, 0.07, 0.06, 0.78), true)
+	draw_string(font, tag.position + Vector2(16, 20), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, IVORY)
+
+# ---------------------------------------------------------------- faceted shapes
+## The HUD follows the game's low-poly look: chipped, slightly uneven corners and flat
+## facets instead of rounded boxes. Shapes are seeded so they stay put between frames.
+func _shard(rect: Rect2, seed_value: int, chip: float) -> PackedVector2Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var x0 := rect.position.x
+	var y0 := rect.position.y
+	var x1 := rect.end.x
+	var y1 := rect.end.y
+	var cut := func() -> float: return rng.randf_range(chip * 0.25, chip)
+	var wobble := func() -> float: return rng.randf_range(-chip * 0.22, chip * 0.22)
+	return PackedVector2Array([
+		Vector2(x0 + wobble.call(), y0 + cut.call()),
+		Vector2(x0 + cut.call(), y0 + wobble.call()),
+		Vector2((x0 + x1) * 0.5 + wobble.call() * 3.0, y0 + wobble.call()),
+		Vector2(x1 - cut.call(), y0 + wobble.call()),
+		Vector2(x1 + wobble.call(), y0 + cut.call()),
+		Vector2(x1 + wobble.call(), y1 - cut.call()),
+		Vector2(x1 - cut.call(), y1 + wobble.call()),
+		Vector2(x0 + cut.call(), y1 + wobble.call()),
+		Vector2(x0 + wobble.call(), y1 - cut.call()),
+	])
+
+## Fill a shard with two flat facets: lighter upper-left, darker lower-right, split along
+## a diagonal through the shape, as on the low-poly rocks and leaves.
+func _slab(points: PackedVector2Array, tint: Color, faceted: bool) -> void:
+	draw_colored_polygon(points, tint)
+	if not faceted or points.size() < 6:
+		return
+	var light := PackedVector2Array([points[0], points[1], points[2], points[3], points[points.size() - 3]])
+	draw_colored_polygon(light, Color(1, 1, 1, 0.07 * tint.a))
+	var dark := PackedVector2Array([points[4], points[5], points[6]])
+	draw_colored_polygon(dark, Color(0, 0, 0, 0.16 * tint.a))
+
+func _edge(points: PackedVector2Array, tint: Color, width: float) -> void:
+	var closed := points.duplicate()
+	closed.append(points[0])
+	draw_polyline(closed, tint, width, false)
+
+# ---------------------------------------------------------------- item icons
+## Each item kind is rendered once in a small off-screen studio and kept as a texture.
+var _icons := {}
+var _icon_queue: Array = []
+var _studio: SubViewport
+var _studio_model: Node3D
+var _studio_wait := 0
+
+func _request_icon(item_kind: String) -> void:
+	if item_kind.is_empty() or _icons.has(item_kind) or item_kind in _icon_queue or DisplayServer.get_name() == "headless":
+		return
+	if Content.definition("item", item_kind).is_empty():
+		return
+	_icon_queue.append(item_kind)
+
+func _process(delta: float) -> void:
+	_selected_shown = lerpf(_selected_shown, float(_selected), 1.0 - exp(-delta * 16.0))
+	if _icon_queue.is_empty():
+		return
+	if not _studio:
+		_build_studio()
+	if not _studio_model:
+		var built: Array = ItemModels.build(_icon_queue[0])
+		_studio_model = built[0]
+		var extent: Vector3 = built[1]
+		var pivot := Node3D.new()
+		_studio.add_child(pivot)
+		pivot.add_child(_studio_model)
+		# Long things lie across the diagonal; everything is turned three-quarters on.
+		var lengthwise := extent.z >= maxf(extent.x, extent.y)
+		pivot.basis = Basis(Vector3.FORWARD, 0.62 if lengthwise else 0.0) * Basis(Vector3.UP, PI * 0.5 if lengthwise else -0.62) * Basis(Vector3.RIGHT, 0.32)
+		_studio_model = pivot
+		var camera: Camera3D = _studio.get_node("Camera")
+		camera.size = maxf(extent.length() * (0.80 if lengthwise else 0.95), 0.12)
+		_studio.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_studio_wait = 2
+		return
+	_studio_wait -= 1
+	if _studio_wait > 0:
+		return
+	var image := _studio.get_texture().get_image()
+	_icons[_icon_queue.pop_front()] = ImageTexture.create_from_image(image)
+	_studio.remove_child(_studio_model)
+	_studio_model.queue_free()
+	_studio_model = null
+	queue_redraw()
+
+func _build_studio() -> void:
+	_studio = SubViewport.new()
+	_studio.size = Vector2i(128, 128)
+	_studio.transparent_bg = true
+	_studio.own_world_3d = true
+	_studio.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_studio)
+	var world := WorldEnvironment.new()
+	world.environment = Environment.new()
+	world.environment.background_mode = Environment.BG_CLEAR_COLOR
+	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	world.environment.ambient_light_color = Color.WHITE
+	world.environment.ambient_light_energy = 0.75
+	_studio.add_child(world)
+	var key := DirectionalLight3D.new()
+	key.rotation = Vector3(-0.8, 0.5, 0.0)
+	key.light_energy = 1.2
+	_studio.add_child(key)
+	var camera := Camera3D.new()
+	camera.name = "Camera"
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.position = Vector3(0, 0, 3)
+	camera.current = true
+	_studio.add_child(camera)
 
 func _draw() -> void:
 	if _interaction_progress >= 0.0:
@@ -249,12 +392,7 @@ func _draw() -> void:
 		draw_circle(middle, 1.9, Color("ff6a4a"), true)
 	if _inventory_visible:
 		_draw_inventory()
-	var origin := Vector2(29, size.y-75)
-	_symbol(origin+Vector2(10,8),false,HEART)
-	_meter(origin+Vector2(30,8),170,7,_shown_health,HEART)
-	if _show_stamina:
-		_symbol(origin+Vector2(10,31),true,ENERGY)
-		_meter(origin+Vector2(30,31),144,4,_shown_stamina,ENERGY)
+	_draw_status()
 	if not _reticle:
 		return
 	var center := size*0.5
@@ -266,6 +404,70 @@ func _draw() -> void:
 		draw_line(center+axis*gap,center+axis*reach,tint,1.6,true)
 	draw_circle(center,1.7,SHADOW,true)
 	draw_circle(center,0.95,tint,true)
+
+## Health and stamina on a chipped slab at the bottom left. Bars are slanted strips with a
+## hard diagonal end; lost health stays as a pale trail that drains after the hit.
+func _draw_status() -> void:
+	var font := ThemeDB.fallback_font
+	var tall := 76.0 if _show_stamina else 50.0
+	var panel := Rect2(Vector2(22, size.y - tall - 22.0), Vector2(296, tall))
+	_slab(_shard(panel, 77, 20.0), Color(0.05, 0.07, 0.06, 0.62), true)
+	var low := _health < 0.3
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.009) if low else 0.0
+	var heart := HEART.lerp(Color("ff4b45"), pulse)
+	var row := panel.position + Vector2(16, 25)
+	_gem(row + Vector2(10, 0), heart, 3)
+	_symbol(row + Vector2(10, 0), false, Color.WHITE)
+	_bar(Rect2(row + Vector2(30, -8), Vector2(192, 17)), minf(_health, _shown_health), maxf(_health, _shown_health), heart, Color("ffe2d6"))
+	var number := "%d" % roundi(_health * 100.0)
+	draw_string_outline(font, row + Vector2(234, 7), number, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 4, SHADOW)
+	draw_string(font, row + Vector2(234, 7), number, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, IVORY)
+	if _show_stamina:
+		var lower := row + Vector2(0, 29)
+		var energy := ENERGY.lerp(Color("f08a4b"), 1.0 - smoothstep(0.05, 0.25, _stamina))
+		_gem(lower + Vector2(10, 0), energy.darkened(0.12), 9)
+		_symbol(lower + Vector2(10, 0), true, Color.WHITE)
+		_bar(Rect2(lower + Vector2(30, -5), Vector2(166, 10)), _shown_stamina, _shown_stamina, energy, energy)
+
+## An uneven faceted gem for the heart and bolt symbols.
+func _gem(at: Vector2, tint: Color, seed_value: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var points := PackedVector2Array()
+	for k in 6:
+		var angle := TAU * k / 6.0 + 0.3 + rng.randf_range(-0.18, 0.18)
+		points.append(at + Vector2(cos(angle), sin(angle)) * rng.randf_range(11.0, 13.5))
+	draw_colored_polygon(points, SHADOW)
+	var inner := PackedVector2Array()
+	for point in points:
+		inner.append(at + (point - at) * 0.84)
+	draw_colored_polygon(inner, tint)
+	draw_colored_polygon(PackedVector2Array([inner[3], inner[4], inner[5], at]), Color(1, 1, 1, 0.16))
+	draw_colored_polygon(PackedVector2Array([inner[0], inner[1], at]), Color(0, 0, 0, 0.18))
+
+## A slanted strip: every end is cut on the same diagonal, the fill ends in a hard edge.
+func _bar(rect: Rect2, fill: float, trail: float, tint: Color, trail_tint: Color) -> void:
+	var slant := rect.size.y * 0.55
+	var strip := func(from: float, to: float, grow: float) -> PackedVector2Array:
+		var left := rect.position.x + rect.size.x * from - grow
+		var right := rect.position.x + rect.size.x * to + grow
+		var top := rect.position.y - grow
+		var bottom := rect.end.y + grow
+		return PackedVector2Array([Vector2(left + slant, top), Vector2(right + slant, top), Vector2(right, bottom), Vector2(left, bottom)])
+	draw_colored_polygon(strip.call(0.0, 1.0, 2.5), Color(0.02, 0.03, 0.03, 0.82))
+	if trail > fill + 0.002:
+		draw_colored_polygon(strip.call(0.0, clampf(trail, 0.0, 1.0), 0.0), Color(trail_tint, 0.7))
+	if fill > 0.004:
+		var body: PackedVector2Array = strip.call(0.0, clampf(fill, 0.0, 1.0), 0.0)
+		draw_colored_polygon(body, tint)
+		# Upper facet catches the light.
+		var mid := rect.position.y + rect.size.y * 0.45
+		var shade := PackedVector2Array([body[0], body[1], Vector2(body[1].x - slant * 0.55, mid), Vector2(body[0].x - slant * 0.55, mid)])
+		draw_colored_polygon(shade, Color(1, 1, 1, 0.20))
+	# Notches every quarter.
+	for quarter in [0.25, 0.5, 0.75]:
+		var x: float = rect.position.x + rect.size.x * quarter
+		draw_line(Vector2(x + slant, rect.position.y), Vector2(x, rect.end.y), Color(0, 0, 0, 0.35), 1.5)
 
 func _meter(at: Vector2, length: float, width: float, amount: float, tint: Color) -> void:
 	draw_line(at,at+Vector2(length,0),SHADOW,width+4.0,true)

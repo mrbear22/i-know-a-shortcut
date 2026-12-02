@@ -95,7 +95,10 @@ func recover_course(floor_y: float, held: Dictionary) -> void:
 			body.angular_velocity = Vector3.ZERO
 
 func load_equipment(origin: Transform3D, loadout: Dictionary) -> void:
-	var slot := 0
+	var keys: PackedStringArray = []
+	var bodies: Array[RigidBody3D] = []
+	var sizes: Array = []
+	var flat: Array = []
 	for id in loadout:
 		var def := Content.definition("item", id)
 		if def.is_empty() or not ItemDB.is_gear(id) or def.get("use", "") == "vehicle":
@@ -105,9 +108,22 @@ func load_equipment(origin: Transform3D, loadout: Dictionary) -> void:
 		for unit in mini(count, 5):
 			var key := "gear/%s/%d" % [id, unit]
 			var mass: float = float(def.get("mass", 1.0))
-			var offset: Vector3 = Vector3((slot % 4) * 0.88, 0.025 + floori(slot / 12.0) * 0.45, (floori(slot / 4.0) % 3) * 0.72)
-			_spawn_equipment(key, id, origin.translated_local(offset), count - 4 if unit == 4 else 1, mass)
-			slot += 1
+			var body: RigidBody3D = _spawn_equipment(key, id, origin, count - 4 if unit == 4 else 1, mass)
+			keys.append(key)
+			bodies.append(body)
+			sizes.append(ExpeditionGrip.dimensions(body))
+			flat.append(RouteWeapons.mode_for(id) in [RouteWeapons.Mode.AIM, RouteWeapons.Mode.SWING])
+	if bodies.is_empty():
+		return
+	# The stall stands where the old pile was, centred on that area.
+	var rack := GearRack.new()
+	add_child(rack)
+	rack.global_transform = Transform3D(origin.basis, origin * Vector3(1.32, 0.0, 0.72))
+	var poses: Array = rack.arrange(sizes, flat)
+	for index in bodies.size():
+		var body: RigidBody3D = bodies[index]
+		body.global_transform = rack.global_transform * (poses[index] as Transform3D)
+		_equipment_spawns[keys[index]] = body.global_transform
 
 func load_checkpoint_supplies(checkpoints: Node3D) -> void:
 	if not checkpoints:
@@ -123,7 +139,7 @@ func load_checkpoint_supplies(checkpoints: Node3D) -> void:
 			var at: Transform3D = marker.global_transform.translated(Vector3.UP * 0.025)
 			_spawn_equipment("checkpoint/%s/%s" % [station.name, marker.name], id, at, 1, float(definition.get("mass", 1.0)))
 
-func _spawn_equipment(key: String, id: String, base: Transform3D, quantity: int, mass: float) -> void:
+func _spawn_equipment(key: String, id: String, base: Transform3D, quantity: int, mass: float) -> RigidBody3D:
 	var body: RigidBody3D = RigidBody3D.new()
 	body.set_meta("kind", id)
 	body.set_meta("quantity", quantity)
@@ -146,6 +162,7 @@ func _spawn_equipment(key: String, id: String, base: Transform3D, quantity: int,
 	_equipment_spawns[key] = body.global_transform
 	active[key] = body
 	equipment[key] = id
+	return body
 
 func equipment_spent(id: String) -> bool:
 	return equipment_remaining.get(id, 1) <= 0
