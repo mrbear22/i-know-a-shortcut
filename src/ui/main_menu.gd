@@ -40,13 +40,13 @@ func _ready() -> void:
 	var column := UIK.vbox(16)
 	column.custom_minimum_size.x = CARD_WIDTH
 	side.add_child(column)
-	var logo := UIK.label("WILD CREW", 84, UIK.ORANGE, true)
+	var logo := UIK.label("I know a", 58, UIK.ORANGE, true)
 	logo.add_theme_font_override("font", UIK.display())
 	logo.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
 	logo.add_theme_constant_override("shadow_offset_y", 5)
 	logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(logo)
-	var sub := UIK.label("EXPEDITION", 32, UIK.CREAM, true)
+	var sub := UIK.label("Shortcut!", 64, UIK.CREAM, true)
 	sub.add_theme_font_override("font", UIK.display())
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(sub)

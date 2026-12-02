@@ -1,15 +1,7 @@
-﻿# Wild Crew: Expedition
+# I know a Shortcut!
 
-Кооперативна гра про знімальну команду. Поточна збірка містить гардероб, магазин і процедурну експедицію на джипі. Рушій — Godot 4.7.2.
+A goofy co-op game about the four words that send a group of friends on their wildest adventures: “I know a shortcut!”
 
-## Запуск на Windows
+Push, pull, and improvise your way through physics-driven levels. Film the mayhem with handheld cameras and sell your wildest footage to grow your crew’s business. Animals will get in your way. Even the plants might. Who knows what else?
 
-1. Запустіть `setup.cmd` після клонування.
-2. Відкрийте `play.cmd`. Хост створює сесію, напарники вводять його IP та порт. Стандартний порт — UDP 24680.
-3. Команда з'являється в таборі. Тут можна ходити, дивитися записи експедицій на телевізорі, обрати завдання на дошці та спорядження на складі. Хост вирушає біля вказівника «До джунглів» (за бажанням із seed). Після маршруту, навіть невдалого, усі повертаються в табір, а за виконане завдання платять.
-
-Прогрес команди зберігається в хоста. Зовнішність зберігається в локальному профілі. Shift — спринт, Space — стрибок, E — посадка й висадка, H — активація табору. Екран, звук, голосовий чат і чутливість миші налаштовуються кнопкою «Налаштування» в головному меню, на командному екрані або через Esc в експедиції. У режимі «Натисни й говори» утримуйте V.
-
-Моделі персонажів можна правити в `art/characters/man{1,3,4,5}_hats.blend`. Скрипт `tools/export_characters.cmd` експортує їх і запускає імпорт у Godot.
-
-[Архітектура, формат модів і перевірки](docs/architecture.md)
+[Setup and development](docs/development.md) · [Architecture guidelines](AGENTS.md)
