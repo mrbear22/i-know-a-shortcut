@@ -116,7 +116,7 @@ func drag_name(collider: Node) -> String:
 	var limb: Variant = _segments.find_key(collider)
 	return limb if limb is String and drag_segment(limb) else ""
 
-func support_throw(height: float, weight: float) -> void:
+func support_at_height(height: float, weight: float) -> void:
 	if weight < 0.005:
 		return
 	var error := height - _root.global_position.y
@@ -139,6 +139,27 @@ func move_with_root(old: Transform3D, current: Transform3D) -> void:
 func chest_front() -> Vector3:
 	var chest: RigidBody3D = _segments.get("chest")
 	return (chest.global_basis*_front_in_chest).normalized() if chest else Vector3.UP
+
+func cradle_across(holder: Basis, center: Vector3, tilt: float, follow: float) -> void:
+	var chest: RigidBody3D = drag_segment("chest")
+	var pivot: Vector3 = _root.global_position.lerp(chest.global_position, 0.58)
+	var spine: Vector3 = (chest.global_position - _root.global_position).normalized()
+	if spine.is_zero_approx():
+		return
+	var back: Vector3 = (-chest_front()).slide(spine).normalized()
+	if back.is_zero_approx():
+		return
+	var current: Basis = Basis(spine.cross(back), spine, back).orthonormalized()
+	var sideways: Vector3 = (holder.x + Vector3.UP * tilt).normalized()
+	var under: Vector3 = (Vector3.DOWN - holder.z * 0.28).slide(sideways).normalized()
+	var cradle: Basis = Basis(sideways.cross(under), sideways, under).orthonormalized()
+	var turn: Basis = Basis(Quaternion.IDENTITY.slerp((cradle * current.inverse()).get_rotation_quaternion(), follow))
+	var before: Transform3D = _root.global_transform
+	_root.global_transform = Transform3D((turn * before.basis).orthonormalized(),
+		pivot.lerp(center, follow) + turn * (before.origin - pivot))
+	move_with_root(before, _root.global_transform)
+	_root.angular_velocity *= 0.58
+	chest.angular_velocity *= 0.55
 
 func guide_face_up(helper: Vector3, delta: float) -> void:
 	var chest: RigidBody3D = _segments.get("chest")

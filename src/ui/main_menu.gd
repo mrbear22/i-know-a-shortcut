@@ -205,7 +205,9 @@ func _host() -> void:
 		return
 	Settings.set_value("last_port", port)
 	var err: int = get_node("/root/Main").start_host(port)
-	if err != OK:
+	if err == ERR_FILE_NOT_FOUND:
+		set_status("У цій збірці немає ігрової мапи.")
+	elif err != OK:
 		set_status("Не вдалося відкрити порт %d (%s). Можливо, він уже зайнятий." % [port, error_string(err)])
 
 func _join() -> void:

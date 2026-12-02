@@ -7,6 +7,8 @@ const Clips := preload("res://src/route/expedition_camera.gd")
 
 signal panel_closed
 
+@export var course_scene: PackedScene
+
 var ui_layer: CanvasLayer
 var screen: Control
 var panel: Control
@@ -51,6 +53,8 @@ func show_main_menu() -> void:
 	_set_screen(preload("res://src/ui/main_menu.gd").new())
 
 func start_host(port := Net.DEFAULT_PORT) -> int:
+	if course_scene == null:
+		return ERR_FILE_NOT_FOUND
 	var error := Net.host(port)
 	if error == OK:
 		Game.host_load()
@@ -170,6 +174,10 @@ func _sync_journey(peer: int) -> void:
 
 @rpc("authority", "reliable")
 func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> void:
+	if course_scene == null:
+		quit_to_menu()
+		screen.set_status("У цій збірці немає ігрової мапи.")
+		return
 	_navigation = null
 	_remove_journey()
 	close_panel()
@@ -178,7 +186,7 @@ func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> v
 	journey = RouteJourney.new()
 	journey.name = "Journey"
 	add_child(journey)
-	journey.setup(run_seed, loadout, level_number)
+	journey.setup(course_scene.instantiate() as Node3D, run_seed, loadout, level_number)
 	Sfx.music("journey")
 
 ## Host: everyone returns to camp and the route is settled. A client asks the host, which

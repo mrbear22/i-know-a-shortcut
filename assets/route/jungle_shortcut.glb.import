@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://3damrvlepybr"
-path="res://.godot/imported/test_spiral.glb-63f4fe51d7145a0af2ec17b31101f74b.scn"
+uid="uid://rkvagqhp1lds"
+path="res://.godot/imported/jungle_shortcut.glb-0998a23aa626092ee20844eaa10b88ae.scn"
 
 [deps]
 
-source_file="res://assets/route/test_spiral.glb"
-dest_files=["res://.godot/imported/test_spiral.glb-63f4fe51d7145a0af2ec17b31101f74b.scn"]
+source_file="res://assets/route/jungle_shortcut.glb"
+dest_files=["res://.godot/imported/jungle_shortcut.glb-0998a23aa626092ee20844eaa10b88ae.scn"]
 
 [params]
 

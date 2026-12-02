@@ -24,7 +24,7 @@ static func two_handed(_item: RigidBody3D, _size: Vector3) -> bool:
 static func axial_tool(item: RigidBody3D) -> bool:
 	return item.get_meta("kind", "") in ["shovel", "axe", "paddle"]
 
-static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vector3.ZERO) -> Transform3D:
+static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vector3.ZERO, reach: float = 0.0) -> Transform3D:
 	if RouteWeapons.handled(item):
 		var forward := -player.basis.z
 		return RouteWeapons.held_pose(player, item, 1.45, Vector2(atan2(-forward.x, -forward.z), 0.0), RouteWeapons.SWING_REST, 0.0)
@@ -46,6 +46,7 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 		var grip_center := minf(size.z * 0.19, 0.26)
 		var basis := plane * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.FORWARD, rotation.z)
 		return player * Transform3D(basis, pivot + blade_dir * grip_center)
+	position.z -= reach
 	return player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.UP, yaw), position)
 
 static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:

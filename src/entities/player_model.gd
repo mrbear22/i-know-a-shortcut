@@ -883,22 +883,130 @@ func pose_tool_swing(blade: Vector3, delta: float) -> void:
 		-coil * 0.23 + finish * 0.19), coil * 0.33 + finish * 0.73, -0.78 * coil + 0.89 * finish)
 	head.rotation.y += twist * 0.46
 
-func pose_body_throw(elapsed: float, brace: float, windup_end: float, release: float, duration: float, turn: float) -> void:
-	var finish := 1.0 - smoothstep(release + 0.10, duration, elapsed)
-	var reach := smoothstep(0.0, brace, elapsed)
-	var load := smoothstep(brace, windup_end, elapsed)
-	var swing := smoothstep(windup_end, release, elapsed) * finish
-	var gather := reach * (1.0 - smoothstep(windup_end, release, elapsed))
-	var free_arm := arm_l.rotation
-	var throwing_arm := arm_r.rotation
-	arm_l.rotation += Vector3(reach * 0.92 - swing * 0.32, -turn * reach * 0.55, -reach * 0.33)
-	if elapsed >= release:
-		arm_r.rotation.x += swing * 0.83
-	var yaw := turn * 0.82 * gather - turn * 0.72 * swing
-	pose_rescue_stance(Vector3(-0.26 * gather + 0.37 * load * gather - 0.41 * swing, yaw, turn * 0.16 * gather),
-		0.63 * gather - 0.34 * load * gather + 0.20 * swing, turn * 1.26 * gather - turn * 0.83 * swing)
-	arm_l.rotation = free_arm
-	arm_r.rotation = throwing_arm
+const PARTNER_MOTION: AnimationLibrary = preload("res://assets/characters/partner_motion.tres")
+var _get_up_pose: Array[Transform3D] = []
+
+func capture_get_up_pose(source: PlayerModel) -> void:
+	_get_up_pose.clear()
+	if not source or not source._skel or not _skel or source._skel.get_bone_count() != _skel.get_bone_count():
+		return
+	source._skel.force_update_all_bone_transforms()
+	for index: int in source._skel.get_bone_count():
+		_get_up_pose.append(source._skel.global_transform * source._skel.get_bone_global_pose(index))
+
+func pose_get_up(time: float, delta: float) -> void:
+	if not _skel:
+		return
+	var stand: float = smoothstep(0.42, 1.0, time)
+	_pose_team_stance(Vector3(-0.94 * (1.0 - stand), 0.18 * (1.0 - stand), -0.15 * (1.0 - stand)),
+		2.2 * (1.0 - stand), 0.42 * (1.0 - stand), 0.17 * (1.0 - stand), true)
+	var hands: Dictionary = {}
+	if stand < 0.69:
+		var brace: Vector3 = to_global(Vector3(0.34, 0.10 + stand * 0.30, -0.52))
+		hands[1] = [brace, Vector3.UP, 0.1, 0.018, false]
+	pose_grip(hands, delta)
+	var blend: float = 1.0 - smoothstep(0.0, 0.52, time)
+	if blend <= 0.0:
+		_get_up_pose.clear()
+		return
+	var frame: Transform3D = _skel.global_transform.affine_inverse()
+	for index: int in _get_up_pose.size():
+		_skel.set_bone_global_pose_override(index, frame * _get_up_pose[index], blend, false)
+
+func pose_drowning(water_height: float, eye_height: float, breath: float, intensity: float, time: float, delta: float) -> void:
+	var exhaustion: float = smoothstep(0.40, 0.95, breath)
+	var strength: float = intensity * (1.0 - exhaustion)
+	var stroke: float = time * 8.6
+	var face_height: float = water_height + 0.025 + 0.076 * sin(stroke * 0.58) - 0.40 * exhaustion
+	var natural_height: float = global_position.y + eye_height
+	var head_bone: int = rig_bone("head")
+	if _skel and head_bone >= 0:
+		_skel.force_update_all_bone_transforms()
+		natural_height = _skel.to_global(_skel.get_bone_global_pose(head_bone).origin).y + 0.15
+	position.y += clampf(face_height - natural_height, -0.32, 0.67) * intensity
+	var base_head: Vector3 = head.rotation
+	head.rotation.x += (0.37 * (1.0 - exhaustion) - 0.18 * exhaustion) * intensity
+	head.rotation.z += sin(stroke * 0.48) * 0.08 * strength
+	pose_rescue_stance(Vector3(0.19 * strength - 0.31 * exhaustion, sin(stroke * 0.56) * 0.12 * strength,
+		sin(stroke * 0.49) * 0.18 * strength), 0.22 * intensity, 0.0)
+	head.rotation = base_head
+	_pose("hips", Basis.from_euler(Vector3(-0.12 * strength, sin(stroke * 0.57) * 0.18 * strength, sin(stroke * 0.47) * 0.15 * strength)))
+	var contacts: Dictionary = {}
+	for side: int in [1, -1]:
+		var suffix: String = _right if side > 0 else _left
+		var kick: float = sin(stroke * (1.05 if side > 0 else 0.85) + side * 1.5)
+		_pose("thigh." + suffix, Basis.from_euler(Vector3(-0.27 * strength + 0.50 * kick * strength, 0.0, side * 0.16 * strength)))
+		_pose("shin." + suffix, Basis(Vector3.RIGHT, -0.13 - (0.32 + maxf(0.0, -kick) * 0.82) * strength))
+		_pose("foot." + suffix, Basis(Vector3.RIGHT, (0.32 + kick * 0.17) * strength))
+		var press: float = smoothstep(-0.48, 0.91, sin(stroke + side * 1.09)) * strength
+		var at: Vector3 = to_global(Vector3(side * (0.25 + 0.29 * strength - 0.16 * press), 0.78,
+			-0.13 - 0.26 * strength + press * 0.21))
+		at.y = water_height + 0.055 * strength - 0.31 * press - 0.43 * exhaustion
+		contacts[side] = [at, Vector3.UP, 0.05, 0.012, false]
+	pose_grip(contacts, delta)
+
+func _pose_team_stance(upper: Vector3, compression: float, transfer: float, stagger: float, ground: bool) -> void:
+	if not _skel:
+		return
+	var feet: Dictionary = {}
+	if ground:
+		_skel.force_update_all_bone_transforms()
+		for side: int in [1, -1]:
+			var suffix: String = _right if side > 0 else _left
+			var foot: int = rig_bone("foot." + suffix)
+			if foot >= 0:
+				var at: Transform3D = _skel.get_bone_global_pose(foot)
+				var spread: Vector3 = global_basis * Vector3(side * 0.075, 0.0, side * stagger)
+				at.origin += _skel.global_basis.inverse() * spread
+				feet[suffix] = at
+	pose_rescue_stance(upper, compression, transfer)
+	for suffix: String in feet:
+		_plant_drag_foot(suffix, feet[suffix])
+
+func pose_partner_pull(contact: Vector3, normal: Vector3, helper: bool, load: float, ground: bool, delta: float) -> void:
+	var sign: int = 1 if helper else -1
+	if helper:
+		var motion: Animation = PARTNER_MOTION.get_animation(&"pull")
+		var upper: Vector3 = motion.value_track_interpolate(0, load)
+		var stance: Vector3 = motion.value_track_interpolate(1, load)
+		_pose_team_stance(upper, stance.x, stance.y, stance.z, ground)
+		_lower_drag_stance(contact)
+	else:
+		_pose_team_stance(Vector3(0.25 - 0.38 * load, 0.0, 0.12), 0.24 + 0.32 * load, 0.19, 0.0, ground)
+		if not ground:
+			var step: float = smoothstep(0.17, 0.67, load)
+			_pose("thigh." + _right, Basis(Vector3.RIGHT, -0.75 * step))
+			_pose("shin." + _right, Basis(Vector3.RIGHT, -0.42 - 0.72 * step))
+			_pose("thigh." + _left, Basis(Vector3.RIGHT, 0.26 * step))
+			_pose("shin." + _left, Basis(Vector3.RIGHT, -0.41 * step))
+	var hands: Dictionary = {sign: [contact, normal, 0.91, 0.018, false]}
+	if helper and load < 0.72:
+		var brace: Vector3 = to_global(Vector3(-0.37, 0.10 + 0.19 * load, -0.35))
+		hands[-sign] = [brace, Vector3.UP, 0.08, 0.013, false]
+	_pose_link_grip(hands, delta)
+
+func pose_partner_throw(contacts: Dictionary, helper: bool, load: float, drive: float, turn: float, ground: bool, delta: float) -> void:
+	var motion: Animation = PARTNER_MOTION.get_animation(&"throw_drive" if drive > 0.0 else &"throw_load")
+	var at: float = drive if drive > 0.0 else load
+	var upper: Vector3 = motion.value_track_interpolate(0, at)
+	var stance: Vector3 = motion.value_track_interpolate(1, at)
+	var weight: float = 1.0 if helper else 0.68
+	_pose_team_stance(upper * Vector3(weight, turn, turn), stance.x * weight, stance.y * turn, stance.z, ground)
+	_pose_link_grip(contacts, delta)
+
+func _pose_link_grip(contacts: Dictionary, delta: float) -> void:
+	for side: int in contacts:
+		_grip_blend[side] = 1.0
+	pose_grip(contacts, delta, false)
+
+func pose_partner_release(elapsed: float, duration: float, delta: float) -> void:
+	var extension: float = 1.0 - smoothstep(0.0, duration, elapsed)
+	_pose_team_stance(Vector3(0.49 * extension, 0.0, 0.10 * extension), 0.22, 0.42 * extension, 0.19, true)
+	var hands: Dictionary = {}
+	for side: int in [1, -1]:
+		hands[side] = [to_global(Vector3(side * 0.24, 0.96 + 0.62 * extension, -0.23 - 0.36 * extension)),
+			-global_basis.z, 0.05, 0.0, false]
+	pose_grip(hands, delta)
 
 func pose_upper_body(offset: Vector3) -> void:
 	var base := torso.rotation
@@ -1038,7 +1146,7 @@ func clear_of_torso(point: Vector3, side: int, margin := 0.07) -> Vector3:
 	return global_transform * local
 
 ## Apply grip targets after the normal locomotion pose. The solve preserves bone lengths.
-func pose_grip(contacts: Dictionary, delta: float) -> void:
+func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true) -> void:
 	if not _skel:
 		return
 	for side in [1, -1]:
@@ -1047,7 +1155,8 @@ func pose_grip(contacts: Dictionary, delta: float) -> void:
 		var previous: Array = _grip_points.get(side, [])
 		if not contact.is_empty():
 			contact = contact.duplicate()
-			contact[0] = clear_of_torso(contact[0], side)
+			if avoid_torso:
+				contact[0] = clear_of_torso(contact[0], side)
 			_grip_points[side] = contact
 		var weight := move_toward(float(_grip_blend.get(side, 0.0)), 0.0 if contact.is_empty() else 1.0, delta * 9.0)
 		_grip_blend[side] = weight

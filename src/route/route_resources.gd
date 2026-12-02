@@ -201,6 +201,8 @@ func _spawn(id: String) -> void:
 	if authored:
 		size = authored.get_meta("dimensions")
 		body.set_meta("grip_dimensions", size)
+		if authored.has_meta("water_displacement"):
+			body.set_meta("water_displacement", authored.get_meta("water_displacement"))
 		body.mass = authored.get_meta("mass")
 		body.physics_material_override = authored.get_meta("material")
 		body.freeze = not authoritative

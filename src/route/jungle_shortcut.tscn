@@ -1,0 +1,2697 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/route/jungle_shortcut.glb" id="Landscape"]
+[ext_resource type="Shader" path="res://src/route/route_ground.gdshader" id="Ground"]
+[ext_resource type="Texture2D" path="res://assets/route/ground_brush_masks.png" id="Masks"]
+[ext_resource type="Shader" path="res://src/route/route_water.gdshader" id="Water"]
+
+[sub_resource type="ShaderMaterial" id="ForestFloor"]
+shader = ExtResource("Ground")
+shader_parameter/brush_masks = ExtResource("Masks")
+shader_parameter/track_strength = 0.0
+
+[sub_resource type="ShaderMaterial" id="Marsh"]
+shader = ExtResource("Water")
+shader_parameter/water_color = Color(0.28, 0.43, 0.21, 1)
+shader_parameter/current = 0.12
+shader_parameter/foam_strength = 0.28
+
+[sub_resource type="ProceduralSkyMaterial" id="Daylight"]
+sky_top_color = Color(0.27, 0.56, 0.75, 1)
+sky_horizon_color = Color(0.68, 0.81, 0.78, 1)
+ground_horizon_color = Color(0.52, 0.67, 0.53, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("Daylight")
+
+[sub_resource type="Environment" id="Forest"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.73, 0.86, 0.85, 1)
+ambient_light_energy = 0.69
+fog_enabled = true
+fog_light_color = Color(0.50, 0.66, 0.56, 1)
+fog_density = 0.0065
+fog_sky_affect = 0.0
+ssao_enabled = true
+ssao_radius = 1.2
+ssao_intensity = 1.35
+
+[sub_resource type="BoxShape3D" id="FinishVolume"]
+size = Vector3(6.3, 3.8, 4.0)
+
+[sub_resource type="PhysicsMaterial" id="plank_surface"]
+friction = 0.95
+rough = true
+
+[sub_resource type="BoxShape3D" id="plank_shape"]
+size = Vector3(0.85, 0.22, 7.55)
+
+[sub_resource type="PhysicsMaterial" id="log_surface"]
+friction = 0.84
+rough = true
+
+[sub_resource type="CylinderShape3D" id="log_shape"]
+height = 3.18
+radius = 0.29
+
+[sub_resource type="PhysicsMaterial" id="stone_surface"]
+friction = 0.99
+rough = true
+
+[sub_resource type="BoxShape3D" id="stone_shape"]
+size = Vector3(1.18, 0.73, 1.28)
+
+[node name="JungleShortcut" type="Node3D"]
+metadata/checkpoint_rescue_only = true
+
+[node name="Environment" type="WorldEnvironment" parent="."]
+environment = SubResource("Forest")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-52, -52, 0)
+light_color = Color(1, 0.95, 0.79, 1)
+light_energy = 1.43
+shadow_enabled = true
+directional_shadow_max_distance = 57.0
+
+[node name="Landscape" parent="." instance=ExtResource("Landscape")]
+
+[node name="Ground" parent="Landscape" index="2"]
+material_override = SubResource("ForestFloor")
+
+[node name="Water" parent="Landscape" index="19"]
+material_override = SubResource("Marsh")
+
+[node name="Start" type="Marker3D" parent="."]
+position = Vector3(0.100, -0.104, 11.800)
+
+[node name="Equipment" type="Marker3D" parent="."]
+position = Vector3(2.700, -0.014, 13.000)
+
+[node name="Recovery" type="Marker3D" parent="."]
+position = Vector3(0.000, -7.000, 0.000)
+
+[node name="Rest" type="Marker3D" parent="."]
+position = Vector3(2.150, 2.549, -1.400)
+
+[node name="Finish" type="Area3D" parent="."]
+position = Vector3(0.6, 2.580, -15.8)
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+
+[node name="Volume" type="CollisionShape3D" parent="Finish"]
+position = Vector3(0, 1.2, 0)
+shape = SubResource("FinishVolume")
+
+[node name="Sign" type="Label3D" parent="Finish"]
+position = Vector3(0, 1.8, 0)
+billboard = 1
+text = "ФІНІШ"
+font_size = 56
+pixel_size = 0.0055
+outline_size = 10
+
+[node name="WetGround" type="Node3D" parent="."]
+
+[node name="Marsh" type="Marker3D" parent="WetGround"]
+position = Vector3(0.000, 2.290, -7.540)
+metadata/half_extents = Vector2(7.2, 3.43)
+metadata/footing = 0.10
+metadata/wading_depth = 0.21
+metadata/viscous_depth = 0.98
+metadata/breath_seconds = 2.8
+
+[node name="Checkpoints" type="Node3D" parent="."]
+
+[node name="NearBank" type="Marker3D" parent="Checkpoints"]
+position = Vector3(2.150, 2.549, -1.400)
+metadata/radius = 1.9
+
+[node name="Marker" type="Label3D" parent="Checkpoints/NearBank"]
+position = Vector3(0, 1.0, 0)
+billboard = 1
+text = "МІСЦЕ ЗБОРУ"
+font_size = 36
+pixel_size = 0.0044
+outline_size = 8
+modulate = Color(1, 0.85, 0.45, 1)
+
+[node name="FarBank" type="Marker3D" parent="Checkpoints"]
+position = Vector3(-2.100, 2.109, -12.830)
+metadata/radius = 1.9
+
+[node name="Marker" type="Label3D" parent="Checkpoints/FarBank"]
+position = Vector3(0, 1.0, 0)
+billboard = 1
+text = "МІСЦЕ ЗБОРУ"
+font_size = 36
+pixel_size = 0.0044
+outline_size = 8
+modulate = Color(1, 0.85, 0.45, 1)
+
+[node name="Jungle" type="Node3D" parent="."]
+
+[node name="OldFig" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.200, 3.755, 6.800)
+rotation = Vector3(0, 0.3900, 0)
+scale = Vector3(1.38, 1.38, 1.38)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="MarshFig" type="Marker3D" parent="Jungle"]
+position = Vector3(6.800, 6.135, -4.200)
+rotation = Vector3(0, 0.3900, 0)
+scale = Vector3(1.34, 1.34, 1.34)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="RimTree" type="Marker3D" parent="Jungle"]
+position = Vector3(-6.000, 4.349, -12.000)
+rotation = Vector3(0, 0.3900, 0)
+scale = Vector3(1.42, 1.42, 1.42)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="UpperPalm" type="Marker3D" parent="Jungle"]
+position = Vector3(4.750, 2.573, -11.500)
+rotation = Vector3(0, 0.3900, 0)
+scale = Vector3(1.03, 1.03, 1.03)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Canopy0" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.568, 11.307, -26.359)
+rotation = Vector3(0, 1.4472, 0)
+scale = Vector3(1.022, 1.022, 1.022)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory0" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.918, 11.282, -26.009)
+rotation = Vector3(0, -0.3842, 0)
+scale = Vector3(1.002, 1.002, 1.002)
+metadata/model = "Fern"
+
+[node name="Canopy1" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.957, 12.370, -22.680)
+rotation = Vector3(0, -3.0153, 0)
+scale = Vector3(1.148, 1.148, 1.148)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory1" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.307, 11.967, -22.330)
+rotation = Vector3(0, 1.0702, 0)
+scale = Vector3(1.019, 1.019, 1.019)
+metadata/model = "JungleGrass"
+
+[node name="Canopy2" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.486, 9.739, -19.285)
+rotation = Vector3(0, -2.1515, 0)
+scale = Vector3(1.393, 1.393, 1.393)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory2" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.836, 9.242, -18.935)
+rotation = Vector3(0, 0.9907, 0)
+scale = Vector3(1.181, 1.181, 1.181)
+metadata/model = "Plant_4"
+
+[node name="Canopy3" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.271, 9.541, -17.862)
+rotation = Vector3(0, 1.9166, 0)
+scale = Vector3(1.049, 1.049, 1.049)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory3" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.621, 9.669, -17.512)
+rotation = Vector3(0, 1.2830, 0)
+scale = Vector3(1.151, 1.151, 1.151)
+metadata/model = "Plant_2"
+
+[node name="Canopy4" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.483, 10.427, -14.583)
+rotation = Vector3(0, 0.3789, 0)
+scale = Vector3(1.072, 1.072, 1.072)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory4" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.833, 10.260, -14.233)
+rotation = Vector3(0, 1.6104, 0)
+scale = Vector3(0.901, 0.901, 0.901)
+metadata/model = "JungleGrass"
+
+[node name="Canopy5" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.343, 8.843, -11.754)
+rotation = Vector3(0, -1.8385, 0)
+scale = Vector3(0.983, 0.983, 0.983)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory5" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.693, 8.935, -11.404)
+rotation = Vector3(0, -1.4059, 0)
+scale = Vector3(0.715, 0.715, 0.715)
+metadata/model = "Plant_4"
+
+[node name="Canopy6" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.486, 6.859, -7.503)
+rotation = Vector3(0, -1.2269, 0)
+scale = Vector3(1.374, 1.374, 1.374)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory6" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.836, 6.808, -7.153)
+rotation = Vector3(0, -1.3981, 0)
+scale = Vector3(0.966, 0.966, 0.966)
+metadata/model = "Fern"
+
+[node name="Canopy7" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.103, 4.487, -5.249)
+rotation = Vector3(0, 0.9880, 0)
+scale = Vector3(1.334, 1.334, 1.334)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory7" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.453, 5.121, -4.899)
+rotation = Vector3(0, 1.6458, 0)
+scale = Vector3(1.051, 1.051, 1.051)
+metadata/model = "Bush_1"
+
+[node name="Canopy8" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.742, 7.065, -1.761)
+rotation = Vector3(0, 2.9515, 0)
+scale = Vector3(1.419, 1.419, 1.419)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory8" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.092, 7.229, -1.411)
+rotation = Vector3(0, -1.1424, 0)
+scale = Vector3(1.208, 1.208, 1.208)
+metadata/model = "JungleGrass"
+
+[node name="Canopy9" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.033, 8.049, 1.016)
+rotation = Vector3(0, 0.6376, 0)
+scale = Vector3(1.169, 1.169, 1.169)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory9" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.383, 7.869, 1.366)
+rotation = Vector3(0, 0.7384, 0)
+scale = Vector3(0.961, 0.961, 0.961)
+metadata/model = "Bush_1"
+
+[node name="Canopy10" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.575, 8.189, 3.203)
+rotation = Vector3(0, -2.9259, 0)
+scale = Vector3(1.15, 1.15, 1.15)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory10" type="Marker3D" parent="Jungle"]
+position = Vector3(-19.925, 8.030, 3.553)
+rotation = Vector3(0, 0.4390, 0)
+scale = Vector3(1.094, 1.094, 1.094)
+metadata/model = "Plant_4"
+
+[node name="Canopy11" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.444, 7.364, 6.790)
+rotation = Vector3(0, -1.8945, 0)
+scale = Vector3(1.355, 1.355, 1.355)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory11" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.794, 7.485, 7.140)
+rotation = Vector3(0, 3.0354, 0)
+scale = Vector3(0.73, 0.73, 0.73)
+metadata/model = "Plant_4"
+
+[node name="Canopy12" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.165, 7.854, 9.658)
+rotation = Vector3(0, -0.6345, 0)
+scale = Vector3(1.29, 1.29, 1.29)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory12" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.515, 7.654, 10.008)
+rotation = Vector3(0, -0.0975, 0)
+scale = Vector3(0.834, 0.834, 0.834)
+metadata/model = "Plant_4"
+
+[node name="Canopy13" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.059, 6.538, 12.459)
+rotation = Vector3(0, 1.7721, 0)
+scale = Vector3(1.202, 1.202, 1.202)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory13" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.409, 6.655, 12.809)
+rotation = Vector3(0, 2.5524, 0)
+scale = Vector3(0.901, 0.901, 0.901)
+metadata/model = "Plant_2"
+
+[node name="Canopy14" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.212, 7.931, 16.400)
+rotation = Vector3(0, 2.5494, 0)
+scale = Vector3(0.875, 0.875, 0.875)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Canopy15" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.630, 6.457, 19.676)
+rotation = Vector3(0, 0.7104, 0)
+scale = Vector3(1.328, 1.328, 1.328)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory15" type="Marker3D" parent="Jungle"]
+position = Vector3(-20.980, 6.513, 20.026)
+rotation = Vector3(0, -1.6509, 0)
+scale = Vector3(0.868, 0.868, 0.868)
+metadata/model = "Plant_4"
+
+[node name="Canopy16" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.823, 12.768, -25.650)
+rotation = Vector3(0, -1.0038, 0)
+scale = Vector3(0.946, 0.946, 0.946)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory16" type="Marker3D" parent="Jungle"]
+position = Vector3(-18.173, 12.901, -25.300)
+rotation = Vector3(0, -0.3327, 0)
+scale = Vector3(0.962, 0.962, 0.962)
+metadata/model = "Plant_2"
+
+[node name="Canopy17" type="Marker3D" parent="Jungle"]
+position = Vector3(-16.904, 14.593, -22.947)
+rotation = Vector3(0, -1.7128, 0)
+scale = Vector3(0.972, 0.972, 0.972)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory17" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.254, 14.482, -22.597)
+rotation = Vector3(0, 0.2829, 0)
+scale = Vector3(0.72, 0.72, 0.72)
+metadata/model = "JungleGrass"
+
+[node name="Canopy18" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.439, 10.826, -19.545)
+rotation = Vector3(0, -3.0494, 0)
+scale = Vector3(1.03, 1.03, 1.03)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory18" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.789, 10.221, -19.195)
+rotation = Vector3(0, -0.2410, 0)
+scale = Vector3(1.182, 1.182, 1.182)
+metadata/model = "Plant_2"
+
+[node name="Canopy19" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.363, 10.658, -16.207)
+rotation = Vector3(0, -2.3995, 0)
+scale = Vector3(1.203, 1.203, 1.203)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory19" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.713, 10.671, -15.857)
+rotation = Vector3(0, 0.7765, 0)
+scale = Vector3(0.815, 0.815, 0.815)
+metadata/model = "Plant_4"
+
+[node name="Canopy20" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.787, 9.578, -14.052)
+rotation = Vector3(0, 3.0321, 0)
+scale = Vector3(1.109, 1.109, 1.109)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory20" type="Marker3D" parent="Jungle"]
+position = Vector3(-18.137, 9.442, -13.702)
+rotation = Vector3(0, -0.3282, 0)
+scale = Vector3(0.982, 0.982, 0.982)
+metadata/model = "Plant_4"
+
+[node name="Canopy21" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.229, 7.450, -11.338)
+rotation = Vector3(0, 1.2277, 0)
+scale = Vector3(0.882, 0.882, 0.882)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory21" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.579, 7.317, -10.988)
+rotation = Vector3(0, -0.4023, 0)
+scale = Vector3(1.195, 1.195, 1.195)
+metadata/model = "Fern"
+
+[node name="Canopy22" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.216, 5.420, -7.331)
+rotation = Vector3(0, 3.0584, 0)
+scale = Vector3(1.342, 1.342, 1.342)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory22" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.566, 5.324, -6.981)
+rotation = Vector3(0, 0.0301, 0)
+scale = Vector3(1.041, 1.041, 1.041)
+metadata/model = "Plant_2"
+
+[node name="Canopy23" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.539, 4.485, -5.641)
+rotation = Vector3(0, 1.2446, 0)
+scale = Vector3(1.328, 1.328, 1.328)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory23" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.889, 4.300, -5.291)
+rotation = Vector3(0, 2.6400, 0)
+scale = Vector3(1.184, 1.184, 1.184)
+metadata/model = "JungleGrass"
+
+[node name="Canopy24" type="Marker3D" parent="Jungle"]
+position = Vector3(-16.320, 7.897, -2.567)
+rotation = Vector3(0, 1.4974, 0)
+scale = Vector3(1.447, 1.447, 1.447)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory24" type="Marker3D" parent="Jungle"]
+position = Vector3(-16.670, 8.028, -2.217)
+rotation = Vector3(0, 1.1970, 0)
+scale = Vector3(0.853, 0.853, 0.853)
+metadata/model = "Plant_2"
+
+[node name="Canopy25" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.589, 9.401, 0.996)
+rotation = Vector3(0, -3.0728, 0)
+scale = Vector3(1.419, 1.419, 1.419)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory25" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.939, 9.203, 1.346)
+rotation = Vector3(0, -1.5876, 0)
+scale = Vector3(0.722, 0.722, 0.722)
+metadata/model = "Bush_1"
+
+[node name="Canopy26" type="Marker3D" parent="Jungle"]
+position = Vector3(-16.736, 9.332, 3.893)
+rotation = Vector3(0, 2.0037, 0)
+scale = Vector3(0.949, 0.949, 0.949)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory26" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.086, 9.345, 4.243)
+rotation = Vector3(0, 3.0757, 0)
+scale = Vector3(0.909, 0.909, 0.909)
+metadata/model = "Fern"
+
+[node name="Canopy27" type="Marker3D" parent="Jungle"]
+position = Vector3(-16.972, 8.083, 7.290)
+rotation = Vector3(0, 0.7532, 0)
+scale = Vector3(1.431, 1.431, 1.431)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory27" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.322, 8.163, 7.640)
+rotation = Vector3(0, -0.9631, 0)
+scale = Vector3(0.893, 0.893, 0.893)
+metadata/model = "Bush_1"
+
+[node name="Canopy28" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.131, 6.372, 10.227)
+rotation = Vector3(0, -1.3900, 0)
+scale = Vector3(1.448, 1.448, 1.448)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory28" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.481, 6.269, 10.577)
+rotation = Vector3(0, 2.7809, 0)
+scale = Vector3(0.865, 0.865, 0.865)
+metadata/model = "JungleGrass"
+
+[node name="Canopy29" type="Marker3D" parent="Jungle"]
+position = Vector3(-16.403, 4.799, 13.525)
+rotation = Vector3(0, -3.0873, 0)
+scale = Vector3(0.972, 0.972, 0.972)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory29" type="Marker3D" parent="Jungle"]
+position = Vector3(-16.753, 5.012, 13.875)
+rotation = Vector3(0, -1.8630, 0)
+scale = Vector3(1.032, 1.032, 1.032)
+metadata/model = "Fern"
+
+[node name="Canopy30" type="Marker3D" parent="Jungle"]
+position = Vector3(-16.724, 5.944, 15.425)
+rotation = Vector3(0, -1.3029, 0)
+scale = Vector3(1.374, 1.374, 1.374)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory30" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.074, 6.433, 15.775)
+rotation = Vector3(0, -1.5521, 0)
+scale = Vector3(0.988, 0.988, 0.988)
+metadata/model = "Bush_1"
+
+[node name="Canopy31" type="Marker3D" parent="Jungle"]
+position = Vector3(-16.670, 7.117, 18.706)
+rotation = Vector3(0, 1.8530, 0)
+scale = Vector3(1.105, 1.105, 1.105)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory31" type="Marker3D" parent="Jungle"]
+position = Vector3(-17.020, 7.031, 19.056)
+rotation = Vector3(0, 2.7558, 0)
+scale = Vector3(0.945, 0.945, 0.945)
+metadata/model = "JungleGrass"
+
+[node name="Canopy32" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.501, 12.485, -26.310)
+rotation = Vector3(0, 0.6157, 0)
+scale = Vector3(1.321, 1.321, 1.321)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory32" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.851, 12.775, -25.960)
+rotation = Vector3(0, 1.4274, 0)
+scale = Vector3(0.695, 0.695, 0.695)
+metadata/model = "Plant_2"
+
+[node name="Canopy33" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.674, 14.246, -23.596)
+rotation = Vector3(0, 1.9203, 0)
+scale = Vector3(1.245, 1.245, 1.245)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Canopy34" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.670, 9.597, -19.130)
+rotation = Vector3(0, 1.8885, 0)
+scale = Vector3(0.872, 0.872, 0.872)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory34" type="Marker3D" parent="Jungle"]
+position = Vector3(-15.020, 9.467, -18.780)
+rotation = Vector3(0, 1.4819, 0)
+scale = Vector3(0.722, 0.722, 0.722)
+metadata/model = "Plant_2"
+
+[node name="Canopy35" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.611, 9.545, -16.865)
+rotation = Vector3(0, 1.3083, 0)
+scale = Vector3(1.227, 1.227, 1.227)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory35" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.961, 9.722, -16.515)
+rotation = Vector3(0, 1.6631, 0)
+scale = Vector3(0.697, 0.697, 0.697)
+metadata/model = "JungleGrass"
+
+[node name="Canopy36" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.837, 6.910, -13.418)
+rotation = Vector3(0, -0.4538, 0)
+scale = Vector3(1.05, 1.05, 1.05)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory36" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.187, 6.742, -13.068)
+rotation = Vector3(0, 1.5261, 0)
+scale = Vector3(1.162, 1.162, 1.162)
+metadata/model = "Plant_2"
+
+[node name="Canopy37" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.492, 6.431, -11.178)
+rotation = Vector3(0, -2.5753, 0)
+scale = Vector3(1.309, 1.309, 1.309)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory37" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.842, 6.534, -10.828)
+rotation = Vector3(0, 1.5902, 0)
+scale = Vector3(0.991, 0.991, 0.991)
+metadata/model = "Fern"
+
+[node name="Canopy38" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.764, 5.516, -8.874)
+rotation = Vector3(0, -1.8595, 0)
+scale = Vector3(1.244, 1.244, 1.244)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory38" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.114, 5.590, -8.524)
+rotation = Vector3(0, -0.5910, 0)
+scale = Vector3(1.199, 1.199, 1.199)
+metadata/model = "Bush_1"
+
+[node name="Canopy39" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.479, 5.540, -5.257)
+rotation = Vector3(0, 0.8984, 0)
+scale = Vector3(1.319, 1.319, 1.319)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory39" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.829, 5.325, -4.907)
+rotation = Vector3(0, 0.9008, 0)
+scale = Vector3(1.067, 1.067, 1.067)
+metadata/model = "JungleGrass"
+
+[node name="Canopy40" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.355, 9.250, -2.300)
+rotation = Vector3(0, 2.9249, 0)
+scale = Vector3(1.379, 1.379, 1.379)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory40" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.705, 9.426, -1.950)
+rotation = Vector3(0, 0.1439, 0)
+scale = Vector3(0.985, 0.985, 0.985)
+metadata/model = "JungleGrass"
+
+[node name="Canopy41" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.877, 10.174, 1.679)
+rotation = Vector3(0, 0.0637, 0)
+scale = Vector3(1.18, 1.18, 1.18)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory41" type="Marker3D" parent="Jungle"]
+position = Vector3(-15.227, 9.950, 2.029)
+rotation = Vector3(0, 1.1440, 0)
+scale = Vector3(0.751, 0.751, 0.751)
+metadata/model = "JungleGrass"
+
+[node name="Canopy42" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.212, 9.036, 3.242)
+rotation = Vector3(0, -0.3748, 0)
+scale = Vector3(0.895, 0.895, 0.895)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory42" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.562, 8.998, 3.592)
+rotation = Vector3(0, -2.2589, 0)
+scale = Vector3(1.124, 1.124, 1.124)
+metadata/model = "Plant_4"
+
+[node name="Canopy43" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.598, 6.379, 7.552)
+rotation = Vector3(0, -0.4348, 0)
+scale = Vector3(1.308, 1.308, 1.308)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory43" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.948, 6.443, 7.902)
+rotation = Vector3(0, 1.5160, 0)
+scale = Vector3(1.119, 1.119, 1.119)
+metadata/model = "Bush_1"
+
+[node name="Canopy44" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.217, 4.727, 10.311)
+rotation = Vector3(0, -0.4737, 0)
+scale = Vector3(0.922, 0.922, 0.922)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory44" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.567, 4.592, 10.661)
+rotation = Vector3(0, -1.9757, 0)
+scale = Vector3(1.076, 1.076, 1.076)
+metadata/model = "Plant_4"
+
+[node name="Canopy45" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.794, 4.376, 13.640)
+rotation = Vector3(0, 2.1708, 0)
+scale = Vector3(1.248, 1.248, 1.248)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory45" type="Marker3D" parent="Jungle"]
+position = Vector3(-15.144, 4.588, 13.990)
+rotation = Vector3(0, -1.0339, 0)
+scale = Vector3(0.889, 0.889, 0.889)
+metadata/model = "Fern"
+
+[node name="Canopy46" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.456, 5.805, 15.222)
+rotation = Vector3(0, -2.1226, 0)
+scale = Vector3(1.213, 1.213, 1.213)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory46" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.806, 6.097, 15.572)
+rotation = Vector3(0, -0.5759, 0)
+scale = Vector3(0.965, 0.965, 0.965)
+metadata/model = "Plant_4"
+
+[node name="Canopy47" type="Marker3D" parent="Jungle"]
+position = Vector3(-13.982, 7.649, 19.264)
+rotation = Vector3(0, 2.0886, 0)
+scale = Vector3(1.179, 1.179, 1.179)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory47" type="Marker3D" parent="Jungle"]
+position = Vector3(-14.332, 7.559, 19.614)
+rotation = Vector3(0, -0.7520, 0)
+scale = Vector3(1.128, 1.128, 1.128)
+metadata/model = "Bush_1"
+
+[node name="Canopy48" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.475, 13.855, -25.236)
+rotation = Vector3(0, 2.1564, 0)
+scale = Vector3(1.045, 1.045, 1.045)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory48" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.825, 13.854, -24.886)
+rotation = Vector3(0, 1.2671, 0)
+scale = Vector3(1.123, 1.123, 1.123)
+metadata/model = "JungleGrass"
+
+[node name="Canopy49" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.413, 13.635, -23.162)
+rotation = Vector3(0, 1.3803, 0)
+scale = Vector3(1.068, 1.068, 1.068)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory49" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.763, 13.376, -22.812)
+rotation = Vector3(0, -1.3090, 0)
+scale = Vector3(0.734, 0.734, 0.734)
+metadata/model = "JungleGrass"
+
+[node name="Canopy50" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.751, 8.317, -19.394)
+rotation = Vector3(0, 0.4762, 0)
+scale = Vector3(1.453, 1.453, 1.453)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory50" type="Marker3D" parent="Jungle"]
+position = Vector3(-12.101, 8.043, -19.044)
+rotation = Vector3(0, 2.7996, 0)
+scale = Vector3(1.016, 1.016, 1.016)
+metadata/model = "Fern"
+
+[node name="Canopy51" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.925, 7.364, -17.551)
+rotation = Vector3(0, -1.9666, 0)
+scale = Vector3(0.921, 0.921, 0.921)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory51" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.275, 7.603, -17.201)
+rotation = Vector3(0, 0.0605, 0)
+scale = Vector3(1.186, 1.186, 1.186)
+metadata/model = "Fern"
+
+[node name="Canopy52" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.612, 7.287, -14.274)
+rotation = Vector3(0, -2.5984, 0)
+scale = Vector3(1.433, 1.433, 1.433)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory52" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.962, 7.069, -13.924)
+rotation = Vector3(0, 0.6810, 0)
+scale = Vector3(1.189, 1.189, 1.189)
+metadata/model = "Plant_4"
+
+[node name="Canopy53" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.797, 7.166, -10.992)
+rotation = Vector3(0, 2.5323, 0)
+scale = Vector3(1.428, 1.428, 1.428)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory53" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.147, 7.184, -10.642)
+rotation = Vector3(0, 2.8591, 0)
+scale = Vector3(0.724, 0.724, 0.724)
+metadata/model = "Fern"
+
+[node name="Canopy54" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.423, 7.468, -8.573)
+rotation = Vector3(0, 1.3786, 0)
+scale = Vector3(1.257, 1.257, 1.257)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory54" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.773, 7.495, -8.223)
+rotation = Vector3(0, 2.6172, 0)
+scale = Vector3(0.735, 0.735, 0.735)
+metadata/model = "Plant_4"
+
+[node name="Canopy55" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.584, 7.325, -5.370)
+rotation = Vector3(0, -1.3458, 0)
+scale = Vector3(1.455, 1.455, 1.455)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory55" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.934, 7.516, -5.020)
+rotation = Vector3(0, -1.1837, 0)
+scale = Vector3(0.681, 0.681, 0.681)
+metadata/model = "Bush_1"
+
+[node name="Canopy56" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.828, 10.158, -1.743)
+rotation = Vector3(0, -2.0205, 0)
+scale = Vector3(1.204, 1.204, 1.204)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory56" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.178, 10.396, -1.393)
+rotation = Vector3(0, 2.1309, 0)
+scale = Vector3(1.026, 1.026, 1.026)
+metadata/model = "Fern"
+
+[node name="Canopy57" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.848, 10.761, 0.340)
+rotation = Vector3(0, -0.3057, 0)
+scale = Vector3(1.056, 1.056, 1.056)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Canopy58" type="Marker3D" parent="Jungle"]
+position = Vector3(-10.833, 7.592, 3.395)
+rotation = Vector3(0, -1.3690, 0)
+scale = Vector3(1.119, 1.119, 1.119)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory58" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.183, 7.559, 3.745)
+rotation = Vector3(0, 1.4545, 0)
+scale = Vector3(0.754, 0.754, 0.754)
+metadata/model = "Plant_4"
+
+[node name="Canopy59" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.661, 5.564, 7.654)
+rotation = Vector3(0, -1.2492, 0)
+scale = Vector3(1.35, 1.35, 1.35)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Canopy60" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.656, 4.434, 9.929)
+rotation = Vector3(0, 2.7656, 0)
+scale = Vector3(1.031, 1.031, 1.031)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory60" type="Marker3D" parent="Jungle"]
+position = Vector3(-12.006, 4.208, 10.279)
+rotation = Vector3(0, -1.0802, 0)
+scale = Vector3(0.86, 0.86, 0.86)
+metadata/model = "Bush_1"
+
+[node name="Canopy61" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.263, 4.863, 13.448)
+rotation = Vector3(0, 0.2280, 0)
+scale = Vector3(1.036, 1.036, 1.036)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory61" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.613, 5.044, 13.798)
+rotation = Vector3(0, -1.7787, 0)
+scale = Vector3(1.127, 1.127, 1.127)
+metadata/model = "Fern"
+
+[node name="Canopy62" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.878, 7.264, 15.529)
+rotation = Vector3(0, -1.8349, 0)
+scale = Vector3(0.946, 0.946, 0.946)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory62" type="Marker3D" parent="Jungle"]
+position = Vector3(-12.228, 7.588, 15.879)
+rotation = Vector3(0, 0.6259, 0)
+scale = Vector3(1.167, 1.167, 1.167)
+metadata/model = "Plant_4"
+
+[node name="Canopy63" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.245, 9.720, 18.649)
+rotation = Vector3(0, -2.1335, 0)
+scale = Vector3(0.878, 0.878, 0.878)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory63" type="Marker3D" parent="Jungle"]
+position = Vector3(-11.595, 9.456, 18.999)
+rotation = Vector3(0, -1.1728, 0)
+scale = Vector3(0.748, 0.748, 0.748)
+metadata/model = "Fern"
+
+[node name="Canopy64" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.398, 12.515, -26.074)
+rotation = Vector3(0, -2.3089, 0)
+scale = Vector3(1.462, 1.462, 1.462)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory64" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.748, 12.988, -25.724)
+rotation = Vector3(0, -0.9938, 0)
+scale = Vector3(1.031, 1.031, 1.031)
+metadata/model = "Fern"
+
+[node name="Canopy65" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.460, 12.710, -22.370)
+rotation = Vector3(0, -2.2668, 0)
+scale = Vector3(0.949, 0.949, 0.949)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory65" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.810, 12.494, -22.020)
+rotation = Vector3(0, -1.9451, 0)
+scale = Vector3(0.864, 0.864, 0.864)
+metadata/model = "Fern"
+
+[node name="Canopy66" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.514, 8.074, -19.496)
+rotation = Vector3(0, 0.7695, 0)
+scale = Vector3(1.359, 1.359, 1.359)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory66" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.864, 7.302, -19.146)
+rotation = Vector3(0, 0.9619, 0)
+scale = Vector3(1.161, 1.161, 1.161)
+metadata/model = "JungleGrass"
+
+[node name="Canopy67" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.278, 7.439, -16.976)
+rotation = Vector3(0, 2.2363, 0)
+scale = Vector3(0.954, 0.954, 0.954)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory67" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.628, 7.604, -16.626)
+rotation = Vector3(0, -1.9486, 0)
+scale = Vector3(0.726, 0.726, 0.726)
+metadata/model = "Bush_1"
+
+[node name="Canopy68" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.418, 8.096, -13.905)
+rotation = Vector3(0, 1.4755, 0)
+scale = Vector3(1.028, 1.028, 1.028)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory68" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.768, 8.115, -13.555)
+rotation = Vector3(0, -2.6328, 0)
+scale = Vector3(1.054, 1.054, 1.054)
+metadata/model = "Fern"
+
+[node name="Understory69" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.749, 5.985, -9.926)
+rotation = Vector3(0, 1.4235, 0)
+scale = Vector3(0.969, 0.969, 0.969)
+metadata/model = "JungleGrass"
+
+[node name="Canopy70" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.866, 6.397, -8.152)
+rotation = Vector3(0, -1.4546, 0)
+scale = Vector3(1.16, 1.16, 1.16)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory70" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.216, 7.032, -7.802)
+rotation = Vector3(0, 0.3982, 0)
+scale = Vector3(0.989, 0.989, 0.989)
+metadata/model = "JungleGrass"
+
+[node name="Understory71" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.975, 8.191, -3.885)
+rotation = Vector3(0, -0.9497, 0)
+scale = Vector3(0.813, 0.813, 0.813)
+metadata/model = "Plant_4"
+
+[node name="Canopy72" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.085, 8.880, -1.494)
+rotation = Vector3(0, -0.3482, 0)
+scale = Vector3(1.001, 1.001, 1.001)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory72" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.435, 9.248, -1.144)
+rotation = Vector3(0, -2.8975, 0)
+scale = Vector3(0.714, 0.714, 0.714)
+metadata/model = "Plant_4"
+
+[node name="Canopy73" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.392, 8.929, 0.200)
+rotation = Vector3(0, 0.2886, 0)
+scale = Vector3(1.375, 1.375, 1.375)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory73" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.742, 8.959, 0.550)
+rotation = Vector3(0, 2.8991, 0)
+scale = Vector3(1.116, 1.116, 1.116)
+metadata/model = "Plant_2"
+
+[node name="Canopy74" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.431, 6.313, 4.064)
+rotation = Vector3(0, 3.0518, 0)
+scale = Vector3(1.402, 1.402, 1.402)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory74" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.781, 6.330, 4.414)
+rotation = Vector3(0, -1.7964, 0)
+scale = Vector3(1.024, 1.024, 1.024)
+metadata/model = "Plant_2"
+
+[node name="Canopy75" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.138, 5.268, 7.491)
+rotation = Vector3(0, 2.2697, 0)
+scale = Vector3(1.384, 1.384, 1.384)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory75" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.488, 5.315, 7.841)
+rotation = Vector3(0, -1.0474, 0)
+scale = Vector3(0.791, 0.791, 0.791)
+metadata/model = "JungleGrass"
+
+[node name="Canopy76" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.786, 5.078, 10.422)
+rotation = Vector3(0, -2.7983, 0)
+scale = Vector3(0.965, 0.965, 0.965)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory76" type="Marker3D" parent="Jungle"]
+position = Vector3(-9.136, 4.833, 10.772)
+rotation = Vector3(0, -0.2820, 0)
+scale = Vector3(1.011, 1.011, 1.011)
+metadata/model = "JungleGrass"
+
+[node name="Canopy77" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.329, 4.560, 12.369)
+rotation = Vector3(0, -3.1309, 0)
+scale = Vector3(1.358, 1.358, 1.358)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory77" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.679, 5.116, 12.719)
+rotation = Vector3(0, 2.6680, 0)
+scale = Vector3(0.787, 0.787, 0.787)
+metadata/model = "Bush_1"
+
+[node name="Canopy78" type="Marker3D" parent="Jungle"]
+position = Vector3(-7.819, 5.256, 15.271)
+rotation = Vector3(0, 1.5149, 0)
+scale = Vector3(1.097, 1.097, 1.097)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory78" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.169, 6.446, 15.621)
+rotation = Vector3(0, 2.1930, 0)
+scale = Vector3(0.751, 0.751, 0.751)
+metadata/model = "Fern"
+
+[node name="Canopy79" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.064, 6.707, 18.523)
+rotation = Vector3(0, -1.8237, 0)
+scale = Vector3(1.198, 1.198, 1.198)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory79" type="Marker3D" parent="Jungle"]
+position = Vector3(-8.414, 7.591, 18.873)
+rotation = Vector3(0, -1.2409, 0)
+scale = Vector3(1.024, 1.024, 1.024)
+metadata/model = "Bush_1"
+
+[node name="Canopy80" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.706, 7.429, -26.234)
+rotation = Vector3(0, -0.3735, 0)
+scale = Vector3(1.069, 1.069, 1.069)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory80" type="Marker3D" parent="Jungle"]
+position = Vector3(-6.056, 8.618, -25.884)
+rotation = Vector3(0, 1.8278, 0)
+scale = Vector3(1.093, 1.093, 1.093)
+metadata/model = "Bush_1"
+
+[node name="Canopy81" type="Marker3D" parent="Jungle"]
+position = Vector3(-4.802, 6.197, -23.021)
+rotation = Vector3(0, -1.7103, 0)
+scale = Vector3(1.147, 1.147, 1.147)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory81" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.152, 6.880, -22.671)
+rotation = Vector3(0, -2.4626, 0)
+scale = Vector3(0.83, 0.83, 0.83)
+metadata/model = "Bush_1"
+
+[node name="Canopy82" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.491, 6.132, -19.974)
+rotation = Vector3(0, 2.7807, 0)
+scale = Vector3(1.006, 1.006, 1.006)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory84" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.586, 4.417, -14.338)
+rotation = Vector3(0, 0.1340, 0)
+scale = Vector3(0.877, 0.877, 0.877)
+metadata/model = "Plant_4"
+
+[node name="Understory85" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.009, 2.027, -10.929)
+rotation = Vector3(0, 1.5313, 0)
+scale = Vector3(1.206, 1.206, 1.206)
+metadata/model = "Plant_4"
+
+[node name="Understory86" type="Marker3D" parent="Jungle"]
+position = Vector3(-4.720, 0.280, -8.540)
+rotation = Vector3(0, -1.5890, 0)
+scale = Vector3(0.663, 0.663, 0.663)
+metadata/model = "Plant_2"
+
+[node name="Understory87" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.786, 0.524, -4.890)
+rotation = Vector3(0, -2.7004, 0)
+scale = Vector3(0.714, 0.714, 0.714)
+metadata/model = "Fern"
+
+[node name="Understory88" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.136, 2.991, -1.790)
+rotation = Vector3(0, 1.6376, 0)
+scale = Vector3(1.074, 1.074, 1.074)
+metadata/model = "JungleGrass"
+
+[node name="Understory89" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.909, 6.957, 2.226)
+rotation = Vector3(0, 0.3860, 0)
+scale = Vector3(0.944, 0.944, 0.944)
+metadata/model = "Fern"
+
+[node name="Understory90" type="Marker3D" parent="Jungle"]
+position = Vector3(-6.028, 6.602, 4.851)
+rotation = Vector3(0, -1.8226, 0)
+scale = Vector3(1.049, 1.049, 1.049)
+metadata/model = "Plant_4"
+
+[node name="Understory91" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.604, 3.410, 7.870)
+rotation = Vector3(0, 2.3014, 0)
+scale = Vector3(0.792, 0.792, 0.792)
+metadata/model = "Plant_2"
+
+[node name="Understory92" type="Marker3D" parent="Jungle"]
+position = Vector3(-4.908, -0.122, 10.108)
+rotation = Vector3(0, 0.4240, 0)
+scale = Vector3(0.775, 0.775, 0.775)
+metadata/model = "Plant_4"
+
+[node name="Understory93" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.159, -0.080, 13.857)
+rotation = Vector3(0, 2.9982, 0)
+scale = Vector3(0.802, 0.802, 0.802)
+metadata/model = "Plant_2"
+
+[node name="Understory94" type="Marker3D" parent="Jungle"]
+position = Vector3(-6.209, 1.881, 16.490)
+rotation = Vector3(0, 1.1707, 0)
+scale = Vector3(1.083, 1.083, 1.083)
+metadata/model = "JungleGrass"
+
+[node name="Canopy95" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.194, 2.963, 18.584)
+rotation = Vector3(0, -1.3521, 0)
+scale = Vector3(1.294, 1.294, 1.294)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory95" type="Marker3D" parent="Jungle"]
+position = Vector3(-5.544, 2.897, 18.934)
+rotation = Vector3(0, 2.8741, 0)
+scale = Vector3(0.937, 0.937, 0.937)
+metadata/model = "Fern"
+
+[node name="Canopy96" type="Marker3D" parent="Jungle"]
+position = Vector3(-2.376, 5.114, -25.691)
+rotation = Vector3(0, -0.3725, 0)
+scale = Vector3(1.061, 1.061, 1.061)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Canopy97" type="Marker3D" parent="Jungle"]
+position = Vector3(-1.630, 5.230, -22.695)
+rotation = Vector3(0, 1.8648, 0)
+scale = Vector3(1.267, 1.267, 1.267)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Canopy98" type="Marker3D" parent="Jungle"]
+position = Vector3(-2.878, 3.967, -20.230)
+rotation = Vector3(0, -0.9111, 0)
+scale = Vector3(1.269, 1.269, 1.269)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Canopy111" type="Marker3D" parent="Jungle"]
+position = Vector3(-2.895, 2.607, 19.720)
+rotation = Vector3(0, 0.0068, 0)
+scale = Vector3(0.866, 0.866, 0.866)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Canopy112" type="Marker3D" parent="Jungle"]
+position = Vector3(1.568, 7.080, -26.858)
+rotation = Vector3(0, -0.8383, 0)
+scale = Vector3(0.959, 0.959, 0.959)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Canopy113" type="Marker3D" parent="Jungle"]
+position = Vector3(0.927, 7.004, -22.500)
+rotation = Vector3(0, -1.3699, 0)
+scale = Vector3(1.414, 1.414, 1.414)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Canopy126" type="Marker3D" parent="Jungle"]
+position = Vector3(0.438, 2.287, 16.865)
+rotation = Vector3(0, -1.3648, 0)
+scale = Vector3(1.362, 1.362, 1.362)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Canopy127" type="Marker3D" parent="Jungle"]
+position = Vector3(0.822, 2.839, 18.212)
+rotation = Vector3(0, 1.7901, 0)
+scale = Vector3(0.987, 0.987, 0.987)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Canopy128" type="Marker3D" parent="Jungle"]
+position = Vector3(3.888, 7.106, -26.396)
+rotation = Vector3(0, -0.5188, 0)
+scale = Vector3(1.204, 1.204, 1.204)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Canopy129" type="Marker3D" parent="Jungle"]
+position = Vector3(3.406, 7.208, -22.635)
+rotation = Vector3(0, 2.4237, 0)
+scale = Vector3(0.988, 0.988, 0.988)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Canopy130" type="Marker3D" parent="Jungle"]
+position = Vector3(3.288, 6.391, -20.658)
+rotation = Vector3(0, -0.1701, 0)
+scale = Vector3(1.369, 1.369, 1.369)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory134" type="Marker3D" parent="Jungle"]
+position = Vector3(4.374, 0.230, -6.935)
+rotation = Vector3(0, 0.8007, 0)
+scale = Vector3(1.154, 1.154, 1.154)
+metadata/model = "JungleGrass"
+
+[node name="Understory136" type="Marker3D" parent="Jungle"]
+position = Vector3(4.375, 2.443, -1.372)
+rotation = Vector3(0, 2.9932, 0)
+scale = Vector3(0.979, 0.979, 0.979)
+metadata/model = "JungleGrass"
+
+[node name="Understory142" type="Marker3D" parent="Jungle"]
+position = Vector3(4.109, 1.974, 17.036)
+rotation = Vector3(0, 2.8508, 0)
+scale = Vector3(0.869, 0.869, 0.869)
+metadata/model = "Plant_4"
+
+[node name="Canopy143" type="Marker3D" parent="Jungle"]
+position = Vector3(4.474, 2.279, 19.691)
+rotation = Vector3(0, 2.2837, 0)
+scale = Vector3(1.411, 1.411, 1.411)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory143" type="Marker3D" parent="Jungle"]
+position = Vector3(4.124, 2.304, 20.041)
+rotation = Vector3(0, 2.3220, 0)
+scale = Vector3(0.815, 0.815, 0.815)
+metadata/model = "Plant_2"
+
+[node name="Canopy144" type="Marker3D" parent="Jungle"]
+position = Vector3(6.596, 7.495, -25.946)
+rotation = Vector3(0, -0.6063, 0)
+scale = Vector3(1.219, 1.219, 1.219)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory144" type="Marker3D" parent="Jungle"]
+position = Vector3(6.246, 6.599, -25.596)
+rotation = Vector3(0, -3.1327, 0)
+scale = Vector3(0.668, 0.668, 0.668)
+metadata/model = "Plant_2"
+
+[node name="Canopy145" type="Marker3D" parent="Jungle"]
+position = Vector3(6.587, 6.311, -22.681)
+rotation = Vector3(0, 1.8990, 0)
+scale = Vector3(1.366, 1.366, 1.366)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory145" type="Marker3D" parent="Jungle"]
+position = Vector3(6.237, 5.829, -22.331)
+rotation = Vector3(0, -0.3782, 0)
+scale = Vector3(0.711, 0.711, 0.711)
+metadata/model = "Plant_2"
+
+[node name="Canopy146" type="Marker3D" parent="Jungle"]
+position = Vector3(6.866, 5.102, -19.839)
+rotation = Vector3(0, 0.7657, 0)
+scale = Vector3(1.185, 1.185, 1.185)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory146" type="Marker3D" parent="Jungle"]
+position = Vector3(6.516, 3.925, -19.489)
+rotation = Vector3(0, -0.7608, 0)
+scale = Vector3(0.993, 0.993, 0.993)
+metadata/model = "Fern"
+
+[node name="Canopy147" type="Marker3D" parent="Jungle"]
+position = Vector3(7.227, 5.271, -17.058)
+rotation = Vector3(0, -1.8643, 0)
+scale = Vector3(0.963, 0.963, 0.963)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory147" type="Marker3D" parent="Jungle"]
+position = Vector3(6.877, 4.374, -16.708)
+rotation = Vector3(0, -2.8149, 0)
+scale = Vector3(0.707, 0.707, 0.707)
+metadata/model = "Fern"
+
+[node name="Canopy148" type="Marker3D" parent="Jungle"]
+position = Vector3(7.032, 6.803, -14.585)
+rotation = Vector3(0, -1.2029, 0)
+scale = Vector3(0.928, 0.928, 0.928)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory148" type="Marker3D" parent="Jungle"]
+position = Vector3(6.682, 6.233, -14.235)
+rotation = Vector3(0, 2.0275, 0)
+scale = Vector3(0.681, 0.681, 0.681)
+metadata/model = "JungleGrass"
+
+[node name="Understory149" type="Marker3D" parent="Jungle"]
+position = Vector3(6.359, 2.205, -10.386)
+rotation = Vector3(0, -1.4416, 0)
+scale = Vector3(0.938, 0.938, 0.938)
+metadata/model = "JungleGrass"
+
+[node name="Understory150" type="Marker3D" parent="Jungle"]
+position = Vector3(6.357, 2.929, -7.769)
+rotation = Vector3(0, 1.9025, 0)
+scale = Vector3(1.199, 1.199, 1.199)
+metadata/model = "Bush_1"
+
+[node name="Understory151" type="Marker3D" parent="Jungle"]
+position = Vector3(7.237, 7.406, -4.301)
+rotation = Vector3(0, -2.3385, 0)
+scale = Vector3(1.07, 1.07, 1.07)
+metadata/model = "Plant_2"
+
+[node name="Canopy152" type="Marker3D" parent="Jungle"]
+position = Vector3(6.896, 7.812, -2.255)
+rotation = Vector3(0, 1.8860, 0)
+scale = Vector3(0.889, 0.889, 0.889)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory152" type="Marker3D" parent="Jungle"]
+position = Vector3(6.546, 7.363, -1.905)
+rotation = Vector3(0, 2.2405, 0)
+scale = Vector3(1.08, 1.08, 1.08)
+metadata/model = "Fern"
+
+[node name="Canopy153" type="Marker3D" parent="Jungle"]
+position = Vector3(7.410, 8.973, 0.917)
+rotation = Vector3(0, -1.1670, 0)
+scale = Vector3(1.072, 1.072, 1.072)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory153" type="Marker3D" parent="Jungle"]
+position = Vector3(7.060, 8.464, 1.267)
+rotation = Vector3(0, 2.6550, 0)
+scale = Vector3(0.975, 0.975, 0.975)
+metadata/model = "JungleGrass"
+
+[node name="Canopy154" type="Marker3D" parent="Jungle"]
+position = Vector3(7.405, 7.267, 3.238)
+rotation = Vector3(0, 0.0133, 0)
+scale = Vector3(1.096, 1.096, 1.096)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory154" type="Marker3D" parent="Jungle"]
+position = Vector3(7.055, 7.232, 3.588)
+rotation = Vector3(0, 2.7186, 0)
+scale = Vector3(0.938, 0.938, 0.938)
+metadata/model = "Plant_4"
+
+[node name="Canopy155" type="Marker3D" parent="Jungle"]
+position = Vector3(7.280, 4.628, 6.386)
+rotation = Vector3(0, -1.4536, 0)
+scale = Vector3(1.072, 1.072, 1.072)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory155" type="Marker3D" parent="Jungle"]
+position = Vector3(6.930, 3.987, 6.736)
+rotation = Vector3(0, 2.6744, 0)
+scale = Vector3(0.741, 0.741, 0.741)
+metadata/model = "Bush_1"
+
+[node name="Canopy156" type="Marker3D" parent="Jungle"]
+position = Vector3(7.123, 0.920, 9.735)
+rotation = Vector3(0, 0.8300, 0)
+scale = Vector3(0.866, 0.866, 0.866)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory156" type="Marker3D" parent="Jungle"]
+position = Vector3(6.773, 0.486, 10.085)
+rotation = Vector3(0, -0.2794, 0)
+scale = Vector3(0.868, 0.868, 0.868)
+metadata/model = "Plant_2"
+
+[node name="Canopy157" type="Marker3D" parent="Jungle"]
+position = Vector3(7.663, 2.480, 13.115)
+rotation = Vector3(0, -1.9575, 0)
+scale = Vector3(0.9, 0.9, 0.9)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory157" type="Marker3D" parent="Jungle"]
+position = Vector3(7.313, 2.085, 13.465)
+rotation = Vector3(0, -0.0321, 0)
+scale = Vector3(0.779, 0.779, 0.779)
+metadata/model = "JungleGrass"
+
+[node name="Canopy158" type="Marker3D" parent="Jungle"]
+position = Vector3(7.119, 4.353, 16.268)
+rotation = Vector3(0, 1.2735, 0)
+scale = Vector3(1.303, 1.303, 1.303)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory158" type="Marker3D" parent="Jungle"]
+position = Vector3(6.769, 4.184, 16.618)
+rotation = Vector3(0, 1.2915, 0)
+scale = Vector3(0.687, 0.687, 0.687)
+metadata/model = "JungleGrass"
+
+[node name="Canopy159" type="Marker3D" parent="Jungle"]
+position = Vector3(6.674, 5.236, 19.378)
+rotation = Vector3(0, -3.0588, 0)
+scale = Vector3(1.29, 1.29, 1.29)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory159" type="Marker3D" parent="Jungle"]
+position = Vector3(6.324, 4.557, 19.728)
+rotation = Vector3(0, 0.4818, 0)
+scale = Vector3(1.175, 1.175, 1.175)
+metadata/model = "Bush_1"
+
+[node name="Canopy160" type="Marker3D" parent="Jungle"]
+position = Vector3(9.850, 12.201, -26.200)
+rotation = Vector3(0, 2.6072, 0)
+scale = Vector3(1.133, 1.133, 1.133)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory160" type="Marker3D" parent="Jungle"]
+position = Vector3(9.500, 12.286, -25.850)
+rotation = Vector3(0, -0.5566, 0)
+scale = Vector3(1.099, 1.099, 1.099)
+metadata/model = "Plant_2"
+
+[node name="Canopy161" type="Marker3D" parent="Jungle"]
+position = Vector3(10.573, 11.566, -22.563)
+rotation = Vector3(0, 0.1275, 0)
+scale = Vector3(1.121, 1.121, 1.121)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory161" type="Marker3D" parent="Jungle"]
+position = Vector3(10.223, 11.164, -22.213)
+rotation = Vector3(0, 2.2160, 0)
+scale = Vector3(0.757, 0.757, 0.757)
+metadata/model = "Bush_1"
+
+[node name="Canopy162" type="Marker3D" parent="Jungle"]
+position = Vector3(10.829, 9.060, -20.313)
+rotation = Vector3(0, 2.4151, 0)
+scale = Vector3(1.243, 1.243, 1.243)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory162" type="Marker3D" parent="Jungle"]
+position = Vector3(10.479, 8.195, -19.963)
+rotation = Vector3(0, -0.5888, 0)
+scale = Vector3(0.9, 0.9, 0.9)
+metadata/model = "Bush_1"
+
+[node name="Canopy163" type="Marker3D" parent="Jungle"]
+position = Vector3(10.730, 8.371, -16.849)
+rotation = Vector3(0, -2.1573, 0)
+scale = Vector3(1.357, 1.357, 1.357)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory163" type="Marker3D" parent="Jungle"]
+position = Vector3(10.380, 8.455, -16.499)
+rotation = Vector3(0, 1.1772, 0)
+scale = Vector3(0.873, 0.873, 0.873)
+metadata/model = "Bush_1"
+
+[node name="Canopy164" type="Marker3D" parent="Jungle"]
+position = Vector3(10.893, 9.083, -14.514)
+rotation = Vector3(0, -0.0697, 0)
+scale = Vector3(1.106, 1.106, 1.106)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory164" type="Marker3D" parent="Jungle"]
+position = Vector3(10.543, 8.801, -14.164)
+rotation = Vector3(0, -2.5631, 0)
+scale = Vector3(1.136, 1.136, 1.136)
+metadata/model = "Plant_4"
+
+[node name="Canopy165" type="Marker3D" parent="Jungle"]
+position = Vector3(10.083, 9.306, -10.766)
+rotation = Vector3(0, -1.5854, 0)
+scale = Vector3(1.312, 1.312, 1.312)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Canopy166" type="Marker3D" parent="Jungle"]
+position = Vector3(9.515, 8.551, -8.001)
+rotation = Vector3(0, 1.1651, 0)
+scale = Vector3(1.285, 1.285, 1.285)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory166" type="Marker3D" parent="Jungle"]
+position = Vector3(9.165, 8.520, -7.651)
+rotation = Vector3(0, -0.9748, 0)
+scale = Vector3(1.147, 1.147, 1.147)
+metadata/model = "Plant_2"
+
+[node name="Canopy167" type="Marker3D" parent="Jungle"]
+position = Vector3(10.389, 7.423, -5.663)
+rotation = Vector3(0, 0.5801, 0)
+scale = Vector3(1.144, 1.144, 1.144)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory167" type="Marker3D" parent="Jungle"]
+position = Vector3(10.039, 7.259, -5.313)
+rotation = Vector3(0, -1.6822, 0)
+scale = Vector3(1.059, 1.059, 1.059)
+metadata/model = "JungleGrass"
+
+[node name="Canopy168" type="Marker3D" parent="Jungle"]
+position = Vector3(9.494, 8.947, -2.569)
+rotation = Vector3(0, 0.0451, 0)
+scale = Vector3(1.307, 1.307, 1.307)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory168" type="Marker3D" parent="Jungle"]
+position = Vector3(9.144, 9.205, -2.219)
+rotation = Vector3(0, -0.8993, 0)
+scale = Vector3(1.127, 1.127, 1.127)
+metadata/model = "Bush_1"
+
+[node name="Canopy169" type="Marker3D" parent="Jungle"]
+position = Vector3(9.564, 8.301, 0.776)
+rotation = Vector3(0, 2.7679, 0)
+scale = Vector3(1.323, 1.323, 1.323)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory169" type="Marker3D" parent="Jungle"]
+position = Vector3(9.214, 8.189, 1.126)
+rotation = Vector3(0, 0.8006, 0)
+scale = Vector3(0.721, 0.721, 0.721)
+metadata/model = "Plant_4"
+
+[node name="Canopy170" type="Marker3D" parent="Jungle"]
+position = Vector3(9.861, 6.256, 3.982)
+rotation = Vector3(0, -2.2615, 0)
+scale = Vector3(1.422, 1.422, 1.422)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory170" type="Marker3D" parent="Jungle"]
+position = Vector3(9.511, 6.323, 4.332)
+rotation = Vector3(0, 0.0379, 0)
+scale = Vector3(0.808, 0.808, 0.808)
+metadata/model = "JungleGrass"
+
+[node name="Canopy171" type="Marker3D" parent="Jungle"]
+position = Vector3(10.275, 4.952, 6.324)
+rotation = Vector3(0, -2.1262, 0)
+scale = Vector3(1.457, 1.457, 1.457)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory171" type="Marker3D" parent="Jungle"]
+position = Vector3(9.925, 4.958, 6.674)
+rotation = Vector3(0, -0.5582, 0)
+scale = Vector3(0.995, 0.995, 0.995)
+metadata/model = "Plant_4"
+
+[node name="Canopy172" type="Marker3D" parent="Jungle"]
+position = Vector3(10.810, 3.426, 10.502)
+rotation = Vector3(0, 2.3126, 0)
+scale = Vector3(0.903, 0.903, 0.903)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory172" type="Marker3D" parent="Jungle"]
+position = Vector3(10.460, 3.308, 10.852)
+rotation = Vector3(0, 1.1037, 0)
+scale = Vector3(0.859, 0.859, 0.859)
+metadata/model = "Plant_2"
+
+[node name="Canopy173" type="Marker3D" parent="Jungle"]
+position = Vector3(10.158, 3.590, 12.553)
+rotation = Vector3(0, -0.4452, 0)
+scale = Vector3(1.417, 1.417, 1.417)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Canopy174" type="Marker3D" parent="Jungle"]
+position = Vector3(9.871, 4.820, 15.125)
+rotation = Vector3(0, 2.6514, 0)
+scale = Vector3(1.29, 1.29, 1.29)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory174" type="Marker3D" parent="Jungle"]
+position = Vector3(9.521, 5.159, 15.475)
+rotation = Vector3(0, 0.6493, 0)
+scale = Vector3(0.72, 0.72, 0.72)
+metadata/model = "Bush_1"
+
+[node name="Canopy175" type="Marker3D" parent="Jungle"]
+position = Vector3(9.961, 6.345, 18.615)
+rotation = Vector3(0, -0.8260, 0)
+scale = Vector3(1.363, 1.363, 1.363)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory175" type="Marker3D" parent="Jungle"]
+position = Vector3(9.611, 6.432, 18.965)
+rotation = Vector3(0, -1.5098, 0)
+scale = Vector3(0.772, 0.772, 0.772)
+metadata/model = "Plant_4"
+
+[node name="Canopy176" type="Marker3D" parent="Jungle"]
+position = Vector3(12.884, 11.926, -25.897)
+rotation = Vector3(0, -2.3737, 0)
+scale = Vector3(1.122, 1.122, 1.122)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory176" type="Marker3D" parent="Jungle"]
+position = Vector3(12.534, 12.154, -25.547)
+rotation = Vector3(0, 1.1306, 0)
+scale = Vector3(0.816, 0.816, 0.816)
+metadata/model = "Fern"
+
+[node name="Canopy177" type="Marker3D" parent="Jungle"]
+position = Vector3(13.357, 12.568, -23.816)
+rotation = Vector3(0, -0.3076, 0)
+scale = Vector3(1.084, 1.084, 1.084)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Canopy178" type="Marker3D" parent="Jungle"]
+position = Vector3(12.974, 9.086, -19.763)
+rotation = Vector3(0, -0.8133, 0)
+scale = Vector3(1.07, 1.07, 1.07)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory178" type="Marker3D" parent="Jungle"]
+position = Vector3(12.624, 8.281, -19.413)
+rotation = Vector3(0, 0.2506, 0)
+scale = Vector3(1.197, 1.197, 1.197)
+metadata/model = "Fern"
+
+[node name="Canopy179" type="Marker3D" parent="Jungle"]
+position = Vector3(12.626, 9.444, -16.669)
+rotation = Vector3(0, 0.2190, 0)
+scale = Vector3(1.119, 1.119, 1.119)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory179" type="Marker3D" parent="Jungle"]
+position = Vector3(12.276, 9.510, -16.319)
+rotation = Vector3(0, -0.0132, 0)
+scale = Vector3(0.968, 0.968, 0.968)
+metadata/model = "Bush_1"
+
+[node name="Canopy180" type="Marker3D" parent="Jungle"]
+position = Vector3(12.193, 9.829, -14.271)
+rotation = Vector3(0, -0.5364, 0)
+scale = Vector3(1.093, 1.093, 1.093)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory180" type="Marker3D" parent="Jungle"]
+position = Vector3(11.843, 9.551, -13.921)
+rotation = Vector3(0, -1.0317, 0)
+scale = Vector3(1.063, 1.063, 1.063)
+metadata/model = "Bush_1"
+
+[node name="Canopy181" type="Marker3D" parent="Jungle"]
+position = Vector3(12.364, 9.603, -10.793)
+rotation = Vector3(0, 2.5144, 0)
+scale = Vector3(1.394, 1.394, 1.394)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory181" type="Marker3D" parent="Jungle"]
+position = Vector3(12.014, 9.227, -10.443)
+rotation = Vector3(0, -2.7556, 0)
+scale = Vector3(0.878, 0.878, 0.878)
+metadata/model = "Bush_1"
+
+[node name="Canopy182" type="Marker3D" parent="Jungle"]
+position = Vector3(12.891, 7.526, -7.108)
+rotation = Vector3(0, -1.3253, 0)
+scale = Vector3(1.186, 1.186, 1.186)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory182" type="Marker3D" parent="Jungle"]
+position = Vector3(12.541, 7.436, -6.758)
+rotation = Vector3(0, 1.4132, 0)
+scale = Vector3(1.098, 1.098, 1.098)
+metadata/model = "JungleGrass"
+
+[node name="Canopy183" type="Marker3D" parent="Jungle"]
+position = Vector3(12.411, 7.190, -4.338)
+rotation = Vector3(0, 1.1402, 0)
+scale = Vector3(1.185, 1.185, 1.185)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Canopy184" type="Marker3D" parent="Jungle"]
+position = Vector3(13.005, 6.871, -2.586)
+rotation = Vector3(0, -2.6688, 0)
+scale = Vector3(0.92, 0.92, 0.92)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory184" type="Marker3D" parent="Jungle"]
+position = Vector3(12.655, 7.126, -2.236)
+rotation = Vector3(0, -2.8481, 0)
+scale = Vector3(0.811, 0.811, 0.811)
+metadata/model = "JungleGrass"
+
+[node name="Canopy185" type="Marker3D" parent="Jungle"]
+position = Vector3(12.658, 7.251, 1.737)
+rotation = Vector3(0, 1.3287, 0)
+scale = Vector3(0.954, 0.954, 0.954)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory185" type="Marker3D" parent="Jungle"]
+position = Vector3(12.308, 7.000, 2.087)
+rotation = Vector3(0, 2.2198, 0)
+scale = Vector3(1.009, 1.009, 1.009)
+metadata/model = "Bush_1"
+
+[node name="Canopy186" type="Marker3D" parent="Jungle"]
+position = Vector3(12.102, 6.464, 3.652)
+rotation = Vector3(0, 0.5579, 0)
+scale = Vector3(1.243, 1.243, 1.243)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory186" type="Marker3D" parent="Jungle"]
+position = Vector3(11.752, 6.420, 4.002)
+rotation = Vector3(0, 1.6548, 0)
+scale = Vector3(0.819, 0.819, 0.819)
+metadata/model = "Bush_1"
+
+[node name="Canopy187" type="Marker3D" parent="Jungle"]
+position = Vector3(13.341, 6.619, 6.919)
+rotation = Vector3(0, -0.1992, 0)
+scale = Vector3(1.414, 1.414, 1.414)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory187" type="Marker3D" parent="Jungle"]
+position = Vector3(12.991, 6.353, 7.269)
+rotation = Vector3(0, 2.1576, 0)
+scale = Vector3(0.998, 0.998, 0.998)
+metadata/model = "Plant_2"
+
+[node name="Canopy188" type="Marker3D" parent="Jungle"]
+position = Vector3(12.134, 3.762, 10.667)
+rotation = Vector3(0, 2.4198, 0)
+scale = Vector3(0.925, 0.925, 0.925)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory188" type="Marker3D" parent="Jungle"]
+position = Vector3(11.784, 3.649, 11.017)
+rotation = Vector3(0, 0.2171, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Plant_4"
+
+[node name="Canopy189" type="Marker3D" parent="Jungle"]
+position = Vector3(13.303, 4.035, 13.743)
+rotation = Vector3(0, -1.2419, 0)
+scale = Vector3(0.864, 0.864, 0.864)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory189" type="Marker3D" parent="Jungle"]
+position = Vector3(12.953, 4.193, 14.093)
+rotation = Vector3(0, -2.8715, 0)
+scale = Vector3(0.911, 0.911, 0.911)
+metadata/model = "Plant_2"
+
+[node name="Canopy190" type="Marker3D" parent="Jungle"]
+position = Vector3(13.086, 5.797, 16.133)
+rotation = Vector3(0, -3.1267, 0)
+scale = Vector3(0.992, 0.992, 0.992)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory190" type="Marker3D" parent="Jungle"]
+position = Vector3(12.736, 6.098, 16.483)
+rotation = Vector3(0, 0.0578, 0)
+scale = Vector3(1.209, 1.209, 1.209)
+metadata/model = "Bush_1"
+
+[node name="Canopy191" type="Marker3D" parent="Jungle"]
+position = Vector3(13.126, 5.488, 19.219)
+rotation = Vector3(0, 2.3063, 0)
+scale = Vector3(1.158, 1.158, 1.158)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory191" type="Marker3D" parent="Jungle"]
+position = Vector3(12.776, 5.350, 19.569)
+rotation = Vector3(0, -2.8232, 0)
+scale = Vector3(0.873, 0.873, 0.873)
+metadata/model = "Fern"
+
+[node name="Canopy192" type="Marker3D" parent="Jungle"]
+position = Vector3(16.704, 10.967, -25.642)
+rotation = Vector3(0, 0.4497, 0)
+scale = Vector3(1.172, 1.172, 1.172)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory192" type="Marker3D" parent="Jungle"]
+position = Vector3(16.354, 11.255, -25.292)
+rotation = Vector3(0, -0.8952, 0)
+scale = Vector3(0.686, 0.686, 0.686)
+metadata/model = "Fern"
+
+[node name="Canopy193" type="Marker3D" parent="Jungle"]
+position = Vector3(16.893, 12.310, -22.791)
+rotation = Vector3(0, 1.9821, 0)
+scale = Vector3(1.093, 1.093, 1.093)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory193" type="Marker3D" parent="Jungle"]
+position = Vector3(16.543, 12.267, -22.441)
+rotation = Vector3(0, -1.6310, 0)
+scale = Vector3(0.908, 0.908, 0.908)
+metadata/model = "Plant_4"
+
+[node name="Canopy194" type="Marker3D" parent="Jungle"]
+position = Vector3(15.829, 11.383, -20.593)
+rotation = Vector3(0, -0.7542, 0)
+scale = Vector3(0.952, 0.952, 0.952)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory194" type="Marker3D" parent="Jungle"]
+position = Vector3(15.479, 10.812, -20.243)
+rotation = Vector3(0, 0.2439, 0)
+scale = Vector3(1.053, 1.053, 1.053)
+metadata/model = "Fern"
+
+[node name="Canopy195" type="Marker3D" parent="Jungle"]
+position = Vector3(16.861, 10.590, -17.020)
+rotation = Vector3(0, -1.7538, 0)
+scale = Vector3(1.456, 1.456, 1.456)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory195" type="Marker3D" parent="Jungle"]
+position = Vector3(16.511, 10.719, -16.670)
+rotation = Vector3(0, 2.7257, 0)
+scale = Vector3(0.679, 0.679, 0.679)
+metadata/model = "Fern"
+
+[node name="Canopy196" type="Marker3D" parent="Jungle"]
+position = Vector3(15.847, 9.374, -13.192)
+rotation = Vector3(0, 0.1649, 0)
+scale = Vector3(0.954, 0.954, 0.954)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory196" type="Marker3D" parent="Jungle"]
+position = Vector3(15.497, 9.253, -12.842)
+rotation = Vector3(0, 2.9108, 0)
+scale = Vector3(0.982, 0.982, 0.982)
+metadata/model = "Plant_2"
+
+[node name="Canopy197" type="Marker3D" parent="Jungle"]
+position = Vector3(15.155, 8.787, -11.044)
+rotation = Vector3(0, -1.6289, 0)
+scale = Vector3(0.872, 0.872, 0.872)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory197" type="Marker3D" parent="Jungle"]
+position = Vector3(14.805, 8.576, -10.694)
+rotation = Vector3(0, 2.4169, 0)
+scale = Vector3(0.937, 0.937, 0.937)
+metadata/model = "Plant_4"
+
+[node name="Canopy198" type="Marker3D" parent="Jungle"]
+position = Vector3(16.313, 5.809, -7.455)
+rotation = Vector3(0, 2.8458, 0)
+scale = Vector3(1.157, 1.157, 1.157)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory198" type="Marker3D" parent="Jungle"]
+position = Vector3(15.963, 5.740, -7.105)
+rotation = Vector3(0, -2.1421, 0)
+scale = Vector3(1.109, 1.109, 1.109)
+metadata/model = "Bush_1"
+
+[node name="Canopy199" type="Marker3D" parent="Jungle"]
+position = Vector3(15.473, 4.919, -5.817)
+rotation = Vector3(0, 2.6984, 0)
+scale = Vector3(1.389, 1.389, 1.389)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory199" type="Marker3D" parent="Jungle"]
+position = Vector3(15.123, 4.750, -5.467)
+rotation = Vector3(0, 2.6392, 0)
+scale = Vector3(1.122, 1.122, 1.122)
+metadata/model = "Bush_1"
+
+[node name="Canopy200" type="Marker3D" parent="Jungle"]
+position = Vector3(15.655, 6.497, -2.889)
+rotation = Vector3(0, -1.3004, 0)
+scale = Vector3(1.147, 1.147, 1.147)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Canopy201" type="Marker3D" parent="Jungle"]
+position = Vector3(15.902, 8.525, 1.757)
+rotation = Vector3(0, 1.7788, 0)
+scale = Vector3(1.405, 1.405, 1.405)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Canopy202" type="Marker3D" parent="Jungle"]
+position = Vector3(16.841, 9.201, 4.388)
+rotation = Vector3(0, 1.0038, 0)
+scale = Vector3(1.463, 1.463, 1.463)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Canopy203" type="Marker3D" parent="Jungle"]
+position = Vector3(15.940, 7.540, 6.326)
+rotation = Vector3(0, -0.3963, 0)
+scale = Vector3(0.977, 0.977, 0.977)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory203" type="Marker3D" parent="Jungle"]
+position = Vector3(15.590, 7.499, 6.676)
+rotation = Vector3(0, -0.8451, 0)
+scale = Vector3(0.796, 0.796, 0.796)
+metadata/model = "Bush_1"
+
+[node name="Canopy204" type="Marker3D" parent="Jungle"]
+position = Vector3(15.569, 4.469, 9.425)
+rotation = Vector3(0, -0.5758, 0)
+scale = Vector3(1.129, 1.129, 1.129)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory204" type="Marker3D" parent="Jungle"]
+position = Vector3(15.219, 4.266, 9.775)
+rotation = Vector3(0, -2.2719, 0)
+scale = Vector3(0.786, 0.786, 0.786)
+metadata/model = "JungleGrass"
+
+[node name="Canopy205" type="Marker3D" parent="Jungle"]
+position = Vector3(16.649, 3.167, 12.384)
+rotation = Vector3(0, 2.5450, 0)
+scale = Vector3(1.229, 1.229, 1.229)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory205" type="Marker3D" parent="Jungle"]
+position = Vector3(16.299, 3.224, 12.734)
+rotation = Vector3(0, -0.4426, 0)
+scale = Vector3(1.002, 1.002, 1.002)
+metadata/model = "Fern"
+
+[node name="Canopy206" type="Marker3D" parent="Jungle"]
+position = Vector3(15.996, 5.116, 16.873)
+rotation = Vector3(0, 2.7172, 0)
+scale = Vector3(0.954, 0.954, 0.954)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory206" type="Marker3D" parent="Jungle"]
+position = Vector3(15.646, 5.452, 17.223)
+rotation = Vector3(0, 1.5760, 0)
+scale = Vector3(1.008, 1.008, 1.008)
+metadata/model = "Bush_1"
+
+[node name="Canopy207" type="Marker3D" parent="Jungle"]
+position = Vector3(16.216, 4.764, 18.839)
+rotation = Vector3(0, -1.2833, 0)
+scale = Vector3(1.362, 1.362, 1.362)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory207" type="Marker3D" parent="Jungle"]
+position = Vector3(15.866, 4.797, 19.189)
+rotation = Vector3(0, 0.2648, 0)
+scale = Vector3(0.855, 0.855, 0.855)
+metadata/model = "JungleGrass"
+
+[node name="Canopy208" type="Marker3D" parent="Jungle"]
+position = Vector3(19.794, 13.189, -25.230)
+rotation = Vector3(0, -2.9689, 0)
+scale = Vector3(0.974, 0.974, 0.974)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory208" type="Marker3D" parent="Jungle"]
+position = Vector3(19.444, 13.110, -24.880)
+rotation = Vector3(0, -0.0828, 0)
+scale = Vector3(0.882, 0.882, 0.882)
+metadata/model = "Plant_2"
+
+[node name="Canopy209" type="Marker3D" parent="Jungle"]
+position = Vector3(19.742, 13.729, -22.288)
+rotation = Vector3(0, -1.1165, 0)
+scale = Vector3(1.029, 1.029, 1.029)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory209" type="Marker3D" parent="Jungle"]
+position = Vector3(19.392, 13.338, -21.938)
+rotation = Vector3(0, -2.2078, 0)
+scale = Vector3(0.894, 0.894, 0.894)
+metadata/model = "JungleGrass"
+
+[node name="Canopy210" type="Marker3D" parent="Jungle"]
+position = Vector3(19.216, 11.868, -20.467)
+rotation = Vector3(0, 2.9144, 0)
+scale = Vector3(1.114, 1.114, 1.114)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory210" type="Marker3D" parent="Jungle"]
+position = Vector3(18.866, 11.261, -20.117)
+rotation = Vector3(0, -2.0863, 0)
+scale = Vector3(0.827, 0.827, 0.827)
+metadata/model = "Fern"
+
+[node name="Canopy211" type="Marker3D" parent="Jungle"]
+position = Vector3(18.774, 10.036, -17.520)
+rotation = Vector3(0, -2.4323, 0)
+scale = Vector3(1.469, 1.469, 1.469)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Understory211" type="Marker3D" parent="Jungle"]
+position = Vector3(18.424, 10.223, -17.170)
+rotation = Vector3(0, -2.9170, 0)
+scale = Vector3(0.99, 0.99, 0.99)
+metadata/model = "Fern"
+
+[node name="Canopy212" type="Marker3D" parent="Jungle"]
+position = Vector3(18.756, 9.417, -14.892)
+rotation = Vector3(0, 0.7814, 0)
+scale = Vector3(1.227, 1.227, 1.227)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory212" type="Marker3D" parent="Jungle"]
+position = Vector3(18.406, 9.312, -14.542)
+rotation = Vector3(0, -0.2371, 0)
+scale = Vector3(1.001, 1.001, 1.001)
+metadata/model = "JungleGrass"
+
+[node name="Canopy213" type="Marker3D" parent="Jungle"]
+position = Vector3(19.492, 5.879, -10.804)
+rotation = Vector3(0, 2.2974, 0)
+scale = Vector3(1.43, 1.43, 1.43)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Canopy214" type="Marker3D" parent="Jungle"]
+position = Vector3(18.583, 5.456, -7.292)
+rotation = Vector3(0, -0.2554, 0)
+scale = Vector3(1.295, 1.295, 1.295)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory214" type="Marker3D" parent="Jungle"]
+position = Vector3(18.233, 5.325, -6.942)
+rotation = Vector3(0, 2.0446, 0)
+scale = Vector3(0.872, 0.872, 0.872)
+metadata/model = "Fern"
+
+[node name="Canopy215" type="Marker3D" parent="Jungle"]
+position = Vector3(18.528, 4.679, -5.359)
+rotation = Vector3(0, -2.6001, 0)
+scale = Vector3(1.392, 1.392, 1.392)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory215" type="Marker3D" parent="Jungle"]
+position = Vector3(18.178, 4.492, -5.009)
+rotation = Vector3(0, -1.9559, 0)
+scale = Vector3(0.693, 0.693, 0.693)
+metadata/model = "Plant_4"
+
+[node name="Canopy216" type="Marker3D" parent="Jungle"]
+position = Vector3(19.447, 9.456, -1.358)
+rotation = Vector3(0, -0.3306, 0)
+scale = Vector3(1.471, 1.471, 1.471)
+metadata/model = "PalmTree_1"
+metadata/collision = "trunk"
+
+[node name="Canopy217" type="Marker3D" parent="Jungle"]
+position = Vector3(18.523, 10.024, 1.104)
+rotation = Vector3(0, 1.2774, 0)
+scale = Vector3(0.894, 0.894, 0.894)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory217" type="Marker3D" parent="Jungle"]
+position = Vector3(18.173, 9.834, 1.454)
+rotation = Vector3(0, -1.9234, 0)
+scale = Vector3(1.158, 1.158, 1.158)
+metadata/model = "Fern"
+
+[node name="Canopy218" type="Marker3D" parent="Jungle"]
+position = Vector3(19.110, 8.899, 4.653)
+rotation = Vector3(0, -2.5442, 0)
+scale = Vector3(1.106, 1.106, 1.106)
+metadata/model = "Willow_2"
+metadata/collision = "trunk"
+
+[node name="Understory218" type="Marker3D" parent="Jungle"]
+position = Vector3(18.760, 7.055, 5.003)
+rotation = Vector3(0, -1.9077, 0)
+scale = Vector3(0.975, 0.975, 0.975)
+metadata/model = "Plant_4"
+
+[node name="Canopy219" type="Marker3D" parent="Jungle"]
+position = Vector3(18.620, 6.128, 7.794)
+rotation = Vector3(0, -3.1277, 0)
+scale = Vector3(0.946, 0.946, 0.946)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory219" type="Marker3D" parent="Jungle"]
+position = Vector3(18.270, 5.689, 8.144)
+rotation = Vector3(0, 0.0014, 0)
+scale = Vector3(1.189, 1.189, 1.189)
+metadata/model = "Plant_4"
+
+[node name="Canopy220" type="Marker3D" parent="Jungle"]
+position = Vector3(19.714, 2.641, 10.805)
+rotation = Vector3(0, -2.2862, 0)
+scale = Vector3(1.212, 1.212, 1.212)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory220" type="Marker3D" parent="Jungle"]
+position = Vector3(19.364, 2.619, 11.155)
+rotation = Vector3(0, -1.5294, 0)
+scale = Vector3(0.695, 0.695, 0.695)
+metadata/model = "Plant_4"
+
+[node name="Canopy221" type="Marker3D" parent="Jungle"]
+position = Vector3(19.272, 2.458, 13.784)
+rotation = Vector3(0, 1.5794, 0)
+scale = Vector3(1.279, 1.279, 1.279)
+metadata/model = "PalmTree_3"
+metadata/collision = "trunk"
+
+[node name="Understory221" type="Marker3D" parent="Jungle"]
+position = Vector3(18.922, 2.552, 14.134)
+rotation = Vector3(0, 1.2861, 0)
+scale = Vector3(0.946, 0.946, 0.946)
+metadata/model = "Plant_4"
+
+[node name="Canopy222" type="Marker3D" parent="Jungle"]
+position = Vector3(18.751, 3.390, 15.401)
+rotation = Vector3(0, 2.9143, 0)
+scale = Vector3(1.174, 1.174, 1.174)
+metadata/model = "CommonTree_4"
+metadata/collision = "trunk"
+
+[node name="Understory222" type="Marker3D" parent="Jungle"]
+position = Vector3(18.401, 3.740, 15.751)
+rotation = Vector3(0, -0.2360, 0)
+scale = Vector3(1.098, 1.098, 1.098)
+metadata/model = "Fern"
+
+[node name="Canopy223" type="Marker3D" parent="Jungle"]
+position = Vector3(19.895, 5.683, 19.452)
+rotation = Vector3(0, -2.1869, 0)
+scale = Vector3(1.182, 1.182, 1.182)
+metadata/model = "CommonTree_2"
+metadata/collision = "trunk"
+
+[node name="Understory223" type="Marker3D" parent="Jungle"]
+position = Vector3(19.545, 5.542, 19.802)
+rotation = Vector3(0, 1.2720, 0)
+scale = Vector3(0.993, 0.993, 0.993)
+metadata/model = "Plant_2"
+
+[node name="WaterLeaves0" type="Marker3D" parent="Jungle"]
+position = Vector3(-3.600, 2.311, -6.100)
+rotation = Vector3(0, 0.0000, 0)
+scale = Vector3(0.92, 0.92, 0.92)
+metadata/model = "Lilypad"
+
+[node name="WaterLeaves1" type="Marker3D" parent="Jungle"]
+position = Vector3(3.500, 2.311, -6.700)
+rotation = Vector3(0, 0.6400, 0)
+scale = Vector3(0.92, 0.92, 0.92)
+metadata/model = "Lilypad"
+
+[node name="WaterLeaves2" type="Marker3D" parent="Jungle"]
+position = Vector3(3.900, 2.311, -8.900)
+rotation = Vector3(0, 1.2800, 0)
+scale = Vector3(0.92, 0.92, 0.92)
+metadata/model = "Lilypad"
+
+[node name="WaterLeaves3" type="Marker3D" parent="Jungle"]
+position = Vector3(-3.700, 2.311, -9.550)
+rotation = Vector3(0, 1.9200, 0)
+scale = Vector3(0.92, 0.92, 0.92)
+metadata/model = "Lilypad"
+
+[node name="WaterLeaves4" type="Marker3D" parent="Jungle"]
+position = Vector3(3.280, 2.311, -10.150)
+rotation = Vector3(0, 2.5600, 0)
+scale = Vector3(0.92, 0.92, 0.92)
+metadata/model = "Lilypad"
+
+[node name="WaterLeaves5" type="Marker3D" parent="Jungle"]
+position = Vector3(-3.000, 2.311, -7.850)
+rotation = Vector3(0, 3.2000, 0)
+scale = Vector3(0.92, 0.92, 0.92)
+metadata/model = "Lilypad"
+
+[node name="EdgeFern0" type="Marker3D" parent="Jungle"]
+position = Vector3(-4.000, -0.154, 8.500)
+rotation = Vector3(0, 0.0000, 0)
+scale = Vector3(1.09, 1.09, 1.09)
+metadata/model = "Fern"
+
+[node name="EdgeFern1" type="Marker3D" parent="Jungle"]
+position = Vector3(4.600, -0.214, 6.900)
+rotation = Vector3(0, 0.8000, 0)
+scale = Vector3(1.09, 1.09, 1.09)
+metadata/model = "Fern"
+
+[node name="EdgeFern2" type="Marker3D" parent="Jungle"]
+position = Vector3(-4.000, 2.895, 3.600)
+rotation = Vector3(0, 1.6000, 0)
+scale = Vector3(1.09, 1.09, 1.09)
+metadata/model = "Fern"
+
+[node name="EdgeFern3" type="Marker3D" parent="Jungle"]
+position = Vector3(3.650, 2.397, 0.100)
+rotation = Vector3(0, 2.4000, 0)
+scale = Vector3(1.09, 1.09, 1.09)
+metadata/model = "Fern"
+
+[node name="EdgeFern4" type="Marker3D" parent="Jungle"]
+position = Vector3(-3.700, 2.434, -3.400)
+rotation = Vector3(0, 3.2000, 0)
+scale = Vector3(1.09, 1.09, 1.09)
+metadata/model = "Fern"
+
+[node name="EdgeFern5" type="Marker3D" parent="Jungle"]
+position = Vector3(3.700, 2.501, -11.850)
+rotation = Vector3(0, 4.0000, 0)
+scale = Vector3(1.09, 1.09, 1.09)
+metadata/model = "Fern"
+
+[node name="EdgeFern6" type="Marker3D" parent="Jungle"]
+position = Vector3(-3.650, 2.403, -14.900)
+rotation = Vector3(0, 4.8000, 0)
+scale = Vector3(1.09, 1.09, 1.09)
+metadata/model = "Fern"
+
+[node name="CourseModules" type="Node3D" parent="."]
+
+[node name="Scree" type="Node3D" parent="CourseModules"]
+
+[node name="Layout0" type="Node3D" parent="CourseModules/Scree"]
+
+[node name="Rock0" type="Marker3D" parent="CourseModules/Scree/Layout0"]
+position = Vector3(-4.200, 0.214, 7.600)
+rotation = Vector3(0, 0.0000, 0)
+scale = Vector3(0.57, 0.57, 0.57)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Rock1" type="Marker3D" parent="CourseModules/Scree/Layout0"]
+position = Vector3(4.000, 2.382, -1.100)
+rotation = Vector3(0, 1.0000, 0)
+scale = Vector3(0.57, 0.57, 0.57)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Layout1" type="Node3D" parent="CourseModules/Scree"]
+
+[node name="Rock0" type="Marker3D" parent="CourseModules/Scree/Layout1"]
+position = Vector3(4.150, -0.143, 8.400)
+rotation = Vector3(0, 1.0000, 0)
+scale = Vector3(0.57, 0.57, 0.57)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Rock1" type="Marker3D" parent="CourseModules/Scree/Layout1"]
+position = Vector3(-4.100, 2.536, -1.800)
+rotation = Vector3(0, 2.0000, 0)
+scale = Vector3(0.57, 0.57, 0.57)
+metadata/model = "Rock_Moss_4"
+metadata/collision = "solid"
+
+[node name="Supplies" type="Node3D" parent="."]
+
+[node name="Slope" type="Node3D" parent="Supplies"]
+
+[node name="Bank" type="Node3D" parent="Supplies"]
+
+[node name="Layout0" type="Node3D" parent="Supplies/Slope"]
+
+[node name="RockA" type="Marker3D" parent="Supplies/Slope/Layout0"]
+position = Vector3(-0.450, 0.447, 7.210)
+rotation = Vector3(0, 0.12, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="RockB" type="Marker3D" parent="Supplies/Slope/Layout0"]
+position = Vector3(1.550, 0.506, 7.600)
+rotation = Vector3(0, 0.38, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="RockC" type="Marker3D" parent="Supplies/Slope/Layout0"]
+position = Vector3(-1.850, 0.353, 9.880)
+rotation = Vector3(0, -0.16, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="RockD" type="Marker3D" parent="Supplies/Slope/Layout0"]
+position = Vector3(2.900, 0.392, 6.270)
+rotation = Vector3(0, 0.18, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="RockE" type="Marker3D" parent="Supplies/Slope/Layout0"]
+position = Vector3(-3.550, 0.368, 8.420)
+rotation = Vector3(0, 0.47, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="Timber" type="Marker3D" parent="Supplies/Slope/Layout0"]
+position = Vector3(2.500, 0.427, 9.200)
+rotation = Vector3(0, 1.31, 0)
+metadata/kind = "log"
+metadata/dimensions = Vector3(0.58, 0.58, 3.18)
+metadata/mass = 23.0
+metadata/material = SubResource("log_surface")
+metadata/shape = SubResource("log_shape")
+metadata/water_displacement = 170.0
+metadata/shape_rotation = Vector3(1.570796, 0, 0)
+
+[node name="Layout1" type="Node3D" parent="Supplies/Slope"]
+
+[node name="RockA" type="Marker3D" parent="Supplies/Slope/Layout1"]
+position = Vector3(-0.320, 0.457, 7.210)
+rotation = Vector3(0, 0.12, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="RockB" type="Marker3D" parent="Supplies/Slope/Layout1"]
+position = Vector3(1.680, 0.501, 7.600)
+rotation = Vector3(0, 0.38, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="RockC" type="Marker3D" parent="Supplies/Slope/Layout1"]
+position = Vector3(-1.720, 0.360, 9.880)
+rotation = Vector3(0, -0.16, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="RockD" type="Marker3D" parent="Supplies/Slope/Layout1"]
+position = Vector3(3.030, 0.386, 6.270)
+rotation = Vector3(0, 0.18, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="RockE" type="Marker3D" parent="Supplies/Slope/Layout1"]
+position = Vector3(-3.420, 0.363, 8.420)
+rotation = Vector3(0, 0.47, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="Timber" type="Marker3D" parent="Supplies/Slope/Layout1"]
+position = Vector3(2.630, 0.423, 9.200)
+rotation = Vector3(0, 1.31, 0)
+metadata/kind = "log"
+metadata/dimensions = Vector3(0.58, 0.58, 3.18)
+metadata/mass = 23.0
+metadata/material = SubResource("log_surface")
+metadata/shape = SubResource("log_shape")
+metadata/water_displacement = 170.0
+metadata/shape_rotation = Vector3(1.570796, 0, 0)
+
+[node name="Layout0" type="Node3D" parent="Supplies/Bank"]
+
+[node name="BoardA" type="Marker3D" parent="Supplies/Bank/Layout0"]
+position = Vector3(-3.150, 2.634, 0.150)
+rotation = Vector3(0, 0.047, 0)
+metadata/kind = "plank"
+metadata/dimensions = Vector3(0.85, 0.22, 7.55)
+metadata/mass = 30.0
+metadata/material = SubResource("plank_surface")
+metadata/shape = SubResource("plank_shape")
+metadata/water_displacement = 365.0
+metadata/model = "jungle_plank"
+
+[node name="BoardB" type="Marker3D" parent="Supplies/Bank/Layout0"]
+position = Vector3(-1.900, 2.427, 0.050)
+rotation = Vector3(0, -0.045, 0)
+metadata/kind = "plank"
+metadata/dimensions = Vector3(0.85, 0.22, 7.55)
+metadata/mass = 30.0
+metadata/material = SubResource("plank_surface")
+metadata/shape = SubResource("plank_shape")
+metadata/water_displacement = 365.0
+metadata/model = "jungle_plank"
+
+[node name="Timber" type="Marker3D" parent="Supplies/Bank/Layout0"]
+position = Vector3(3.180, 2.865, 0.100)
+rotation = Vector3(0, -0.14, 0)
+metadata/kind = "log"
+metadata/dimensions = Vector3(0.58, 0.58, 3.18)
+metadata/mass = 23.0
+metadata/material = SubResource("log_surface")
+metadata/shape = SubResource("log_shape")
+metadata/water_displacement = 170.0
+metadata/shape_rotation = Vector3(1.570796, 0, 0)
+
+[node name="Rock" type="Marker3D" parent="Supplies/Bank/Layout0"]
+position = Vector3(2.250, 2.971, 2.250)
+rotation = Vector3(0, 0.31, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[node name="Layout1" type="Node3D" parent="Supplies/Bank"]
+
+[node name="BoardA" type="Marker3D" parent="Supplies/Bank/Layout1"]
+position = Vector3(-3.020, 2.608, 0.150)
+rotation = Vector3(0, 0.047, 0)
+metadata/kind = "plank"
+metadata/dimensions = Vector3(0.85, 0.22, 7.55)
+metadata/mass = 30.0
+metadata/material = SubResource("plank_surface")
+metadata/shape = SubResource("plank_shape")
+metadata/water_displacement = 365.0
+metadata/model = "jungle_plank"
+
+[node name="BoardB" type="Marker3D" parent="Supplies/Bank/Layout1"]
+position = Vector3(-1.770, 2.451, 0.050)
+rotation = Vector3(0, -0.045, 0)
+metadata/kind = "plank"
+metadata/dimensions = Vector3(0.85, 0.22, 7.55)
+metadata/mass = 30.0
+metadata/material = SubResource("plank_surface")
+metadata/shape = SubResource("plank_shape")
+metadata/water_displacement = 365.0
+metadata/model = "jungle_plank"
+
+[node name="Timber" type="Marker3D" parent="Supplies/Bank/Layout1"]
+position = Vector3(3.310, 2.860, 0.100)
+rotation = Vector3(0, -0.14, 0)
+metadata/kind = "log"
+metadata/dimensions = Vector3(0.58, 0.58, 3.18)
+metadata/mass = 23.0
+metadata/material = SubResource("log_surface")
+metadata/shape = SubResource("log_shape")
+metadata/water_displacement = 170.0
+metadata/shape_rotation = Vector3(1.570796, 0, 0)
+
+[node name="Rock" type="Marker3D" parent="Supplies/Bank/Layout1"]
+position = Vector3(2.380, 2.965, 2.250)
+rotation = Vector3(0, 0.31, 0)
+metadata/kind = "stone"
+metadata/dimensions = Vector3(1.18, 0.73, 1.28)
+metadata/mass = 34.0
+metadata/material = SubResource("stone_surface")
+metadata/shape = SubResource("stone_shape")
+
+[editable path="Landscape"]

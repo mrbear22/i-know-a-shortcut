@@ -15,4 +15,4 @@ if errorlevel 1 exit /b 1
 if defined REVISION >".godot\launch-revision.txt" echo %REVISION%
 
 :launch
-start "" "tools\godot\Godot_v4.7.2-stable_win64.exe" --path .
+start "" "tools\godot\Godot_v4.7.2-stable_win64.exe" --path . -- %*
