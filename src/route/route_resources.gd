@@ -94,7 +94,9 @@ func recover_course(floor_y: float, held: Dictionary) -> void:
 			body.angular_velocity = Vector3.ZERO
 
 func load_equipment(origin: Transform3D, loadout: Dictionary) -> void:
-	var slot := 0
+	var bodies: Array[RigidBody3D] = []
+	var sizes: Array = []
+	var flat: Array = []
 	for id in loadout:
 		var def := Content.definition("item", id)
 		if def.is_empty() or not ItemDB.is_gear(id) or def.get("use", "") == "vehicle":
@@ -119,17 +121,24 @@ func load_equipment(origin: Transform3D, loadout: Dictionary) -> void:
 			collision.shape = shape
 			body.add_child(collision)
 			add_child(body)
-			var position: Vector3 = Vector3(
-				(slot % 4) * 0.88,
-				shape.size.y * 0.5 + 0.025 + floori(slot / 12.0) * 0.45,
-				(floori(slot / 4.0) % 3) * 0.72
-			)
-			body.global_transform = Transform3D(origin.basis, origin * position)
-			_equipment_spawns[key] = body.global_transform
 			body.freeze = true
 			active[key] = body
 			equipment[key] = id
-			slot += 1
+			bodies.append(body)
+			sizes.append(shape.size)
+			flat.append(RouteWeapons.mode_for(id) in [RouteWeapons.Mode.AIM, RouteWeapons.Mode.SWING])
+	if bodies.is_empty():
+		return
+	# The stall stands where the old pile was, centred on that area.
+	var rack := GearRack.new()
+	add_child(rack)
+	rack.global_transform = Transform3D(origin.basis, origin * Vector3(1.32, 0.0, 0.72))
+	var poses: Array = rack.arrange(sizes, flat)
+	for index in bodies.size():
+		var body: RigidBody3D = bodies[index]
+		body.global_transform = rack.global_transform * (poses[index] as Transform3D)
+		var key: String = active.find_key(body)
+		_equipment_spawns[key] = body.global_transform
 
 func item_name(id: String) -> String:
 	if id.begins_with("jeep/"):

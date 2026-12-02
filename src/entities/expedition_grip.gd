@@ -162,7 +162,15 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 	var long := size.z > maxf(size.x, size.y) * 2.0
 	var yaw := PI * 0.5 if long else 0.0
 	var depth := size.x if long else size.z
-	var position := Vector3(0.0 if both else 0.27, 0.95 if both else 0.98, -0.29 - minf(depth * 0.5, 0.34))
+	# Held out past the round toy belly (about 0.45 m deep on the stoutest body), so the
+	# item stays visible and never sinks into the shirt.
+	var position := Vector3(0.0 if both else 0.27, 1.0 if both else 0.98, -0.47 - minf(depth * 0.5, 0.34))
+	var tall := size.y > maxf(size.x, size.z) * 2.0
+	if tall and not axial_tool(item):
+		# A tall item such as a folded tripod is carried lying across the forearms, so it
+		# neither crosses the face nor needs arms longer than a toy's.
+		return player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.FORWARD, PI * 0.5),
+			Vector3(0.0, 0.92, -0.50 - size.x * 0.5 - reach))
 	if axial_tool(item) and long:
 		var pitch := clampf(-rotation.x, -1.05, 1.45)
 		var lift := smoothstep(0.0, 1.35, pitch)
@@ -196,6 +204,14 @@ static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
 		radial = Vector3.DOWN
 	var axial_sign := -1.0 if local_right.z < -0.001 else 1.0
 	var surface: String = item.get_meta("grip_surface", "box")
+	if half.y > maxf(half.x, half.z) * 2.0 and not axial_tool(item):
+		# Carried lying across the arms: both hands under the bundle, shoulder width apart.
+		var along := signf(local_right.y) if absf(local_right.y) > 0.01 else 1.0
+		var under := grip_down.normalized()
+		for side in [1, -1]:
+			var off := Vector3(0.0, along * side * minf(half.y * 0.6, 0.24), 0.0) + Vector3(under.x * half.x, 0.0, under.z * half.z)
+			result[side] = [item.to_global(off), item.global_basis * under, 0.88]
+		return result
 	for side in ([1, -1] if both else [1]):
 		var off := Vector3.ZERO
 		var normal := Vector3.ZERO

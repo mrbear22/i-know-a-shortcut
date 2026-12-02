@@ -55,52 +55,70 @@ static func held_pose(player: Transform3D, item: RigidBody3D, height: float, loo
 	var item_kind := kind(item)
 	match mode_for(item_kind):
 		Mode.SWING:
-			return melee_pose(player, item, height, swing)
+			return melee_pose(player, item, height, swing, raise)
 		Mode.AIM:
 			return gun_pose(player, item, height, look, raise)
 		Mode.LOOK:
 			return binocular_pose(player, item, height, look, raise)
 	return ExpeditionGrip.carry_pose(player, item)
 
-static func melee_pose(player: Transform3D, item: RigidBody3D, height: float, swing: Vector2) -> Transform3D:
+## `raise` 0 carries the blade low beside the belly, edge down and tip forward; 1 is the
+## swing pose that follows the mouse while LMB is held.
+static func melee_pose(player: Transform3D, item: RigidBody3D, height: float, swing: Vector2, raise := 1.0) -> Transform3D:
 	var size := ExpeditionGrip.dimensions(item)
 	var spec: Dictionary = MELEE.get(kind(item), {"grip": 0.08})
+	var grip := Vector3(0.0, 0.0, size.z * 0.5 - float(spec["grip"]))
+	var body := player.basis.orthonormalized()
 	var shoulder := player * Vector3(0.20, height * 0.80, -0.04)
-	var aim := player.basis.orthonormalized() * Basis(Vector3.UP, swing.y) * Basis(Vector3.RIGHT, swing.x)
+	var aim := body * Basis(Vector3.UP, swing.y) * Basis(Vector3.RIGHT, swing.x)
 	# The forearm reaches out from the shoulder; the blade is cocked up from the forearm
 	# the way a wrist holds it, so a level arm still shows the edge forward and up.
 	var hand := shoulder + aim * Vector3(0.0, -0.16, -0.36)
 	var blade := aim * Basis(Vector3.RIGHT, 0.55)
-	var grip := Vector3(0.0, 0.0, size.z * 0.5 - float(spec["grip"]))
-	return Transform3D(blade, hand - blade * grip)
+	var swung := Transform3D(blade, hand - blade * grip)
+	if raise >= 0.999:
+		return swung
+	var low_blade := body * Basis(Vector3.UP, -0.10) * Basis(Vector3.RIGHT, -0.62)
+	var low_hand := player * Vector3(0.30, height * 0.50, -0.42)
+	var low := Transform3D(low_blade, low_hand - low_blade * grip)
+	return low.interpolate_with(swung, smoothstep(0.0, 1.0, raise))
 
 static func _look_basis(look: Vector2) -> Basis:
 	return Basis(Vector3.UP, look.x) * Basis(Vector3.RIGHT, look.y)
 
+## Guns are placed by their rear end (butt or grip heel, +Z in item space) so nothing
+## behind the hands can sink into the round toy belly or the big head.
 static func gun_pose(player: Transform3D, item: RigidBody3D, height: float, look: Vector2, raise: float) -> Transform3D:
 	var size := ExpeditionGrip.dimensions(item)
 	var pistol: bool = FIREARMS.get(kind(item), {}).get("pistol", false)
+	var rear := Vector3(0.0, 0.0, size.z * 0.5)
 	var body := player.basis.orthonormalized()
-	var low: Transform3D
+	var low_basis: Basis
+	var low_rear: Vector3
 	if pistol:
-		low = Transform3D(body * Basis(Vector3.RIGHT, -0.55), player * Vector3(0.14, height * 0.60, -0.40))
+		# Held out in front of the belly, muzzle down and slightly inward.
+		low_basis = body * Basis(Vector3.UP, 0.12) * Basis(Vector3.RIGHT, -0.52)
+		low_rear = player * Vector3(0.16, height * 0.56, -0.47)
 	else:
-		# Across the chest, muzzle forward-left and down, clear of the torso.
-		low = Transform3D(body * Basis(Vector3.UP, 0.35) * Basis(Vector3.RIGHT, -0.32), player * Vector3(0.02, height * 0.64, -0.52))
+		# Low ready: butt beside the right of the chest, muzzle forward-left and down.
+		low_basis = body * Basis(Vector3.UP, 0.26) * Basis(Vector3.RIGHT, -0.22)
+		low_rear = player * Vector3(0.31, height * 0.60, -0.13)
+	var low := Transform3D(low_basis, low_rear - low_basis * rear)
 	var aim := _look_basis(look)
 	var eye := player.origin + Vector3.UP * height
-	var sight := Vector3(0.0, size.y * 0.32, size.z * (0.30 if pistol else 0.16))
-	# A long gun's butt rests just in front of the face rather than inside the big toy head.
-	var target := eye + aim * Vector3(0.0, -0.035, -(0.44 if pistol else 0.40))
-	var aimed := Transform3D(aim, target - aim * sight)
+	# Raised: the butt touches the cheek just in front of the face; a pistol is held at arm's length.
+	var aim_rear := eye + aim * (Vector3(0.0, -0.11, -0.44) if pistol else Vector3(0.05, -0.09, -0.27))
+	var aimed := Transform3D(aim, aim_rear - aim * rear)
 	return low.interpolate_with(aimed, smoothstep(0.0, 1.0, raise))
 
 static func binocular_pose(player: Transform3D, item: RigidBody3D, height: float, look: Vector2, raise: float) -> Transform3D:
 	var body := player.basis.orthonormalized()
-	var low := Transform3D(body * Basis(Vector3.RIGHT, -0.35), player * Vector3(0.0, height * 0.66, -0.30))
+	# Low in front of the belly, then up to just in front of the face: the big toy head
+	# reaches about 0.25 m forward of the eye point.
+	var low := Transform3D(body * Basis(Vector3.RIGHT, -0.35), player * Vector3(0.0, height * 0.64, -0.56))
 	var aim := _look_basis(look)
 	var eye := player.origin + Vector3.UP * height
-	var raised := Transform3D(aim, eye + aim * Vector3(0.0, -0.012, -0.10 - ExpeditionGrip.dimensions(item).z * 0.5))
+	var raised := Transform3D(aim, eye + aim * Vector3(0.0, -0.03, -0.28 - ExpeditionGrip.dimensions(item).z * 0.5))
 	return low.interpolate_with(raised, smoothstep(0.0, 1.0, raise))
 
 ## Palm contacts in world space, in the format PlayerModel.pose_grip expects.
@@ -120,12 +138,14 @@ static func contacts(item: RigidBody3D) -> Dictionary:
 				result[-1] = [item.to_global(support - Vector3.RIGHT * radius), basis * Vector3.LEFT, 0.95]
 		Mode.AIM:
 			var pistol: bool = FIREARMS[item_kind].get("pistol", false)
+			# Grips are measured in metres from the rear end, so they stay on the handle
+			# and the fore-end whatever the gun's length.
 			if pistol:
-				result[1] = [item.to_global(Vector3(0.025, -half.y * 0.55, half.z * 0.55)), basis * Vector3.RIGHT, 0.9]
-				result[-1] = [item.to_global(Vector3(-0.03, -half.y * 0.70, half.z * 0.42)), basis * Vector3(-0.6, -0.8, 0.0).normalized(), 0.75]
+				result[1] = [item.to_global(Vector3(0.02, -half.y * 0.42, half.z - 0.07)), basis * Vector3.RIGHT, 0.92]
+				result[-1] = [item.to_global(Vector3(-0.025, -half.y * 0.70, half.z - 0.05)), basis * Vector3(-0.6, -0.8, 0.0).normalized(), 0.82]
 			else:
-				result[1] = [item.to_global(Vector3(0.03, -half.y * 0.40, half.z * 0.42)), basis * Vector3.RIGHT, 0.9]
-				result[-1] = [item.to_global(Vector3(-0.02, -half.y * 0.55, -half.z * 0.22)), basis * Vector3(-0.4, -0.9, 0.0).normalized(), 0.8]
+				result[1] = [item.to_global(Vector3(0.025, -half.y * 0.30, half.z - minf(0.25, half.z * 0.45))), basis * Vector3.RIGHT, 0.92]
+				result[-1] = [item.to_global(Vector3(-0.02, -half.y * 0.45, half.z - minf(0.55, half.z * 1.05))), basis * Vector3(-0.4, -0.9, 0.0).normalized(), 0.86]
 		Mode.LOOK:
 			result[1] = [item.to_global(Vector3(half.x, 0.0, half.z * 0.2)), basis * Vector3.RIGHT, 0.7]
 			result[-1] = [item.to_global(Vector3(-half.x, 0.0, half.z * 0.2)), basis * Vector3.LEFT, 0.7]

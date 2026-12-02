@@ -505,7 +505,7 @@ func _update_aim(delta: float) -> void:
 	_aim_mode = _local_aim_mode()
 	if _aim_mode != RouteWeapons.Mode.SWING:
 		_swing = _swing.lerp(RouteWeapons.SWING_REST, 1.0 - exp(-delta * 9.0))
-	var raising := _aim_mode in [RouteWeapons.Mode.AIM, RouteWeapons.Mode.LOOK]
+	var raising := _aim_mode in [RouteWeapons.Mode.AIM, RouteWeapons.Mode.LOOK, RouteWeapons.Mode.SWING]
 	_raise = move_toward(_raise, 1.0 if raising else 0.0, delta / RouteWeapons.RAISE_TIME)
 
 ## Host: the pose of a held weapon or binoculars from that player's latest input.
@@ -514,7 +514,7 @@ func _weapon_pose(peer: int, body: CharacterBody3D, item: RigidBody3D, delta: fl
 	var mode: int = int(input[8]) if input.size() > 8 else 0
 	var look := Vector2(float(input[1]) if input.size() > 1 else body.rotation.y, float(input[9]) if input.size() > 9 else 0.0)
 	var swing: Vector2 = input[10] if input.size() > 10 else RouteWeapons.SWING_REST
-	var raise := move_toward(float(_raises.get(peer, 0.0)), 1.0 if mode in [RouteWeapons.Mode.AIM, RouteWeapons.Mode.LOOK] else 0.0, delta / RouteWeapons.RAISE_TIME)
+	var raise := move_toward(float(_raises.get(peer, 0.0)), 1.0 if mode in [RouteWeapons.Mode.AIM, RouteWeapons.Mode.LOOK, RouteWeapons.Mode.SWING] else 0.0, delta / RouteWeapons.RAISE_TIME)
 	_raises[peer] = raise
 	return RouteWeapons.held_pose(body.global_transform, item, _eye_height(peer), look, swing, raise)
 
@@ -1146,6 +1146,30 @@ func _sync_pocket_visibility() -> void:
 			resources.active[id].hide()
 	_hidden_pocket_items = hidden
 
+## Item kinds a player has stowed in the inventory slots they are not holding.
+func _stowed_kinds(peer: int) -> Array:
+	var kinds: Array = []
+	var slots: Array = _pockets.get(peer, [])
+	var active := int(_active_slots.get(peer, 0))
+	for index in slots.size():
+		var id: String = slots[index]
+		if index == active or id.is_empty() or id.begins_with(RouteRescue.PREFIX):
+			continue
+		var item := _held_item(id)
+		if item:
+			kinds.append(RouteWeapons.kind(item))
+	return kinds
+
+## Item kinds in the three slots, the active one being whatever is in the hands.
+func _inventory_kinds(peer: int) -> PackedStringArray:
+	var kinds := PackedStringArray(["", "", ""])
+	var slots: Array = _pockets.get(peer, ["", "", ""])
+	for index in kinds.size():
+		var id: String = held.get(peer, "") if index == int(_active_slots.get(peer, 0)) else slots[index]
+		var item := _held_item(id) if not id.is_empty() and not id.begins_with(RouteRescue.PREFIX) else null
+		kinds[index] = RouteWeapons.kind(item) if item else ""
+	return kinds
+
 func _inventory_names(peer: int) -> PackedStringArray:
 	var labels := PackedStringArray(["","",""])
 	var slots: Array = _pockets.get(peer,["","",""])
@@ -1174,9 +1198,18 @@ func _place_free(peer: int, item: RigidBody3D, aimed: Variant) -> void:
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var mask: int = CARRY_COLLISION_MASK if building else 31 | WALKER_LAYER
 	var query: PhysicsShapeQueryParameters3D = ExpeditionGrip.shape_query(mask, [item.get_rid()])
+	var settle: bool = building
+	if not building and not RouteWeapons.can_rotate(item, held[peer]):
+		# Weapons and gear are held against the body, so their hand pose always overlaps
+		# the holder. They are set down crosswise just in front of the feet instead.
+		target = _set_down_pose(_peers[peer], item)
+		settle = true
+		if not ExpeditionGrip.fits(space, shapes, query, target):
+			_drop(peer)
+			return
 	if not ExpeditionGrip.fits(space, shapes, query, target):
 		return
-	if building:
+	if settle:
 		var distance: float = 1.08
 		var support: float = ExpeditionGrip.sweep(space, shapes, query, target, Vector3.DOWN * distance)
 		if support < 1.0:
@@ -1184,6 +1217,17 @@ func _place_free(peer: int, item: RigidBody3D, aimed: Variant) -> void:
 	item.global_transform = target
 	item.angular_velocity = Vector3.ZERO
 	_drop(peer)
+
+## Where a held weapon or piece of gear is laid down: lengthwise across the holder's path,
+## just past their toes, flat on its side, so it never starts inside the holder.
+func _set_down_pose(player: CharacterBody3D, item: RigidBody3D) -> Transform3D:
+	var size: Vector3 = ExpeditionGrip.dimensions(item)
+	var facing := Basis(Vector3.UP, player.rotation.y)
+	var flat := RouteWeapons.mode_for(RouteWeapons.kind(item)) != RouteWeapons.Mode.NONE
+	var basis := facing * Basis(Vector3.UP, PI * 0.5) * (Basis(Vector3.BACK, PI * 0.5) if flat else Basis.IDENTITY)
+	var height := size.x if flat else size.y
+	var ahead := 0.31 + 0.18 + (size.y if flat else size.x) * 0.5
+	return Transform3D(basis, player.global_position + facing * Vector3(0.0, 0.45 + height * 0.5, -ahead))
 
 func _drop(peer: int, impulse := Vector3.ZERO) -> void:
 	_prop_actions.erase(peer)
@@ -2714,10 +2758,12 @@ func _slap_grip(peer: int) -> Dictionary:
 	var swing: Array = _slaps[peer]
 	var t: float = swing[1]
 	var height := float(player.get_meta("eye_height", 1.45))
-	var contact := player.to_global(Vector3(0.0, height * 0.88, -height * 0.63))
+	var contact := player.to_global(Vector3(0.0, height * 0.78, -height * 0.63))
 	var other: CharacterBody3D = _peers.get(swing[0])
 	if other:
-		contact = other.position + Vector3.UP * (float(other.get_meta("eye_height", 1.45)) - 0.10)
+		# The cheek and jaw rather than the eyes: the arm stays near shoulder height,
+		# where the shirt sleeve can follow it.
+		contact = other.position + Vector3.UP * (float(other.get_meta("eye_height", 1.45)) - 0.24)
 		contact += player.global_basis.x * 0.08
 	return {1: [slap_palm(player.global_transform, height, t, contact), player.global_basis.x, 0.0]} if t < 0.51 else {}
 
@@ -2729,12 +2775,14 @@ static func slap_body_weight(t: float) -> float:
 ## The clip leaves the right shoulder behind the chest at the strike, so the arm would
 ## pass through the body. The shoulders turn forward into the hit and back after it.
 static func slap_shoulder_turn(t: float) -> float:
-	return 0.75 * smoothstep(0.12, 0.20, t) * (1.0 - smoothstep(0.32, 0.48, t))
+	return 0.45 * smoothstep(0.12, 0.20, t) * (1.0 - smoothstep(0.32, 0.48, t))
 
-## Palm path of a standing slap. The wind-up is unchanged; after the hit the hand
-## follows through and returns in front of the slapper's chest instead of through it.
+## Palm path of a standing slap. The wind-up draws the hand out to the side at chest
+## height (not up behind the head, which tore the sleeve), the strike sweeps round the
+## outside of the slapper's own face, and after the hit the hand returns in front of the chest.
 static func slap_palm(player: Transform3D, height: float, t: float, contact: Vector3) -> Vector3:
-	var windup := player * Vector3(height * 0.35, height * 0.87, 0.20)
+	var windup := player * Vector3(height * 0.42, height * 0.70, 0.04)
+	var sweep := player * Vector3(height * 0.42, height * 0.76, -height * 0.48)
 	var rest := player * Vector3(height * 0.24, height * 0.56, -height * 0.25)
 	var local_contact := player.affine_inverse() * contact
 	local_contact.z = minf(local_contact.z, -height * 0.34)
@@ -2745,7 +2793,8 @@ static func slap_palm(player: Transform3D, height: float, t: float, contact: Vec
 	if t < 0.11:
 		return rest.lerp(windup, smoothstep(0.0, 0.11, t))
 	if t < 0.20:
-		return windup.lerp(contact, pow((t - 0.11) / 0.09, 1.48))
+		var s := pow((t - 0.11) / 0.09, 1.48)
+		return windup.lerp(sweep, s).lerp(sweep.lerp(contact, s), s)
 	if t < 0.29:
 		return contact.lerp(follow, smoothstep(0.20, 0.29, t))
 	if t < 0.40:
@@ -2887,6 +2936,7 @@ func _update_view(delta: float) -> void:
 		if not body.visible or not body.has_meta("visual"):
 			continue
 		var model: PlayerModel = body.get_meta("visual")
+		model.set_pack_items(_stowed_kinds(peer))
 		var speed := Vector2(body.velocity.x, body.velocity.z).length()
 		var on_ground: bool = body.is_on_floor() if Net.is_server() else _remote_grounded.get(peer, true)
 		var anim := PlayerModel.A.IDLE
@@ -2963,7 +3013,9 @@ func _update_view(delta: float) -> void:
 			model.pose_impact("slap", slap_time / 0.60, slap_body_weight(slap_time))
 			model.twist_upper_body(slap_shoulder_turn(slap_time))
 			grip = _slap_grip(peer)
-		if item and RouteWeapons.mode_for(RouteWeapons.kind(item)) == RouteWeapons.Mode.SWING and prop_action.is_empty() and not in_cabin:
+		# Only a raised blade turns the shoulders; one carried low at the side does not.
+		if item and RouteWeapons.mode_for(RouteWeapons.kind(item)) == RouteWeapons.Mode.SWING and prop_action.is_empty() and not in_cabin \
+				and item.global_position.y > body.global_position.y + float(body.get_meta("eye_height", 1.45)) * 0.56:
 			model.pose_tool_swing(body.global_basis.inverse() * -item.global_basis.z, delta)
 		if ExpeditionGrip.placeable(item):
 			model.pose_carried_grip(grip, delta)
@@ -3043,7 +3095,7 @@ func _update_view(delta: float) -> void:
 			hints.push_front(["H","Реанімувати"])
 		if _station_at(local.position) >= 0:
 			hints.append(["H","Відпочити / реанімувати" if _checkpoint_rescue_only else "Відпочити"])
-	_hud.set_inventory(_inventory_names(me),int(_active_slots.get(me,0)),on_foot and not failed and not finished and not _recording)
+	_hud.set_inventory(_inventory_names(me),int(_active_slots.get(me,0)),on_foot and not failed and not finished and not _recording,_inventory_kinds(me))
 	var throw_charge: Array = _prop_actions.get(me, [])
 	var charging: bool = can_aim and not throw_charge.is_empty() and throw_charge[0] == "body_windup" and float(throw_charge[1]) >= BODY_CHARGE_DELAY
 	_hud.set_throw_charge(_body_throw_power(float(throw_charge[1])) if charging else -1.0)
