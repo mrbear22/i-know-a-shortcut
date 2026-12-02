@@ -1145,6 +1145,30 @@ func clear_of_torso(point: Vector3, side: int, margin := 0.07) -> Vector3:
 	local.z = radial.y * rz
 	return global_transform * local
 
+func pose_carried_grip(contacts: Dictionary, delta: float) -> void:
+	if not _skel:
+		return
+	_skel.force_update_all_bone_transforms()
+	for side: int in [1, -1]:
+		if not contacts.has(side):
+			continue
+		var suffix: String = _right if side > 0 else _left
+		var arm: int = rig_bone("upper_arm." + suffix)
+		var forearm: int = rig_bone("forearm." + suffix)
+		var hand: int = rig_bone("hand." + suffix)
+		if mini(arm, mini(forearm, hand)) < 0:
+			continue
+		var shoulder_at: Vector3 = _skel.to_global(_skel.get_bone_global_pose(arm).origin)
+		var elbow_at: Vector3 = _skel.to_global(_skel.get_bone_global_pose(forearm).origin)
+		var hand_at: Vector3 = _skel.to_global(_skel.get_bone_global_pose(hand).origin)
+		var target: Vector3 = contacts[side][0]
+		var reach: float = shoulder_at.distance_to(elbow_at) + elbow_at.distance_to(hand_at)
+		if to_local(target).z > -0.06 or shoulder_at.distance_to(target) > reach * 1.18:
+			contacts.erase(side)
+			_grip_points.erase(side)
+			_grip_blend.erase(side)
+	pose_grip(contacts, delta)
+
 ## Apply grip targets after the normal locomotion pose. The solve preserves bone lengths.
 func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true) -> void:
 	if not _skel:

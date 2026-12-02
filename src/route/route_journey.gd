@@ -2,6 +2,7 @@ class_name RouteJourney extends Node3D
 
 const INPUT_TIMEOUT := 0.7
 const WALKER_LAYER: int = 64
+const CARRY_COLLISION_MASK: int = 63 | WALKER_LAYER
 const WALKER_WEIGHT: float = 640.0
 const TEST_COMPANION: int = -1
 const ALLY_TARGET: String = "ally/"
@@ -397,7 +398,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 				_carry_angles.z = wrapf(_carry_angles.z + direction * 0.16, -PI, PI)
 			else:
-				_carry_reach = clampf(_carry_reach + direction * 0.18, MIN_CARRY_REACH, MAX_CARRY_REACH)
+				var item: RigidBody3D = _held_item(_rotation_item)
+				var reach: float = _carry_reach + direction * 0.18
+				_carry_reach = ExpeditionGrip.placement_reach(item, reach) if ExpeditionGrip.placeable(item) else clampf(reach, MIN_CARRY_REACH, MAX_CARRY_REACH)
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and _aim_mode == RouteWeapons.Mode.AIM:
@@ -758,6 +761,8 @@ func _light_flare(at: Vector3) -> void:
 func _send_action(action: String) -> void:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and action != "gun_state":
 		return
+	if action == "carry" and ExpeditionGrip.placeable(_held_item(held.get(Net.my_id(), ""))):
+		action = "place"
 	var target := _aimed_item if action == "carry" else ""
 	if action == "carry" and not _aimed_limb.is_empty():
 		target += "|" + _aimed_limb
@@ -834,7 +839,11 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 				_release_handhold(peer)
 				return
 			if held.has(peer):
-				_drop(peer)
+				var holding: RigidBody3D = _held_item(held[peer])
+				if ExpeditionGrip.placeable(holding):
+					_place_free(peer, holding, null)
+				else:
+					_drop(peer)
 				return
 			var selection := _find_carryable(body.position + Vector3.UP * 0.7) if aimed == null else String(aimed)
 			var id := selection.get_slice("|", 0)
@@ -853,7 +862,8 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 				item.freeze = true
 				item.collision_layer = 0
 				held[peer] = id
-				_prop_actions[peer] = ["lift", 0.0, id, item.global_transform]
+				if not ExpeditionGrip.placeable(item):
+					_prop_actions[peer] = ["lift", 0.0, id, item.global_transform]
 		"place":
 			if not on_foot or not held.has(peer):
 				return
@@ -1146,7 +1156,8 @@ func _inventory_names(peer: int) -> PackedStringArray:
 
 func _place_free(peer: int, item: RigidBody3D, aimed: Variant) -> void:
 	var target: Transform3D = item.global_transform
-	if RouteWeapons.can_rotate(item, held[peer]) and aimed is String:
+	var building: bool = ExpeditionGrip.placeable(item)
+	if not building and RouteWeapons.can_rotate(item, held[peer]) and aimed is String:
 		var pose: PackedStringArray = String(aimed).split(",")
 		if pose.size() != 5:
 			return
@@ -1157,20 +1168,19 @@ func _place_free(peer: int, item: RigidBody3D, aimed: Variant) -> void:
 		var reach: float = clampf(float(pose[3]), MIN_CARRY_REACH, MAX_CARRY_REACH)
 		var facing: Transform3D = Transform3D(Basis(Vector3.UP, wrapf(float(pose[4]), -PI, PI)), _peers[peer].global_position)
 		target = ExpeditionGrip.carry_pose(facing, item, angles, reach)
-	var collider: CollisionShape3D
-	for child: Node in item.get_children():
-		if child is CollisionShape3D:
-			collider = child
-			break
-	if not collider:
+	var shapes: Array[CollisionShape3D] = ExpeditionGrip.colliders(item)
+	if shapes.is_empty():
 		return
-	var query: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
-	query.shape = collider.shape
-	query.collision_mask = 31 | WALKER_LAYER
-	query.exclude = [item.get_rid()]
-	query.transform = target * collider.transform
-	if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var mask: int = CARRY_COLLISION_MASK if building else 31 | WALKER_LAYER
+	var query: PhysicsShapeQueryParameters3D = ExpeditionGrip.shape_query(mask, [item.get_rid()])
+	if not ExpeditionGrip.fits(space, shapes, query, target):
 		return
+	if building:
+		var distance: float = 1.08
+		var support: float = ExpeditionGrip.sweep(space, shapes, query, target, Vector3.DOWN * distance)
+		if support < 1.0:
+			target.origin.y -= maxf(0.0, support * distance - 0.018)
 	item.global_transform = target
 	item.angular_velocity = Vector3.ZERO
 	_drop(peer)
@@ -2114,12 +2124,16 @@ func _receive_sound(token: int, cue: String, at: Vector3, volume: float) -> void
 
 func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false, crouch := false) -> void:
 	var body: CharacterBody3D = _peers[peer]
+	var carrying_item: RigidBody3D = _held_item(held.get(peer, ""))
+	var building: bool = ExpeditionGrip.placeable(carrying_item)
 	var direction := Basis(Vector3.UP, yaw) * Vector3(motion.x, 0.0, -motion.y)
 	if _prop_actions.get(peer, [""])[0] == "get_up":
 		direction = Vector3.ZERO
 	var partner: Variant = _handholds.get(peer, _handholds.find_key(peer))
 	var carrying_body := _carrying_body(peer)
-	if direction.length_squared() > 0.04 and not carrying_body and partner == null:
+	if building:
+		body.rotation.y = yaw
+	elif direction.length_squared() > 0.04 and not carrying_body and partner == null:
 		body.rotation.y = lerp_angle(body.rotation.y, atan2(-direction.x, -direction.z), 1.0 - exp(-delta * 18.0))
 	if partner != null:
 		var ally: CharacterBody3D = _peers[partner]
@@ -2176,6 +2190,11 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 			var facing: Transform3D = body.global_transform
 			if turnable and input.size() > 1:
 				facing.basis = Basis(Vector3.UP, float(input[1]))
+			if building:
+				var pitch: float = float(input[9]) if input.size() > 9 else 0.0
+				var placement: Transform3D = ExpeditionGrip.placement_pose(facing, item, angles, reach, _eye_height(peer), pitch)
+				item.global_transform = ExpeditionGrip.constrain_carry(item, _prop_action_transform(peer, placement, body), body, CARRY_COLLISION_MASK)
+				return
 			var pose := _weapon_pose(peer, body, item, delta) if RouteWeapons.handled(item) else ExpeditionGrip.carry_pose(facing,item,angles,reach)
 			var target := _prop_action_transform(peer, pose, body)
 			var before := item.global_transform
@@ -2531,6 +2550,12 @@ func _interpolate_network(delta: float) -> void:
 		var record: Array = _object_targets[id][1]
 		if resources._installed(id):
 			continue
+		if id == held.get(me, "") and ExpeditionGrip.placeable(item) and walkers.get(me, false):
+			var facing: Transform3D = Transform3D(Basis(Vector3.UP, _yaw), _peers[me].global_position)
+			var placement: Transform3D = ExpeditionGrip.placement_pose(facing, item, _carry_angles, _carry_reach, _eye_height(me), _pitch)
+			item.global_transform = ExpeditionGrip.constrain_carry(item, _prop_action_transform(me, placement, _peers[me]), _peers[me], CARRY_COLLISION_MASK)
+			item.collision_layer = 0
+			continue
 		if id == held.get(me, "") and RouteWeapons.handled(item) and walkers.get(me, false) and _prop_actions.get(me, []).is_empty():
 			# Own weapon follows this client's mouse at once; the host repeats the same pose.
 			item.global_transform = RouteWeapons.held_pose(_peers[me].global_transform, item, _eye_height(me), Vector2(_yaw, _pitch), _swing, _raise)
@@ -2569,7 +2594,9 @@ func _update_prediction(delta: float) -> void:
 	var body: CharacterBody3D = _peers[me]
 	var motion := _local_controls()
 	var direction := Basis(Vector3.UP, _yaw) * Vector3(motion.x, 0.0, -motion.y)
-	if direction.length_squared() > 0.04:
+	if ExpeditionGrip.placeable(_held_item(held.get(me, ""))):
+		body.rotation.y = _yaw
+	elif direction.length_squared() > 0.04:
 		body.rotation.y = lerp_angle(body.rotation.y, atan2(-direction.x, -direction.z), 1.0 - exp(-delta * 18.0))
 	if _aim_mode != RouteWeapons.Mode.NONE:
 		body.rotation.y = lerp_angle(body.rotation.y, _yaw, 1.0 - exp(-delta * 14.0))
@@ -2808,6 +2835,7 @@ func _update_view(delta: float) -> void:
 		_yaw = 0.0 if seated else wrapf(_yaw + jeep.rotation.y + _view_seat_yaw, -PI, PI)
 		_camera_is_seated = seated
 	var on_foot: bool = walkers.get(me, false) and local != null
+	_camera.carry_view = on_foot and not seated and ExpeditionGrip.placeable(_held_item(held.get(me, "")))
 	var grounded: bool = on_foot and (local.is_on_floor() if Net.is_server() else _remote_grounded.get(me, true))
 	var speed_m := Vector2(local.velocity.x, local.velocity.z).length() if on_foot else 0.0
 	var running := state != null and state.running
@@ -2837,7 +2865,7 @@ func _update_view(delta: float) -> void:
 		eye = local.position + Vector3.UP * eye_height
 		focus = eye - Vector3.UP * 0.20
 		orientation = _yaw
-		distance = 4.2
+		distance = 3.65
 	if grounded and _view_fall_speed < -2.3:
 		_camera.impact(clampf((-_view_fall_speed - 2.0) * 0.065, 0.0, 0.48))
 	_view_fall_speed = local.velocity.y if on_foot and not grounded else 0.0
@@ -2855,7 +2883,7 @@ func _update_view(delta: float) -> void:
 	for peer in _peers:
 		var body: CharacterBody3D = _peers[peer]
 		var in_cabin := _seat_slots.has(peer)
-		body.visible = (walkers.get(peer, false) or in_cabin or _seat_steps.has(peer)) and not (peer == me and _camera.first_person and not (_camera.camera_aim and _selfie))
+		body.visible = (walkers.get(peer, false) or in_cabin or _seat_steps.has(peer)) and not (peer == me and _camera.hides_walker(eye) and not (_camera.camera_aim and _selfie))
 		if not body.visible or not body.has_meta("visual"):
 			continue
 		var model: PlayerModel = body.get_meta("visual")
@@ -2937,7 +2965,10 @@ func _update_view(delta: float) -> void:
 			grip = _slap_grip(peer)
 		if item and RouteWeapons.mode_for(RouteWeapons.kind(item)) == RouteWeapons.Mode.SWING and prop_action.is_empty() and not in_cabin:
 			model.pose_tool_swing(body.global_basis.inverse() * -item.global_basis.z, delta)
-		model.pose_grip(grip, delta)
+		if ExpeditionGrip.placeable(item):
+			model.pose_carried_grip(grip, delta)
+		else:
+			model.pose_grip(grip, delta)
 	_over_for = _over_for + delta if failed or finished else 0.0
 	_progress_label.text = "РІВЕНЬ %d · %s" % [level_number, "ДЖУНГЛІ" if level_number == 1 else "ЕКСПЕДИЦІЯ"]
 	if not settlement_error.is_empty():

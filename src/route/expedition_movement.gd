@@ -5,7 +5,6 @@ const RUN := 7.8
 const CROUCH := 2.4
 const JUMP_SPEED := 5.1
 const GRAVITY := 16.0
-const JUMP_COST := 0.18
 
 var stamina := 1.0
 var exhausted := false
@@ -34,9 +33,8 @@ func step(body: CharacterBody3D, input: Vector3, sprint: bool, flow: float, delt
 	body.velocity.x = move_toward(body.velocity.x, velocity.x, acceleration * delta)
 	body.velocity.z = move_toward(body.velocity.z, velocity.z, acceleration * delta)
 	body.velocity.y = body.velocity.y - GRAVITY * delta if not grounded else -0.4
-	if can_jump and queued_jump > 0.0 and grounded and not flooded and not crouching and stamina >= JUMP_COST:
+	if can_jump and queued_jump > 0.0 and grounded and not flooded and not crouching:
 		body.velocity.y = JUMP_SPEED
-		spend(JUMP_COST)
 		queued_jump = 0.0
 	queued_jump = maxf(0.0, queued_jump - delta)
 

@@ -2,6 +2,7 @@ class_name ExpeditionView extends Camera3D
 ## One camera for the walking orbit, narrow passages and cabin viewpoints.
 
 var first_person := false
+var carry_view: bool = false
 var camera_aim := false
 var optical_zoom := 1.0
 var selfie := false
@@ -37,7 +38,7 @@ static func shake(camera: Camera3D, phase: float, strength: float) -> void:
 	camera.rotate_object_local(Vector3.FORWARD, sin(phase*11.0) * strength * 0.052)
 
 func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: float, seated: bool, speed: float, running: bool, grounded: bool, delta: float, ride := 0.0) -> void:
-	if not _aim_initialized or position.distance_to(eye) > 12.0:
+	if carry_view or not _aim_initialized or position.distance_to(eye) > 12.0:
 		_orbit_yaw = yaw
 		_orbit_pitch = pitch
 		_aim_initialized = true
@@ -50,7 +51,7 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 	var orbit := focus + angles * Vector3(0.92,0.43,distance)
 	var open := _clear_position(focus, orbit)
 	var clearance := open.distance_to(focus)
-	if seated or camera_aim:
+	if seated or camera_aim or carry_view:
 		first_person = true
 	else:
 		var blocked := clearance < (1.65 if first_person else 1.05)
@@ -59,11 +60,13 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 			first_person = true
 		elif _obstruction < 0.18:
 			first_person = false
-	_blend = move_toward(_blend, 1.0 if first_person else 0.0, delta * 4.8)
+	_blend = move_toward(_blend, 1.0 if first_person else 0.0, delta * (8.5 if carry_view else 4.8))
 	var target := open.lerp(eye, smoothstep(0.0, 1.0, _blend))
-	var smooth := 1.0 - exp(-delta * (24.0 if seated else (maxf(10.0, aim_rate) if camera_aim else 18.0)))
+	var smooth := 1.0 - exp(-delta * (32.0 if carry_view else (24.0 if seated else (maxf(10.0, aim_rate) if camera_aim else 18.0))))
 	var step := target if position.distance_to(target) > 8.0 else position.lerp(target, smooth)
-	if not (camera_aim and selfie):
+	if carry_view and _blend >= 1.0 and position.distance_squared_to(eye) < 0.01:
+		position = eye
+	elif not (camera_aim and selfie):
 		position = step if seated and _blend > 0.95 else _clear_position(focus, step)
 	var forward := -angles.z
 	if camera_aim and selfie:
@@ -98,6 +101,9 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 
 static func lens_fov(zoom: float) -> float:
 	return rad_to_deg(2.0 * atan(tan(deg_to_rad(50.0)*0.5)/maxf(1.0,zoom)))
+
+func hides_walker(eye: Vector3) -> bool:
+	return (first_person and not carry_view) or position.distance_squared_to(eye) < 0.30
 
 func _clear_position(origin: Vector3, desired: Vector3) -> Vector3:
 	if origin.is_equal_approx(desired):

@@ -28,7 +28,12 @@ def ground(x, z):
     # The flat caps are working surfaces at each bank. Broken faces and root
     # shelves sit around them, rather than cutting a road into the valley.
     lift_edge = 4.6 + 0.27 * sin(x * 0.79) + 0.10 * cos(x * 2.2)
-    tier = (2.54 - 0.34 * exp(-((x + 2.15) / 1.05) ** 2)) * (1.0 - smooth(lift_edge - 0.17, lift_edge + 0.17, z))
+    edge_flare = smooth(3.1, 7.0, abs(x))
+    lift_edge += edge_flare * (0.85 * sin(x * 0.42) + 0.45 * cos(x * 0.9))
+    lip = 0.17 + 0.48 * edge_flare
+    rise = 2.54 - 0.34 * exp(-((x + 2.15) / 1.05) ** 2)
+    rise += 0.24 * edge_flare * sin(x * 0.62)
+    tier = rise * (1.0 - smooth(lift_edge - lip, lift_edge + lip, z))
     near = -4.25 + 0.21 * sin(x * 0.75)
     far = -10.85 + 0.24 * cos(x * 0.52)
     wet = (1.0 - smooth(near - 0.81, near + 0.10, z)) * smooth(far - 0.10, far + 0.70, z)
@@ -36,10 +41,17 @@ def ground(x, z):
     marsh_clearing = (1.0 - smooth(-4.0, -0.1, z)) * smooth(-15.5, -11.4, z)
     clearing = 1.45 * smooth(6.0, 10.0, z) + 1.23 * (1.0 - smooth(-16.3, -13.1, z))
     clearing += marsh_clearing * (0.65 + 1.05 * smooth(0.0, 6.0, x))
-    bank = smooth(4.05 + clearing, 6.55 + clearing, room)
-    shoulder = smooth(5.25 + clearing, 8.1 + clearing, room)
+    # Offset the banks independently. Their widest points are on opposite sides
+    # of the hollow, leaving the trees and outcrops to frame the view.
+    if x < 0.75 * sin(z * 0.23):
+        flank = 1.75 + 1.55 * exp(-((z - 2.6) / 6.2) ** 2)
+    else:
+        flank = 1.90 + 1.38 * exp(-((z + 9.4) / 6.5) ** 2)
+    bank = smooth(4.05 + clearing + flank, 6.82 + clearing + flank, room)
+    shoulder = smooth(5.25 + clearing + flank, 8.1 + clearing + flank, room)
     rough = 0.065 * sin(x * 1.01 + z * 0.84) + 0.071 * cos(x * 0.51 - z * 0.83)
-    ridge = 4.7 * bank + shoulder * (1.40 + 1.60 * sin(x * 0.36 + z * 0.26) + 0.74 * cos(z * 0.79))
+    ridge = (3.68 + 0.53 * sin(z * 0.31 + x * 0.24)) * bank
+    ridge += shoulder * (1.24 + 1.43 * sin(x * 0.36 + z * 0.26) + 0.74 * cos(z * 0.79))
     ridge *= 1.0 - 0.44 * smooth(6.0, 9.8, z) * smooth(2.0, 7.0, x)
     land = tier + ridge + rough
     bottom = 0.32 + 0.08 * sin(x + z * 0.63) + ridge
@@ -262,7 +274,7 @@ size = Vector3(6.3, 3.8, 4.0)
     add("Sign", "Label3D", "Finish", ("position = Vector3(0, 1.8, 0)", "billboard = 1",
         'text = "ФІНІШ"', "font_size = 56", "pixel_size = 0.0055", "outline_size = 10"))
     add("WetGround")
-    marker("Marsh", 0.0, -7.54, "WetGround", WATER, ("metadata/half_extents = Vector2(7.2, 3.43)",
+    marker("Marsh", 0.0, -7.54, "WetGround", WATER, ("metadata/half_extents = Vector2(12.6, 3.43)",
            "metadata/footing = 0.10", "metadata/wading_depth = 0.21", "metadata/viscous_depth = 0.98",
            "metadata/breath_seconds = 2.8"))
     add("Checkpoints")
@@ -282,21 +294,34 @@ size = Vector3(6.3, 3.8, 4.0)
     add("Jungle")
     trees = ("CommonTree_4", "CommonTree_2", "PalmTree_1", "PalmTree_3", "Willow_2")
     shrubs = ("Fern", "Plant_4", "Plant_2", "Bush_1", "JungleGrass")
-    for name, x, z, size in (("OldFig", -5.2, 6.8, 1.38), ("MarshFig", 6.8, -4.2, 1.34),
-                             ("RimTree", -6.0, -12.0, 1.42), ("UpperPalm", 4.75, -11.5, 1.03)):
-        plant(name, "PalmTree_3" if name == "UpperPalm" else "CommonTree_4", x, z, size, 0.39, collision="trunk")
+    for name, model, x, z, size, yaw in (
+        ("OldFig", "CommonTree_4", -5.9, 7.3, 1.48, 0.39),
+        ("MarshFig", "CommonTree_4", 7.7, -3.9, 1.48, 0.65),
+        ("RimTree", "CommonTree_4", -7.2, -12.2, 1.48, -0.55),
+        ("UpperPalm", "PalmTree_3", 5.55, -12.05, 1.15, 1.21),
+        ("LiftPalm", "PalmTree_1", 5.05, 3.9, 0.97, -0.93),
+        ("BankWillow", "Willow_2", -6.65, -2.95, 1.15, -0.66),
+    ):
+        plant(name, model, x, z, size, yaw, collision="trunk")
     for i, (gx, gz) in enumerate((x, z) for x in range(-20, 22, 3) for z in range(-26, 20, 3)):
         rng = Random(6113 + i * 3659)
         x, z = gx + rng.uniform(-0.9, 0.9), gz + rng.uniform(-0.9, 0.9)
-        if abs(x) >= (7.8 if -11.0 < z < -3.8 else 6.1) or z < -19.4 or z > 16.8:
+        if abs(x) >= (10.25 if -11.0 < z < -3.8 else 7.45) or z < -19.4 or z > 16.8:
             plant(f"Canopy{i}", rng.choice(trees), x, z, round(rng.uniform(0.86, 1.48), 3),
                   rng.uniform(-pi, pi), collision="trunk")
-        if abs(x) >= 4.35 and rng.random() < 0.93:
+        if abs(x) >= 5.0 and ground(x, z) >= (WATER - 0.18 if -11.2 < z < -3.65 else -100.0) and rng.random() < 0.93:
             plant(f"Understory{i}", rng.choice(shrubs), x - 0.35, z + 0.35, round(rng.uniform(0.66, 1.21), 3), rng.uniform(-pi, pi))
     for i, (x, z) in enumerate(((-3.6,-6.1), (3.5,-6.7), (3.9,-8.9), (-3.7,-9.55), (3.28,-10.15), (-3.0,-7.85))):
         plant(f"WaterLeaves{i}", "Lilypad", x, z, 0.92, i * 0.64, y=WATER + 0.021)
     for i, (x, z) in enumerate(((-4.0,8.5), (4.6,6.9), (-4.0,3.6), (3.65,0.1), (-3.7,-3.4), (3.7,-11.85), (-3.65,-14.9))):
         plant(f"EdgeFern{i}", "Fern", x, z, 1.09, i * 0.8)
+    # Low groups end at different depths. Each group leaves open ground beside it
+    # and leads the eye toward the next bank without making a continuous wall.
+    for i, (x, z, yaw) in enumerate(((-5.5, 6.8, 0.8), (5.9, 3.45, -0.7), (-5.9, -3.05, 0.6),
+                                      (7.6, -4.1, 1.2), (-7.2, -12.75, -0.4), (5.1, -15.3, 1.1))):
+        plant(f"MossCluster{i}", "Rock_Moss_4", x, z, 0.72, yaw, collision="solid")
+        plant(f"ClusterFern{i}", "Fern", x + 0.52 * cos(yaw), z + 0.64, 1.15, yaw + 0.7)
+        plant(f"ClusterLeaves{i}", "Plant_4", x - 0.71 * cos(yaw), z - 0.33, 0.83, yaw - 0.5)
 
     add("CourseModules")
     add("Scree", parent="CourseModules")
@@ -339,21 +364,21 @@ size = Vector3(6.3, 3.8, 4.0)
 
 terrain()
 for i, formation in enumerate((
-    (-7.8, 8.4, 2.2, 1.8, 3.3, 0.43, 1.44), (7.65, 5.1, 2.8, 2.42, 4.2, 0.56, 2.07),
-    (-5.45, 3.7, 2.0, 1.75, 4.45, 0.33, 1.70), (5.65, 1.2, 2.0, 1.7, 3.8, 0.78, 1.56),
-    (-6.9, -2.8, 2.8, 2.2, 3.8, 0.91, 1.36), (9.1, -7.65, 2.8, 3.05, 4.5, 0.49, 1.38),
-    (-8.0, -7.9, 2.7, 2.32, 3.9, 0.24, 1.75), (-6.85, -11, 2.35, 2.35, 4.6, 0.61, 1.85),
-    (6.05, -12.6, 2.66, 1.88, 5.3, 0.76, 2.10), (-7.2, -15.3, 3.7, 2.0, 4.4, 0.68, 1.72),
+    (-9.5, 8.7, 2.2, 1.8, 3.0, 0.43, 1.32), (10.0, 5.4, 2.8, 2.42, 4.0, 0.56, 2.07),
+    (-8.9, 3.5, 2.6, 1.65, 3.85, 0.33, 1.70), (7.85, 0.15, 2.15, 1.85, 3.3, 0.78, 1.56),
+    (-9.4, -2.8, 2.6, 2.2, 3.8, 0.91, 1.36), (12.4, -7.65, 3.7, 3.0, 4.5, 0.49, 1.38),
+    (-10.85, -7.9, 2.7, 2.32, 3.6, 0.24, 1.75), (-9.2, -10.7, 2.35, 1.85, 4.3, 0.61, 1.85),
+    (9.0, -12.1, 2.66, 1.88, 4.45, 0.76, 2.10), (-9.25, -15.3, 2.8, 2.0, 4.4, 0.68, 1.72),
     (7.8, -18.9, 4.5, 3.9, 7.9, 0.29, 2.32), (-11.5, -22.1, 7.4, 4.15, 8.7, 0.54, 2.64),
     (16.1, -22.0, 5.8, 4.1, 10.9, 0.68, 3.7), (-18.0, -17.1, 4.55, 5.3, 9.3, 0.36, 2.67),
 )):
     crag(f"Limestone{i:02d}", *formation)
 
 for name, path in (
-    ("FigRootA", [(-5.2,6.8,.39),(-4.8,6.96,.29),(-4.2,7.25,.20),(-3.75,7.68,.07)]),
-    ("FigRootB", [(-5.2,6.8,.47),(-4.85,6.4,.29),(-4.4,5.9,.17),(-3.88,5.32,.05)]),
-    ("MarshRoot", [(6.8,-4.2,.54),(6.34,-4.28,.43),(5.92,-4.47,.28),(5.51,-4.72,.10),(5.30,-4.82,.05)]),
-    ("RimRoot", [(-6.0,-12.0,.49),(-5.5,-12.63,.43),(-4.8,-12.94,.23),(-4.2,-13.25,.06)]),
+    ("FigRootA", [(-5.9,7.3,.39),(-5.42,7.6,.31),(-4.62,8.05,.18),(-4.13,8.18,.06)]),
+    ("FigRootB", [(-5.9,7.3,.47),(-5.31,6.8,.30),(-4.78,6.38,.16),(-4.34,5.98,.05)]),
+    ("MarshRoot", [(7.7,-3.9,.54),(7.1,-4.16,.40),(6.58,-4.48,.25),(5.95,-4.7,.10)]),
+    ("RimRoot", [(-7.2,-12.2,.49),(-6.74,-12.71,.40),(-6.02,-13.14,.23),(-5.18,-13.27,.06)]),
 ):
     root(name, [(x, z, ground(x, z) + width * 0.23, width) for x, z, width in path])
 build_scene()
