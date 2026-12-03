@@ -180,6 +180,12 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 	if RouteWeapons.handled(item):
 		var forward := -player.basis.z
 		return RouteWeapons.held_pose(player, item, 1.45, Vector2(atan2(-forward.x, -forward.z), 0.0), RouteWeapons.SWING_REST, 0.0)
+	var item_kind: String = String(item.get_meta("kind", ""))
+	var held: Variant = Content.item_value(item_kind, "hold_position")
+	if held is Array:
+		# An authored hold, such as a phone raised upright in one hand to film.
+		var turn: Array = Content.item_value(item_kind, "hold_rotation", [0.0, 0.0, 0.0])
+		return player * Transform3D(Basis.from_euler(Vector3(turn[0], turn[1], turn[2]) * (PI / 180.0)), Vector3(held[0], held[1], held[2]))
 	var size := dimensions(item)
 	var both := two_handed(item, size)
 	var long := size.z > maxf(size.x, size.y) * 2.0

@@ -8,9 +8,9 @@ const MOD_ROOT: String = "user://mods"
 const KINDS: Array[String] = ["sound", "item", "contract", "prop", "rig", "body", "level", "moment", "hat", "bandana", "shirt", "pants", "glasses", "skin"]
 const MELEE_FIELDS: Array[String] = ["damage", "hands", "grip", "shaft_x", "axial", "hit_sound"]
 const FIREARM_FIELDS: Array[String] = ["damage", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload"]
-const MODEL_FIELDS: Array[String] = ["model_layout", "model_scale", "model_length", "model_size", "model_rotation"]
+const MODEL_FIELDS: Array[String] = ["model_layout", "model_scale", "model_length", "model_size", "model_rotation", "hold_position", "hold_rotation"]
 const OVERRIDES: Dictionary = {
-	"item": ["name", "desc", "price", "fans", "mass", "charges", "zoom_max", "stab", "damage", "hands", "grip", "shaft_x", "axial", "hit_sound", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload", "model_layout", "model_scale", "model_length", "model_size", "model_rotation"],
+	"item": ["name", "desc", "price", "fans", "mass", "charges", "zoom_max", "stab", "damage", "hands", "grip", "shaft_x", "axial", "hit_sound", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload", "model_layout", "model_scale", "model_length", "model_size", "model_rotation", "hold_position", "hold_rotation"],
 	"contract": ["name", "desc", "client", "reward", "fans", "req_fans"],
 	"moment": ["name", "money", "fans", "limit"],
 	"sound": ["files", "loop"],
@@ -316,6 +316,16 @@ func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, 
 			for angle: Variant in rotation:
 				if (not angle is int and not angle is float) or not is_finite(float(angle)) or absf(float(angle)) > 360.0:
 					return "Invalid model rotation angle"
+		for key: String in ["hold_position", "hold_rotation"]:
+			if data.has(key):
+				var values: Variant = data[key]
+				if not values is Array or values.size() != 3:
+					return "Expected three values in " + key
+				for value: Variant in values:
+					if (not value is int and not value is float) or not is_finite(float(value)) or absf(float(value)) > (2.0 if key == "hold_position" else 360.0):
+						return "Invalid " + key
+		if data.has("hold_rotation") and not data.has("hold_position"):
+			return "Expected hold_position with hold_rotation"
 		if layout == "fit":
 			var dimensions: Variant = data.get("model_size")
 			if not dimensions is Array or dimensions.size() != 3:

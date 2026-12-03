@@ -606,6 +606,8 @@ var _next_shot := {}
 var _optic_hidden: RigidBody3D
 var _melee_visual: Node3D
 var _melee_kick: float = 0.0
+## Per peer, the held model shifted this frame so that player's arms reach its grips.
+var _fitted_visuals := {}
 
 func _local_aim_mode() -> int:
 	var me := Net.my_id()
@@ -3528,6 +3530,10 @@ func _update_view(delta: float) -> void:
 			RouteRescue.pose_field_patient(RouteRescue.ragdoll(patient), float(attempt[1]))
 	for peer in _peers:
 		var body: CharacterBody3D = _peers[peer]
+		var fitted: Node3D = _fitted_visuals.get(peer)
+		if is_instance_valid(fitted) and fitted != _melee_visual:
+			fitted.transform = Transform3D.IDENTITY
+		_fitted_visuals.erase(peer)
 		var in_cabin := _seat_slots.has(peer)
 		var local_blade: bool = peer == me and is_instance_valid(_melee_visual)
 		var melee_view: bool = local_blade and _camera.global_position.distance_squared_to(eye) < 0.30
@@ -3537,6 +3543,8 @@ func _update_view(delta: float) -> void:
 		var model: PlayerModel = body.get_meta("visual") as PlayerModel if body.has_meta("visual") else null
 		if model:
 			model.set_headless(melee_view or own_view)
+			# Through binoculars or a scope the view is the lens alone: no hands at its edges.
+			model.visible = not (peer == me and is_instance_valid(_optic_hidden) and not _optic_hidden.visible)
 		if not body.visible or not model:
 			continue
 		model.set_pack_items(_stowed_kinds(peer))
@@ -3634,11 +3642,18 @@ func _update_view(delta: float) -> void:
 			var blade: Basis = _melee_visual.global_basis if melee_view else item.global_basis
 			model.pose_tool_swing(model.global_basis.inverse() * -blade.z, delta, 0.48 if melee_view else 1.0)
 			if melee_view:
-				_melee_visual.global_position += model.fit_melee_grip(grip)
+				_melee_visual.global_position += model.fit_grip(grip)
 				grip = RouteWeapons.contacts(item, _melee_visual.global_transform)
 		# Spine, chest and head follow a raised gun, binoculars or blade.
 		elif item and prop_action.is_empty() and not in_cabin:
 			RouteWeapons.pose_body(model, body.global_transform, item, _eye_height(peer))
+		# Short toy arms cannot reach every pose made for the eye: only the rendered model
+		# moves (lower, never into the face) until both hands reach their grips.
+		var visual: Node3D = item.get_node_or_null("Visual") as Node3D if item and RouteWeapons.handled(item) else null
+		if visual and visual != _melee_visual and prop_action.is_empty() and not in_cabin and not _slaps.has(peer):
+			visual.global_position += model.fit_grip(grip, RouteWeapons.face_side(item, visual.global_transform))
+			grip = RouteWeapons.contacts(item, visual.global_transform)
+			_fitted_visuals[peer] = visual
 		if ExpeditionGrip.placeable(item):
 			model.pose_carried_grip(grip, delta)
 		else:

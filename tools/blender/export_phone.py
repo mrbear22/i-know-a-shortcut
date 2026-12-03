@@ -4,6 +4,7 @@ from math import pi
 from pathlib import Path
 
 import bpy
+from mathutils import Matrix
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -61,11 +62,19 @@ lens("Flash", (-0.076, 0.020, 0.034), 0.0041, 0.002, flash)
 slab("Volume rocker", (0.065, 0, 0.062), (0.032, 0.009, 0.004), 0.001, frame)
 slab("Power button", (-0.033, 0, 0.062), (0.015, 0.009, 0.004), 0.001, frame)
 
-for side, sign in (("Right", 1.0), ("Left", -1.0)):
-	grip = bpy.data.objects.new("Grip" + side, None)
-	bpy.context.collection.objects.link(grip)
-	grip.location = (sign * 0.119, -0.003, -0.027)
-	grip.rotation_euler.z = sign * pi * 0.5
+# Filmed upright in the right hand: the item definition turns the phone so the lenses (-X)
+# face up. The palm cups the back of the lower half, the fingers reach across the back to the
+# far edge and the thumb lies along the near edge, clear of the lenses and the screen.
+# Axes of the socket: X across the palm, Z the finger direction, -Y out of the palm toward the
+# case, which glTF turns into Godot's palm normal (+Z) and finger direction (-Y).
+grip = bpy.data.objects.new("GripRight", None)
+bpy.context.collection.objects.link(grip)
+grip.location = (0.053, 0.0135, 0.0225)
+grip.matrix_world = Matrix.Translation(grip.location) @ Matrix((
+	(-0.857, 0.0, 0.515),
+	(0.0, -1.0, 0.0),
+	(0.515, 0.0, 0.857),
+)).to_4x4()
 
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "art/items/phone.blend"))
 bpy.ops.export_scene.gltf(filepath=str(ROOT / "assets/items/phone.glb"), export_format="GLB")

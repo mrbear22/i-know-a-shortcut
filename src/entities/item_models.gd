@@ -123,11 +123,13 @@ static func _build_template(type: String, n: Node3D) -> Array:
 			MK.part(n, MK.box(Vector3(0.08, 0.06, 0.1)), Color("222222"), Vector3(0, -0.04, 0.25))
 			size = Vector3(0.2, 0.2, 1.4)
 		"binoculars":
+			# Sized for the big toy hands, so a palm on each barrel leaves the lenses clear.
 			for s in [-1, 1]:
-				MK.part(n, MK.cyl(0.05, 0.055, 0.18), Color("3a3f2e"), Vector3(0.06 * s, 0, 0), Vector3(90, 0, 0))
-				MK.part(n, MK.cyl(0.04, 0.04, 0.01), Color("5aa9e6"), Vector3(0.06 * s, 0, -0.095), Vector3(90, 0, 0), Vector3.ONE, "glass")
-			MK.part(n, MK.box(Vector3(0.08, 0.04, 0.08)), Color("2a2a2a"))
-			size = Vector3(0.24, 0.12, 0.2)
+				MK.part(n, MK.cyl(0.068, 0.075, 0.25), Color("3a3f2e"), Vector3(0.085 * s, 0, 0), Vector3(90, 0, 0))
+				MK.part(n, MK.cyl(0.055, 0.055, 0.012), Color("5aa9e6"), Vector3(0.085 * s, 0, -0.13), Vector3(90, 0, 0), Vector3.ONE, "glass")
+				MK.part(n, MK.cyl(0.045, 0.05, 0.03), Color("1f2219"), Vector3(0.085 * s, 0, 0.135), Vector3(90, 0, 0))
+			MK.part(n, MK.box(Vector3(0.1, 0.05, 0.11)), Color("2a2a2a"))
+			size = Vector3(0.32, 0.15, 0.29)
 		"banana":
 			for k in 3:
 				MK.part(n, MK.capsule(0.045, 0.3), Color("f2d03b"), Vector3((k - 1) * 0.06, 0, 0), Vector3(70, 0, (k - 1) * 12.0))

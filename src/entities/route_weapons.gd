@@ -149,7 +149,8 @@ static func pose_body(model: PlayerModel, player: Transform3D, item: RigidBody3D
 	var pitch := asin(clampf(forward.y, -0.95, 0.95))
 	model.pose_aim(pitch * (0.5 if mode == Mode.SWING else 1.0), weight)
 
-## Palm contacts in world space, in the format PlayerModel.pose_grip expects.
+## Palm contacts in world space, in the format PlayerModel.pose_grip expects. A support hand
+## also names where it may slide along the item when a short arm cannot reach its place.
 static func contacts(item: RigidBody3D, rendered_pose: Variant = null) -> Dictionary:
 	var item_kind := kind(item)
 	var half := ExpeditionGrip.dimensions(item) * 0.5
@@ -165,21 +166,37 @@ static func contacts(item: RigidBody3D, rendered_pose: Variant = null) -> Dictio
 			if int(spec["hands"]) > 1:
 				var separation: float = clampf(half.z * 0.55, 0.105, 0.24)
 				var support := main - Vector3(0.0, 0.0, separation)
-				result[-1] = [pose * (support + Vector3.LEFT * radius), -basis.x, 0.97, 0.006, false, -basis.y, true]
+				var closest := main - Vector3(0.0, 0.0, 0.10)
+				result[-1] = [pose * (support + Vector3.LEFT * radius), -basis.x, 0.97, 0.006, false, -basis.y, true, pose * (closest + Vector3.LEFT * radius)]
 		Mode.AIM:
 			var pistol: bool = firearm(item_kind).get("pistol", false)
 			# Grips are measured in metres from the rear end, so they stay on the handle
 			# and the fore-end whatever the gun's length.
+			# The firing hand wraps the grip from the right, thumb over the top. The support
+			# hand cradles from below with its fingers across to the right side and its thumb
+			# along the left, forward; on a pistol it cups the firing hand.
 			if pistol:
-				result[1] = [pose * Vector3(0.02, -half.y * 0.42, half.z - 0.07), basis.x, 0.92, 0.015, false, -basis.z]
-				result[-1] = [pose * Vector3(-0.025, -half.y * 0.70, half.z - 0.05), basis * Vector3(-0.6, -0.8, 0.0).normalized(), 0.82, 0.018, false, -basis.z]
+				result[1] = [pose * Vector3(0.02, -half.y * 0.42, half.z - 0.07), basis.x, 0.92, 0.015, false, -basis.z, true]
+				result[-1] = [pose * Vector3(-0.03, -half.y * 0.78, half.z - 0.06), basis * Vector3(-0.55, -0.83, 0.0).normalized(), 0.80, 0.020, false, basis * Vector3(1.0, 0.25, -0.6).normalized()]
 			else:
-				result[1] = [pose * Vector3(0.025, -half.y * 0.30, half.z - minf(0.25, half.z * 0.45)), basis.x, 0.92, 0.015, false, -basis.z]
-				result[-1] = [pose * Vector3(-0.02, -half.y * 0.45, half.z - minf(0.55, half.z * 1.05)), basis * Vector3(-0.4, -0.9, 0.0).normalized(), 0.86, 0.018, false, -basis.z]
+				var hold := half.z - minf(0.25, half.z * 0.45)
+				var fore_end := half.z - minf(0.55, half.z * 1.05)
+				result[1] = [pose * Vector3(0.025, -half.y * 0.30, hold), basis.x, 0.92, 0.015, false, -basis.z, true]
+				result[-1] = [pose * Vector3(-0.01, -half.y * 0.45, fore_end), basis * Vector3(-0.30, -0.95, 0.0).normalized(), 0.78, 0.016, false, basis * Vector3(1.0, 0.0, -0.35).normalized(), false, pose * Vector3(-0.01, -half.y * 0.45, maxf(fore_end, hold - 0.24))]
 		Mode.LOOK:
-			result[1] = [pose * Vector3(half.x, 0.0, half.z * 0.2), basis.x, 0.70, 0.014, false, -basis.z]
-			result[-1] = [pose * Vector3(-half.x, 0.0, half.z * 0.2), -basis.x, 0.70, 0.014, false, -basis.z]
+			# Each palm lies on the outer side of its barrel, toward the eyepieces: fingers
+			# over the top, thumb underneath, wrists low so the hands stay off the lenses.
+			var barrel: float = half.y
+			for side: int in [1, -1]:
+				var outward := Vector3(side * 0.92, -0.38, 0.0)
+				var centre := Vector3(side * (half.x - barrel), 0.0, half.z * 0.35)
+				result[side] = [pose * (centre + outward * barrel), basis * outward, 0.56, 0.018, false, basis * Vector3(side * 0.38, 0.92, 0.0)]
 	return result
+
+## The direction a raised gun or binoculars may not be pulled in to fit short arms: back
+## toward the face. Zero for a blade, which is free to come closer.
+static func face_side(item: RigidBody3D, pose: Transform3D) -> Vector3:
+	return pose.basis.z.normalized() if mode_for(kind(item)) in [Mode.AIM, Mode.LOOK] else Vector3.ZERO
 
 ## Points along a melee weapon that are swept for hits: the tip and the middle of the blade.
 static func strike_points(item: RigidBody3D) -> Array:
