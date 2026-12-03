@@ -27,6 +27,8 @@ var _lie := 0.0
 var _squash := 0.0
 var _grip_blend := {}
 var _grip_points := {}
+var _hold_blend := {}
+var _holds := {}
 var _rest_finger_curl := 0.0
 var _headless: bool = false
 
@@ -1336,64 +1338,40 @@ func pose_carried_grip(contacts: Dictionary, delta: float) -> void:
 	pose_grip(contacts, delta)
 
 ## Apply grip targets after the normal locomotion pose. The solve preserves bone lengths.
+## A side may carry a surface contact (an Array) or a HandHold around part of an item.
 func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true) -> void:
 	if not _skel:
 		return
+	var closed: Array = []
 	for side in [1, -1]:
 		var suffix: String = _right if side > 0 else _left
-		var contact: Array = contacts.get(side, [])
+		var entry: Variant = contacts.get(side)
+		var contact: Array = entry if entry is Array else []
 		var previous: Array = _grip_points.get(side, [])
 		if not contact.is_empty():
 			contact = contact.duplicate()
-			if contact.size() > 7 and contact[7] is Vector3:
-				contact[0] = _reachable_contact(suffix, contact)
 			if avoid_torso:
 				contact[0] = clear_of_torso(contact[0], side)
 			_grip_points[side] = contact
 		var weight := move_toward(float(_grip_blend.get(side, 0.0)), 0.0 if contact.is_empty() else 1.0, delta * 9.0)
 		_grip_blend[side] = weight
-		if weight > 0.0:
+		if weight > 0.0 and not (contact.is_empty() and previous.is_empty()):
 			_solve_grip_arm(suffix, side, contact if not contact.is_empty() else previous, weight)
-		var held: Array = _grip_points.get(side, [null, null, 0.0])
-		var grip_curl := float(held[2])
+		var grip_curl := float(_grip_points.get(side, [null, null, 0.0])[2])
 		var wraps: float = weight if not contact.is_empty() and contact.size() > 5 else 0.0
 		_pose_digits(suffix, lerpf(_rest_finger_curl, grip_curl, weight), wraps)
-		if weight > 0.0 and held.size() > 6 and bool(held[6]):
-			_close_thumb(suffix, weight)
+		var hold: HandHold = entry as HandHold if entry is HandHold else null
+		if hold:
+			_holds[side] = hold
+		var hold_weight: float = move_toward(float(_hold_blend.get(side, 0.0)), 1.0 if hold else 0.0, delta * 9.0)
+		_hold_blend[side] = hold_weight
+		if hold_weight > 0.0 and _holds.has(side):
+			closed.append_array(_pose_hold(suffix, side, _holds[side], hold_weight, closed))
+		elif hold_weight <= 0.0:
+			_holds.erase(side)
 
-## A contact may name where its hand can slide to along the item (a fore-end toward the
-## receiver, a support hand down the handle). Stop at the first point the arm reaches.
-func _reachable_contact(suffix: String, contact: Array) -> Vector3:
-	var start: Vector3 = contact[0]
-	var end: Vector3 = contact[7]
-	var upper: int = rig_bone("upper_arm." + suffix)
-	var lower: int = rig_bone("forearm." + suffix)
-	var hand: int = rig_bone("hand." + suffix)
-	if mini(upper, mini(lower, hand)) < 0:
-		return start
-	_skel.force_update_all_bone_transforms()
-	var wrist: Transform3D = _skel.get_bone_global_pose(hand)
-	var shoulder: Vector3 = _skel.get_bone_global_pose(upper).origin
-	var elbow: Vector3 = _skel.get_bone_global_pose(lower).origin
-	var budget: float = (shoulder.distance_to(elbow) + elbow.distance_to(wrist.origin)) * 0.97
-	var probe: Array = contact.duplicate()
-	var low: float = 0.0
-	var high: float = 1.0
-	probe[0] = start
-	if shoulder.distance_to(_wrist_goal(suffix, probe, wrist)[0]) <= budget:
-		return start
-	for step: int in 10:
-		var middle: float = (low + high) * 0.5
-		probe[0] = start.lerp(end, middle)
-		if shoulder.distance_to(_wrist_goal(suffix, probe, wrist)[0]) <= budget:
-			high = middle
-		else:
-			low = middle
-	return start.lerp(end, high)
-
-## The shift that brings a held item within the longest reach required by either hand.
-## With `toward_face` set, the item is never pulled that way (a gun stock or binoculars
-## into the face): it drops lower instead.
+## The shift that brings a held item within reach of both hands. With `toward_face` set the
+## item is never pulled that way (a gun stock or binoculars into the face): it drops lower.
 func fit_grip(contacts: Dictionary, toward_face := Vector3.ZERO) -> Vector3:
 	if not _skel:
 		return Vector3.ZERO
@@ -1411,12 +1389,14 @@ func fit_grip(contacts: Dictionary, toward_face := Vector3.ZERO) -> Vector3:
 			var shoulder: Vector3 = _skel.to_global(_skel.get_bone_global_pose(upper).origin)
 			var elbow: Vector3 = _skel.to_global(_skel.get_bone_global_pose(lower).origin)
 			var wrist_at: Vector3 = _skel.to_global(wrist.origin)
-			var contact: Array = contacts[side]
-			if contact.size() > 7 and contact[7] is Vector3:
+			var entry: Variant = contacts[side]
+			var target: Vector3
+			if entry is HandHold:
 				# A hand that may slide only needs to reach the near end of its range.
-				contact = contact.duplicate()
-				contact[0] = contact[7]
-			var target: Vector3 = _skel.to_global(_wrist_goal(suffix, contact, wrist)[0]) + correction
+				target = _hold_wrist(suffix, (entry as HandHold).slid(1.0), []).origin
+			else:
+				target = _skel.to_global(_wrist_goal(suffix, entry, wrist)[0])
+			target += correction
 			var budget: float = (shoulder.distance_to(elbow) + elbow.distance_to(wrist_at)) * 0.96
 			var span: Vector3 = target - shoulder
 			var step: Vector3 = span.limit_length(budget) - span
@@ -1425,34 +1405,23 @@ func fit_grip(contacts: Dictionary, toward_face := Vector3.ZERO) -> Vector3:
 			correction += step
 	return correction
 
-## Palm geometry as fractions of the wrist-to-knuckle length: the depth of the palm skin
-## under the hand bone, and where a held handle crosses the palm.
-const PALM_DEPTH := 0.17
-const HANDLE_CREASE := 0.84
-## A handle crosses the palm diagonally, from the index root down to the heel on the little
-## finger side, so a fist holds a blade tipped forward instead of square to the forearm.
-const HANDLE_SLANT := 0.38
-
 func _wrist_goal(suffix: String, contact: Array, wrist: Transform3D) -> Array:
 	var to_skeleton := _skel.global_transform.affine_inverse()
 	var surface_normal: Vector3 = contact[1]
 	var normal := (to_skeleton.basis * surface_normal).normalized()
 	var contact_position: Vector3 = contact[0]
 	var clearance := float(contact[3]) if contact.size() > 3 else 0.045
-	var knuckle: int = rig_bone("middle.01." + suffix)
-	var palm_length: float = wrist.origin.distance_to(_skel.get_bone_global_pose(knuckle).origin) if knuckle >= 0 else 0.088
-	var handle: bool = contact.size() > 6 and bool(contact[6])
-	# The hand bone runs through the middle of the palm. A handle sits on the palm skin, this
-	# far below the bone, inside the closed fingers.
-	var aim := to_skeleton * contact_position + normal * (clearance + (palm_length * PALM_DEPTH if handle else 0.0))
+	var aim := to_skeleton * contact_position + normal * clearance
 	var finger_direction := Vector3.ZERO
 	if contact.size() > 5:
 		var preferred: Vector3 = contact[5]
 		finger_direction = (to_skeleton.basis * preferred).slide(normal).normalized()
 		if not finger_direction.is_zero_approx():
-			# A handle lies in the crease under the finger roots, where the closed fingers and
-			# the thumb wrap it; a flat surface meets the middle of the palm.
-			aim -= finger_direction * clampf(palm_length * (HANDLE_CREASE if handle else 0.57), 0.015, 0.16 if handle else 0.095)
+			var knuckle: int = rig_bone("middle.01." + suffix)
+			var palm_offset: float = 0.050
+			if knuckle >= 0:
+				palm_offset = clampf(wrist.origin.distance_to(_skel.get_bone_global_pose(knuckle).origin) * 0.57, 0.015, 0.095)
+			aim -= finger_direction * palm_offset
 	return [aim, normal, finger_direction]
 
 func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -> void:
@@ -1519,7 +1488,7 @@ func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -
 	_skel.force_update_all_bone_transforms()
 	var palm_axis := (end - joint).normalized()
 	if handle_grip:
-		palm_axis = finger_direction.rotated(normal, HANDLE_SLANT * float(side))
+		palm_axis = finger_direction
 	elif not finger_direction.is_zero_approx():
 		var flex: float = palm_axis.angle_to(finger_direction)
 		palm_axis = palm_axis.slerp(finger_direction, minf(1.0, 0.79 / maxf(flex, 0.001))).normalized()
@@ -1546,31 +1515,6 @@ func _set_bone_basis(index: int, target: Basis, weight: float) -> void:
 	var next := (parent_basis.inverse() * target.orthonormalized()).get_rotation_quaternion()
 	_skel.set_bone_pose_rotation(index, _skel.get_bone_pose_rotation(index).slerp(next, weight))
 
-## Where a thumb closes around a handle, in wrist-to-knuckle lengths in the hand frame: past
-## the middle of the index finger's root, laid over the curled index and middle fingers.
-const THUMB_CLOSE := Vector3(0.30, 0.98, -0.85)
-
-## A power grip: the thumb leaves the side of the palm and closes over the curled fingers,
-## on the far side of the handle from the palm, instead of lying along the handle.
-func _close_thumb(suffix: String, weight: float) -> void:
-	var hand: int = rig_bone("hand." + suffix)
-	var base: int = rig_bone("thumb.01." + suffix)
-	var tip: int = rig_bone("thumb.02." + suffix)
-	var knuckle: int = rig_bone("middle.01." + suffix)
-	if mini(mini(hand, base), mini(tip, knuckle)) < 0:
-		return
-	_skel.force_update_all_bone_transforms()
-	var palm: Transform3D = _skel.get_bone_global_pose(hand)
-	var frame := Basis(palm.basis.x.normalized(), palm.basis.y.normalized(), palm.basis.z.normalized())
-	var root: Transform3D = _skel.get_bone_global_pose(base)
-	var end: Transform3D = _skel.get_bone_global_pose(tip)
-	var length: float = palm.origin.distance_to(_skel.get_bone_global_pose(knuckle).origin)
-	# The thumb sits on the side of the palm its root is on.
-	var across: float = signf((frame.inverse() * (root.origin - palm.origin)).x)
-	var goal: Vector3 = palm.origin + frame * (Vector3(THUMB_CLOSE.x * across, THUMB_CLOSE.y, THUMB_CLOSE.z) * length)
-	var reach: Vector3 = end.origin + end.basis.y.normalized() * root.origin.distance_to(end.origin) * 0.8 - root.origin
-	_aim_bone(base, root.basis, reach, goal - root.origin, weight)
-
 func _pose_digits(suffix: String, curl: float, wrap: float = 0.0) -> void:
 	for digit in ["index", "middle", "ring", "pinky", "thumb"]:
 		var thumb: bool = digit == "thumb"
@@ -1584,3 +1528,308 @@ func _pose_digits(suffix: String, curl: float, wrap: float = 0.0) -> void:
 				angle *= 1.0 + wrap * (0.16 if digit in ["ring", "pinky"] else 0.07)
 			var opposition: float = curl * lerpf(0.19, 0.48, wrap) * (1.0 if suffix == "L" else -1.0) if thumb and segment == 1 else 0.0
 			_skel.set_bone_pose_rotation(data[0], rest * Quaternion.from_euler(Vector3(-angle, opposition, 0.0)))
+
+# --------------------------------------------------------------- holding items in the fist
+## The fist, measured on each hand in palm lengths (wrist to the middle knuckle). A handle
+## crosses the palm on a slant, from the root of the index finger down to the heel of the
+## hand, and rests on the palm skin; so a knife in a fist points almost along the forearm.
+const FIST_SLANT: float = 0.62
+const PALM_SKIN: float = 0.17
+const FINGER_RADIUS: float = 0.115
+const THUMB_RADIUS: float = 0.13
+## How far each finger joint may close, in radians at full closure, and the thumb's tip joint.
+const FINGER_REACH: Array[float] = [1.55, 1.7, 1.25]
+const THUMB_CURL: float = 0.95
+
+var _fists := {}
+
+## One hand's fist in its bone space (skeleton units): the palm length, the palm point a
+## handle rests on and the frame of a handle through the fist (x toward the thumb, z out of
+## the back of the hand).
+func _fist(suffix: String) -> Dictionary:
+	if _fists.has(suffix):
+		return _fists[suffix]
+	var fist: Dictionary = {}
+	var hand: int = rig_bone("hand." + suffix)
+	var index: int = rig_bone("index.01." + suffix)
+	var middle: int = rig_bone("middle.01." + suffix)
+	var thumb: int = rig_bone("thumb.01." + suffix)
+	if mini(mini(hand, index), mini(middle, thumb)) >= 0:
+		var index_root: Vector3 = _skel.get_bone_rest(index).origin
+		var middle_root: Vector3 = _skel.get_bone_rest(middle).origin
+		var length: float = middle_root.length()
+		var thumb_side: float = signf(_skel.get_bone_rest(thumb).origin.x)
+		var along: Vector3 = Vector3(thumb_side * cos(FIST_SLANT), sin(FIST_SLANT), 0.0)
+		var knuckles: Array = []
+		for digit: String in ["index", "middle", "ring", "pinky"]:
+			var knuckle: int = rig_bone("%s.01.%s" % [digit, suffix])
+			if knuckle >= 0 and _skel.get_bone_rest(knuckle).origin.length() >= length * 0.5:
+				knuckles.append(_skel.get_bone_rest(knuckle).origin)
+		fist = {
+			"knuckles": knuckles,
+			"length": length,
+			"index": index_root,
+			"middle": middle_root,
+			"along": along,
+			"frame": Basis(along, Vector3.BACK.cross(along), Vector3.BACK),
+		}
+	_fists[suffix] = fist
+	return fist
+
+## The point of the palm laid on the held part, in hand space: on the line the part runs along
+## through the fist, under the middle finger, `hold.seat` palm lengths from the wrist.
+static func _fist_palm(fist: Dictionary, hold: HandHold) -> Vector3:
+	var length: float = fist["length"]
+	var index_root: Vector3 = fist["index"]
+	var along: Vector3 = fist["along"]
+	var root: Vector3 = Vector3(index_root.x, length * hold.seat, -length * PALM_SKIN)
+	return root - along * ((index_root.x - (fist["middle"] as Vector3).x) / along.x)
+
+## Hold one hand on an item: slide it where the arm reaches, lay the fist on the hold, then
+## close every finger joint on the item. Returns the finger capsules [from, to, radius] in
+## world space, which a second hand closes over instead of passing through.
+func _pose_hold(suffix: String, side: int, hold: HandHold, weight: float, obstacles: Array) -> Array:
+	if _fist(suffix).is_empty() or mini(rig_bone("upper_arm." + suffix), rig_bone("forearm." + suffix)) < 0:
+		return []
+	_skel.force_update_all_bone_transforms()
+	var reached: HandHold = _reachable_hold(suffix, hold, obstacles)
+	_reach_wrist(suffix, side, _hold_wrist(suffix, reached, obstacles), weight)
+	return _close_hand(suffix, reached, weight, obstacles)
+
+## Where the wrist goes for a hold, in world space: the fist frame laid on the hold's frame,
+## the palm on the first surface met coming in from the back of the hand.
+func _hold_wrist(suffix: String, hold: HandHold, obstacles: Array) -> Transform3D:
+	var fist: Dictionary = _fist(suffix)
+	if fist.is_empty():
+		return Transform3D(Basis.IDENTITY, hold.space * hold.origin)
+	var turn: Basis = hold.frame() * (fist["frame"] as Basis).transposed()
+	var palm: Vector3 = _fist_palm(fist, hold)
+	var scale: float = _skel.global_basis.get_scale().x
+	var wrist: Transform3D = Transform3D(turn, _palm_point(hold, obstacles) - turn * palm * scale)
+	return wrist
+
+func _palm_point(hold: HandHold, obstacles: Array) -> Vector3:
+	var back: Vector3 = (hold.space.basis * hold.back).normalized()
+	var start: Vector3 = hold.space * hold.origin + back * 0.16
+	var travelled: float = 0.0
+	while travelled <= 0.26:
+		var point: Vector3 = start - back * travelled
+		var gap: float = minf(hold.gap(point), _obstacle_gap(point, obstacles))
+		if gap <= 0.002:
+			return point
+		travelled += clampf(gap * 0.8, 0.0015, 0.012)
+	return hold.space * hold.origin
+
+static func _obstacle_gap(point: Vector3, capsules: Array) -> float:
+	var nearest: float = GripField.FAR
+	for capsule: Array in capsules:
+		var from: Vector3 = capsule[0]
+		var span: Vector3 = (capsule[1] as Vector3) - from
+		var t: float = clampf((point - from).dot(span) / maxf(span.length_squared(), 0.0000001), 0.0, 1.0)
+		nearest = minf(nearest, point.distance_to(from + span * t) - float(capsule[2]))
+	return nearest
+
+func _arm_reach(suffix: String) -> Array:
+	var shoulder: Vector3 = _skel.to_global(_skel.get_bone_global_pose(rig_bone("upper_arm." + suffix)).origin)
+	var elbow: Vector3 = _skel.to_global(_skel.get_bone_global_pose(rig_bone("forearm." + suffix)).origin)
+	var wrist: Vector3 = _skel.to_global(_skel.get_bone_global_pose(rig_bone("hand." + suffix)).origin)
+	return [shoulder, (shoulder.distance_to(elbow) + elbow.distance_to(wrist)) * 0.97]
+
+## A hold that may slide (a support hand along a fore-end or handle) stops at the first point
+## the arm reaches.
+func _reachable_hold(suffix: String, hold: HandHold, obstacles: Array) -> HandHold:
+	if hold.slide_to.is_equal_approx(hold.origin):
+		return hold
+	var reach: Array = _arm_reach(suffix)
+	var shoulder: Vector3 = reach[0]
+	var budget: float = reach[1]
+	if shoulder.distance_to(_hold_wrist(suffix, hold, obstacles).origin) <= budget:
+		return hold
+	var low: float = 0.0
+	var high: float = 1.0
+	for step: int in 8:
+		var middle: float = (low + high) * 0.5
+		if shoulder.distance_to(_hold_wrist(suffix, hold.slid(middle), obstacles).origin) <= budget:
+			high = middle
+		else:
+			low = middle
+	return hold.slid(high)
+
+## Bring the wrist to `wrist` (world). The elbow goes where the forearm runs on into the hand,
+## so the wrist stays nearly straight, leaning down and out like a resting arm; the forearm
+## then rolls with the hand, as a real forearm does, and the wrist only bends.
+func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float) -> void:
+	var upper: int = rig_bone("upper_arm." + suffix)
+	var lower: int = rig_bone("forearm." + suffix)
+	var hand: int = rig_bone("hand." + suffix)
+	var to_skeleton: Transform3D = _skel.global_transform.affine_inverse()
+	var turn: Basis = _skel.global_basis.orthonormalized().inverse()
+	var shoulder: Transform3D = _skel.get_bone_global_pose(upper)
+	var elbow: Transform3D = _skel.get_bone_global_pose(lower)
+	var palm: Transform3D = _skel.get_bone_global_pose(hand)
+	var upper_length: float = shoulder.origin.distance_to(elbow.origin)
+	var lower_length: float = elbow.origin.distance_to(palm.origin)
+	if minf(upper_length, lower_length) < 0.001:
+		return
+	var goal: Vector3 = to_skeleton * wrist.origin
+	var hand_basis: Basis = turn * wrist.basis
+	var toward: Vector3 = goal - shoulder.origin
+	var direction: Vector3 = toward.normalized()
+	if direction.is_zero_approx():
+		return
+	var distance: float = clampf(toward.length(), absf(upper_length - lower_length) + 0.002, upper_length + lower_length - 0.002)
+	var end: Vector3 = shoulder.origin + direction * distance
+	var resting: Vector3 = (turn * (global_basis * Vector3(side * 0.56, -1.0, 0.18))).normalized()
+	var in_line: Vector3 = (end - hand_basis.y * lower_length - shoulder.origin).normalized()
+	var across: Vector3 = resting * 0.45 + in_line * 0.55
+	var axis: Vector3 = (across - direction * across.dot(direction)).normalized()
+	if axis.is_zero_approx():
+		axis = (resting - direction * resting.dot(direction)).normalized()
+	var projection: float = (upper_length * upper_length + distance * distance - lower_length * lower_length) / (2.0 * distance)
+	var joint: Vector3 = shoulder.origin + direction * projection + axis * sqrt(maxf(0.0, upper_length * upper_length - projection * projection))
+	_aim_bone(upper, shoulder.basis, elbow.origin - shoulder.origin, joint - shoulder.origin, weight)
+	_skel.force_update_all_bone_transforms()
+	var posed_lower: Transform3D = _skel.get_bone_global_pose(lower)
+	_aim_bone(lower, posed_lower.basis, _skel.get_bone_global_pose(hand).origin - posed_lower.origin, end - posed_lower.origin, weight)
+	_skel.force_update_all_bone_transforms()
+	var forearm: Basis = _skel.get_bone_global_pose(lower).basis.orthonormalized()
+	var rest: Quaternion = _skel.get_bone_rest(hand).basis.get_rotation_quaternion()
+	var relative: Quaternion = (rest.inverse() * (forearm.inverse() * hand_basis).get_rotation_quaternion()).normalized()
+	var twist: float = wrapf(2.0 * atan2(relative.y, relative.w), -PI, PI)
+	_set_bone_basis(lower, forearm * Basis(Vector3.UP, clampf(twist, -2.4, 2.4)), weight)
+	_skel.force_update_all_bone_transforms()
+	_set_bone_basis(hand, hand_basis, weight)
+
+## The joints of one digit from its root: bone index, rest origin and rotation, and the
+## length of the segment it moves.
+func _digit_chain(digit: String, suffix: String, count: int) -> Array:
+	var chain: Array = []
+	for segment: int in range(1, count + 1):
+		var bone: int = rig_bone("%s.%02d.%s" % [digit, segment, suffix])
+		if bone < 0:
+			return []
+		var rest: Transform3D = _skel.get_bone_rest(bone)
+		chain.append({"bone": bone, "origin": rest.origin, "rotation": rest.basis.get_rotation_quaternion(), "length": 0.0})
+	for segment: int in count:
+		var next: float = (chain[segment + 1]["origin"] as Vector3).length() if segment + 1 < count else float(chain[segment - 1]["length"]) * 0.85
+		chain[segment]["length"] = next
+	return chain
+
+func _digit_segments(palm: Transform3D, chain: Array, rotations: Array, radius: float) -> Array:
+	var at: Transform3D = palm
+	var segments: Array = []
+	for joint: int in chain.size():
+		at = at * Transform3D(Basis(rotations[joint] as Quaternion), chain[joint]["origin"])
+		segments.append([at.origin, at * Vector3(0.0, float(chain[joint]["length"]), 0.0), radius])
+	return segments
+
+## The first segment from `start` on that touches the item or an obstacle, or -1.
+func _touching(segments: Array, start: int, hold: HandHold, obstacles: Array) -> int:
+	for joint: int in range(start, segments.size()):
+		var segment: Array = segments[joint]
+		for along: float in [0.35, 0.7, 1.0]:
+			var point: Vector3 = (segment[0] as Vector3).lerp(segment[1], along)
+			if minf(hold.gap(point), _obstacle_gap(point, obstacles)) < float(segment[2]):
+				return joint
+	return -1
+
+static func _curled(chain: Array, angles: PackedFloat32Array) -> Array:
+	var rotations: Array = []
+	for joint: int in chain.size():
+		rotations.append((chain[joint]["rotation"] as Quaternion) * Quaternion(Vector3.RIGHT, -angles[joint]))
+	return rotations
+
+## Close a finger the way a hand closes on a shape: all joints together until a segment
+## meets the item, then the joints past it go on until they meet it too or are fully bent.
+func _close_finger(palm: Transform3D, chain: Array, hold: HandHold, obstacles: Array, radius: float) -> PackedFloat32Array:
+	var angles: PackedFloat32Array = PackedFloat32Array()
+	angles.resize(chain.size())
+	var start: int = 0
+	while start < chain.size():
+		var from: PackedFloat32Array = angles.duplicate()
+		var to: PackedFloat32Array = angles.duplicate()
+		for joint: int in range(start, chain.size()):
+			to[joint] = FINGER_REACH[joint] * hold.closure
+		if _touching(_digit_segments(palm, chain, _curled(chain, to), radius), start, hold, obstacles) < 0:
+			return to
+		var blocked: int = _touching(_digit_segments(palm, chain, _curled(chain, from), radius), start, hold, obstacles)
+		if blocked < 0:
+			var low: float = 0.0
+			var high: float = 1.0
+			for step: int in 7:
+				var middle: float = (low + high) * 0.5
+				if _touching(_digit_segments(palm, chain, _curled(chain, _between(from, to, middle)), radius), start, hold, obstacles) >= 0:
+					high = middle
+				else:
+					low = middle
+			angles = _between(from, to, low)
+			blocked = maxi(start, _touching(_digit_segments(palm, chain, _curled(chain, _between(from, to, high)), radius), start, hold, obstacles))
+		start = blocked + 1
+	return angles
+
+static func _between(from: PackedFloat32Array, to: PackedFloat32Array, t: float) -> PackedFloat32Array:
+	var mixed: PackedFloat32Array = from.duplicate()
+	for joint: int in mixed.size():
+		mixed[joint] = lerpf(from[joint], to[joint], t)
+	return mixed
+
+## Close the fingers on the hold, then bring the thumb across from the other side of the
+## item over the closed fingers until it meets them or the item.
+func _close_hand(suffix: String, hold: HandHold, weight: float, obstacles: Array) -> Array:
+	var fist: Dictionary = _fist(suffix)
+	_skel.force_update_all_bone_transforms()
+	var palm: Transform3D = _skel.global_transform * _skel.get_bone_global_pose(rig_bone("hand." + suffix))
+	var scale: float = _skel.global_basis.get_scale().x
+	var length: float = fist["length"]
+	var capsules: Array = []
+	for digit: String in ["index", "middle", "ring", "pinky"]:
+		var chain: Array = _digit_chain(digit, suffix, 3)
+		# A stub that never left the palm (the hands have four digits) holds nothing.
+		if chain.is_empty() or (chain[0]["origin"] as Vector3).length() < length * 0.5:
+			continue
+		var radius: float = FINGER_RADIUS * length * scale
+		var rotations: Array = _curled(chain, _close_finger(palm, chain, hold, obstacles, radius))
+		capsules.append_array(_digit_segments(palm, chain, rotations, radius))
+		_apply_digit(chain, rotations, weight)
+	var thumb: Array = _digit_chain("thumb", suffix, 2)
+	if thumb.size() < 2:
+		return capsules
+	var radius: float = THUMB_RADIUS * length * scale
+	var frame: Basis = hold.frame()
+	var palm_at: Vector3 = palm * _fist_palm(fist, hold)
+	# Across the item from the palm, laid over the fingers toward the index side.
+	var through: float = 0.004
+	while through < 0.16 and hold.gap(palm_at - frame.z * through) <= 0.0:
+		through += 0.003
+	var target: Vector3 = palm_at - frame.z * (through + FINGER_RADIUS * length * scale * 2.0) + frame.x * length * scale * 0.3
+	# Over the middle joints of the first two closed fingers, as a fist locks round a handle.
+	if capsules.size() >= 5:
+		target = ((capsules[1][0] as Vector3) + (capsules[1][1] as Vector3) + (capsules[4][0] as Vector3) + (capsules[4][1] as Vector3)) * 0.25
+	var root_rotation: Quaternion = thumb[0]["rotation"]
+	var toward: Vector3 = (palm.affine_inverse() * target - (thumb[0]["origin"] as Vector3)).normalized()
+	var opposed: Quaternion = Quaternion((Basis(root_rotation) * Vector3.UP).normalized(), toward) * root_rotation
+	# Only the tip stops the thumb: its root sits beside the index knuckle from the start.
+	var blockers: Array = obstacles + capsules
+	var closing: float = 1.0
+	if _touching(_digit_segments(palm, thumb, _thumb_rotations(thumb, opposed, 1.0, hold.closure), radius), 1, hold, blockers) >= 0:
+		var low: float = 0.0
+		var high: float = 1.0
+		for step: int in 7:
+			var middle: float = (low + high) * 0.5
+			if _touching(_digit_segments(palm, thumb, _thumb_rotations(thumb, opposed, middle, hold.closure), radius), 1, hold, blockers) >= 0:
+				high = middle
+			else:
+				low = middle
+		closing = low
+	var rotations: Array = _thumb_rotations(thumb, opposed, closing, hold.closure)
+	capsules.append_array(_digit_segments(palm, thumb, rotations, radius))
+	_apply_digit(thumb, rotations, weight)
+	return capsules
+
+static func _thumb_rotations(thumb: Array, opposed: Quaternion, t: float, closure: float) -> Array:
+	return [(thumb[0]["rotation"] as Quaternion).slerp(opposed, t), (thumb[1]["rotation"] as Quaternion) * Quaternion(Vector3.RIGHT, -t * THUMB_CURL * closure)]
+
+func _apply_digit(chain: Array, rotations: Array, weight: float) -> void:
+	for joint: int in chain.size():
+		var bone: int = chain[joint]["bone"]
+		_skel.set_bone_pose_rotation(bone, _skel.get_bone_pose_rotation(bone).slerp(rotations[joint], weight))

@@ -149,48 +149,56 @@ static func pose_body(model: PlayerModel, player: Transform3D, item: RigidBody3D
 	var pitch := asin(clampf(forward.y, -0.95, 0.95))
 	model.pose_aim(pitch * (0.5 if mode == Mode.SWING else 1.0), weight)
 
-## Palm contacts in world space, in the format PlayerModel.pose_grip expects. A support hand
-## also names where it may slide along the item when a short arm cannot reach its place.
+## How the hands hold a blade, a gun or binoculars, as HandHolds for PlayerModel.pose_grip.
+## Every hold is a fist around part of the item: `thumb` runs through the fist toward the
+## index finger and thumb, `back` toward the back of the hand. The fingers then close on the
+## model's real shape.
 static func contacts(item: RigidBody3D, rendered_pose: Variant = null) -> Dictionary:
 	var item_kind := kind(item)
 	var half := ExpeditionGrip.dimensions(item) * 0.5
 	var pose: Transform3D = rendered_pose if rendered_pose is Transform3D else item.global_transform
-	var basis: Basis = pose.basis
+	var shape: GripField = GripField.of(item.get_node_or_null("Visual") as Node3D, item_kind)
 	var result := {}
 	match mode_for(item_kind):
 		Mode.SWING:
+			# A hammer grip: the head or blade leaves the fist past the thumb, the back of the
+			# hand faces outward and the fingers wrap under. A second hand holds further up
+			# the handle the same way, toward the head.
 			var spec: Dictionary = melee(item_kind)
-			var radius: float = clampf(minf(half.x, half.y) * 0.46, 0.016, 0.049)
 			var main := Vector3(float(spec.get("shaft_x", 0.0)), 0.0, half.z - float(spec["grip"]))
-			result[1] = [pose * (main + Vector3.RIGHT * radius), basis.x, 1.0, 0.006, false, -basis.y, true]
+			result[1] = HandHold.around(pose, shape, main, Vector3.FORWARD, Vector3(1.0, 0.25, 0.0)).centre()
 			if int(spec["hands"]) > 1:
-				var separation: float = clampf(half.z * 0.55, 0.105, 0.24)
-				var support := main - Vector3(0.0, 0.0, separation)
-				var closest := main - Vector3(0.0, 0.0, 0.10)
-				result[-1] = [pose * (support + Vector3.LEFT * radius), -basis.x, 0.97, 0.006, false, -basis.y, true, pose * (closest + Vector3.LEFT * radius)]
+				var support := HandHold.around(pose, shape, main + Vector3.FORWARD * clampf(half.z * 0.75, 0.14, 0.42), Vector3.FORWARD, Vector3(-1.0, 0.25, 0.0))
+				support.slide_to = main + Vector3.FORWARD * minf(0.22, half.z * 0.75)
+				result[-1] = support.centre()
 		Mode.AIM:
-			var pistol: bool = firearm(item_kind).get("pistol", false)
-			# Grips are measured in metres from the rear end, so they stay on the handle
-			# and the fore-end whatever the gun's length.
-			# The firing hand wraps the grip from the right, thumb over the top. The support
-			# hand cradles from below with its fingers across to the right side and its thumb
-			# along the left, forward; on a pistol it cups the firing hand.
-			if pistol:
-				result[1] = [pose * Vector3(0.02, -half.y * 0.42, half.z - 0.07), basis.x, 0.92, 0.015, false, -basis.z, true]
-				result[-1] = [pose * Vector3(-0.03, -half.y * 0.78, half.z - 0.06), basis * Vector3(-0.55, -0.83, 0.0).normalized(), 0.80, 0.020, false, basis * Vector3(1.0, 0.25, -0.6).normalized()]
+			if firearm(item_kind).get("pistol", false):
+				# The firing hand high on the raked grip, thumb up and forward. The support hand
+				# cups it from below and the left: its palm under the butt and the firing hand's
+				# fingers, which stop it, its thumb forward along the frame below the gun.
+				var grip := Vector3(0.0, -half.y * 0.45, half.z - 0.06)
+				for side: int in [1, -1]:
+					var hand := HandHold.around(pose, shape, grip, Vector3(0.0, 0.92, -0.38), Vector3.RIGHT) if side > 0 else HandHold.around(pose, shape, grip + Vector3.DOWN * half.y * 0.4, Vector3(0.0, 0.3, -0.95), Vector3(-0.6, -0.8, 0.0))
+					hand.seat = 0.86
+					result[side] = hand
 			else:
+				# The firing hand round the grip behind the trigger. The support hand cradles the
+				# fore-end from below: back of the hand down, fingers up the right side, thumb
+				# along the left toward the muzzle.
 				var hold := half.z - minf(0.25, half.z * 0.45)
-				var fore_end := half.z - minf(0.55, half.z * 1.05)
-				result[1] = [pose * Vector3(0.025, -half.y * 0.30, hold), basis.x, 0.92, 0.015, false, -basis.z, true]
-				result[-1] = [pose * Vector3(-0.01, -half.y * 0.45, fore_end), basis * Vector3(-0.30, -0.95, 0.0).normalized(), 0.78, 0.016, false, basis * Vector3(1.0, 0.0, -0.35).normalized(), false, pose * Vector3(-0.01, -half.y * 0.45, maxf(fore_end, hold - 0.24))]
+				var fore_end := half.z - minf(0.62, half.z * 1.1)
+				result[1] = HandHold.around(pose, shape, Vector3(0.0, -half.y * 0.32, hold), Vector3(0.0, 0.85, -0.53), Vector3.RIGHT)
+				var support := HandHold.around(pose, shape, Vector3(0.0, -half.y * 0.2, fore_end), Vector3.FORWARD, Vector3(-0.35, -0.94, 0.0))
+				support.slide_to = Vector3(0.0, -half.y * 0.2, maxf(fore_end, hold - 0.26))
+				result[-1] = support
 		Mode.LOOK:
-			# Each palm lies on the outer side of its barrel, toward the eyepieces: fingers
-			# over the top, thumb underneath, wrists low so the hands stay off the lenses.
-			var barrel: float = half.y
+			# Each hand round its barrel from the outside: fingers over the top, thumb under
+			# it toward the eyepieces, wrist below.
 			for side: int in [1, -1]:
-				var outward := Vector3(side * 0.92, -0.38, 0.0)
-				var centre := Vector3(side * (half.x - barrel), 0.0, half.z * 0.35)
-				result[side] = [pose * (centre + outward * barrel), basis * outward, 0.56, 0.018, false, basis * Vector3(side * 0.38, 0.92, 0.0)]
+				var barrel := Vector3(side * (half.x - half.y), 0.0, half.z * 0.1)
+				var hold := HandHold.around(pose, shape, barrel, Vector3.BACK, Vector3(side, -0.2, 0.0))
+				hold.closure = 0.85
+				result[side] = hold
 	return result
 
 ## The direction a raised gun or binoculars may not be pulled in to fit short arms: back

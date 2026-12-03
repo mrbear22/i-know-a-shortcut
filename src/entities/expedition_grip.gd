@@ -218,11 +218,14 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = null) -> Dictionary:
 	var markers: Dictionary = item.get_meta("grip_markers", {})
 	if not markers.is_empty():
+		# Authored sockets give the fist frame in the model: x toward the thumb, z toward the
+		# back of the hand.
 		var authored: Dictionary = {}
+		var space: Transform3D = item.global_transform
+		var shape: GripField = GripField.of(item.get_node_or_null("Visual") as Node3D, String(item.get_meta("kind", "")))
 		for side: int in markers:
-			var socket: Node3D = markers[side]
-			var frame: Basis = socket.global_basis.orthonormalized()
-			authored[side] = [socket.global_position, frame.z, 0.55, 0.012, false, -frame.y]
+			var socket: Transform3D = space.affine_inverse() * (markers[side] as Node3D).global_transform
+			authored[side] = HandHold.around(space, shape, socket.origin, socket.basis.x, socket.basis.z)
 		return authored
 	if RouteWeapons.handled(item):
 		return RouteWeapons.contacts(item)
