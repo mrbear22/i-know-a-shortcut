@@ -5,10 +5,15 @@ const API: int = 1
 const CORE: String = "core"
 const BUILTIN_ROOT: String = "res://content/packs"
 const MOD_ROOT: String = "user://mods"
-const KINDS: Array[String] = ["item", "contract", "prop", "rig", "body", "hat", "bandana", "shirt", "pants", "glasses", "skin"]
+const KINDS: Array[String] = ["sound", "item", "contract", "prop", "rig", "body", "level", "moment", "hat", "bandana", "shirt", "pants", "glasses", "skin"]
+const MELEE_FIELDS: Array[String] = ["damage", "hands", "grip", "shaft_x", "axial", "hit_sound"]
+const FIREARM_FIELDS: Array[String] = ["damage", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload"]
+const MODEL_FIELDS: Array[String] = ["model_layout", "model_scale", "model_length", "model_size", "model_rotation"]
 const OVERRIDES: Dictionary = {
-	"item": ["name", "desc", "price", "fans", "mass", "charges"],
+	"item": ["name", "desc", "price", "fans", "mass", "charges", "zoom_max", "stab", "damage", "hands", "grip", "shaft_x", "axial", "hit_sound", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload", "model_layout", "model_scale", "model_length", "model_size", "model_rotation"],
 	"contract": ["name", "desc", "client", "reward", "fans", "req_fans"],
+	"moment": ["name", "money", "fans", "limit"],
+	"sound": ["files", "loop"],
 	"body": ["name", "fans", "capsule_height", "scale", "yaw", "clavicle", "rig"],
 }
 const COLOR_FIELDS: Dictionary = {
@@ -18,10 +23,13 @@ const COLOR_FIELDS: Dictionary = {
 const ID_PATTERN: String = "^[a-z][a-z0-9_]{0,47}$"
 const FILE_PATTERN: String = "^[A-Za-z0-9_-]{1,64}$"
 const MAX_MANIFEST_BYTES: int = 1024 * 1024
+const MAX_SOUND_BYTES: int = 8 * 1024 * 1024
+const MAX_SOUND_FILES: int = 16
 
 var _definitions: Dictionary = {}
 var _models: Dictionary = {}
 var _motions: Dictionary = {}
+var _sounds: Dictionary = {}
 var _fingerprint: String = ""
 
 func _ready() -> void:
@@ -55,6 +63,10 @@ func definition(kind: String, id: String) -> Dictionary:
 func item_behavior(id: String) -> String:
 	return _definitions["item"].get(id, {}).get("use", "")
 
+## One scalar field of an item definition without copying the whole definition.
+func item_value(id: String, key: String, fallback: Variant = null) -> Variant:
+	return _definitions["item"].get(id, {}).get(key, fallback)
+
 func ids(kind: String) -> Array:
 	return _definitions.get(kind, {}).keys()
 
@@ -67,6 +79,25 @@ func prop(id: String) -> PackedScene:
 func motion(path: String) -> Dictionary:
 	return _motions.get(path, {}).duplicate(true)
 
+## Recorded variants of a sound definition; empty when the ID is not registered.
+func sound(id: String) -> Array:
+	return _sounds.get(id, [])
+
+## The level registered for a campaign stage: an exact match, otherwise the last level before it.
+func level_for(number: int) -> Dictionary:
+	var best: Dictionary = {}
+	for id: String in _definitions["level"]:
+		var level: Dictionary = _definitions["level"][id]
+		var stage: int = int(level["number"])
+		if stage <= number and (best.is_empty() or stage > int(best["number"])):
+			best = level
+	if best.is_empty():
+		for id: String in _definitions["level"]:
+			var level: Dictionary = _definitions["level"][id]
+			if best.is_empty() or int(level["number"]) < int(best["number"]):
+				best = level
+	return best.duplicate(true)
+
 func fingerprint() -> String:
 	return _fingerprint
 
@@ -75,6 +106,7 @@ func rebuild(packs: Dictionary) -> Dictionary:
 	_definitions.clear()
 	_models.clear()
 	_motions.clear()
+	_sounds.clear()
 	for kind in KINDS:
 		_definitions[kind] = {}
 	var shipped: Dictionary = _discover(BUILTIN_ROOT)
@@ -136,6 +168,7 @@ func _install(pack_id: String, folder: String, entries: Array, requires: Diction
 		staged[kind] = {}
 	var staged_models: Dictionary = {}
 	var staged_motions: Dictionary = {}
+	var staged_sounds: Dictionary = {}
 	var local_ids: Dictionary = {}
 	for entry in entries:
 		if not entry is Dictionary:
@@ -149,7 +182,7 @@ func _install(pack_id: String, folder: String, entries: Array, requires: Diction
 		var id: String = local_id if pack_id == CORE else pack_id + ":" + local_id
 		if staged[kind].has(id) or _definitions[kind].has(id) or (pack_id != CORE and local_ids.has(id)):
 			return "Duplicate %s ID: %s" % [kind, id]
-		for key: String in ["glb", "model_sha256", "model_template", "motion_sha256"]:
+		for key: String in ["glb", "model_sha256", "model_template", "motion_sha256", "sha256", "partner_sha256", "_streams"]:
 			if values.has(key):
 				return "Reserved field %s in %s" % [key, id]
 		var data: Dictionary = values.duplicate(true)
@@ -159,10 +192,10 @@ func _install(pack_id: String, folder: String, entries: Array, requires: Diction
 			data = staged[kind].get(base_id, _definitions[kind].get(base_id, {})).duplicate(true)
 			if data.is_empty():
 				return "Unknown template: " + base_id
-			for key in values:
-				if key not in OVERRIDES.get(kind, ["name", "fans"]) or not data.has(key) or not (_valid_value(data[key], values[key]) or (kind == "body" and key == "yaw" and (values[key] is int or values[key] is float))):
+			for key: String in values:
+				if key not in OVERRIDES.get(kind, ["name", "fans"]) or not _valid_override(kind, key, data.get(key), values[key]):
 					return "Invalid field %s in %s" % [key, id]
-				data[key] = type_convert(values[key], typeof(data[key]))
+				data[key] = type_convert(values[key], typeof(data[key])) if data.has(key) and not data[key] is Array else values[key]
 			if kind == "item":
 				data["model_template"] = data.get("model_template", base_id)
 		if entry.has("model"):
@@ -174,18 +207,31 @@ func _install(pack_id: String, folder: String, entries: Array, requires: Diction
 				return "Missing or invalid model in %s: %s" % [id, str(entry["model"])]
 			data["glb"] = path
 			data["model_sha256"] = asset["digest"]
-			if kind == "item" and not base_id.is_empty():
-				data.erase("model_layout")
 		var error: String = _validate(kind, data, pack_id, folder, requires, staged, staged_models, staged_motions)
 		if not error.is_empty():
 			return "%s (%s)" % [error, id]
+		if data.has("_streams"):
+			staged_sounds[id] = data["_streams"]
+			data.erase("_streams")
 		staged[kind][id] = data
 		local_ids[id] = true
 	for kind in KINDS:
 		_definitions[kind].merge(staged[kind])
 	_models.merge(staged_models)
 	_motions.merge(staged_motions)
+	_sounds.merge(staged_sounds)
 	return ""
+
+## A derived entry may override a public field with a value of the same shape. Weapon and
+## model fields may be added even when the template does not set them; _validate checks them.
+func _valid_override(kind: String, key: String, original: Variant, value: Variant) -> bool:
+	if original == null:
+		return kind == "item" and (key in MODEL_FIELDS or key in MELEE_FIELDS or key in FIREARM_FIELDS) and (value is bool or value is String or value is Array or value is int or value is float)
+	if kind == "body" and key == "yaw":
+		return value is int or value is float
+	if original is Array:
+		return value is Array and (kind == "sound" or value.size() == original.size())
+	return _valid_value(original, value)
 
 func _reference_allowed(id: String, pack_id: String, requires: Dictionary) -> bool:
 	if ":" not in id:
@@ -218,7 +264,26 @@ func _load_model(path: String, staged_models: Dictionary) -> Dictionary:
 	return asset
 
 func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, requires: Dictionary, staged: Dictionary, models: Dictionary, motions: Dictionary) -> String:
+	if kind == "sound":
+		return _validate_sound(data, folder)
+	if kind == "level":
+		if not folder.begins_with("res://"):
+			return "Levels are scenes and may only ship in built-in packs"
+		if not data.get("name") is String or not _valid_value(0, data.get("number")) or int(data["number"]) < 1:
+			return "Expected a level name and a positive stage number"
+		var scene: String = _asset_path(folder, data.get("scene"), ["tscn", "scn"])
+		if scene.is_empty() or not ResourceLoader.exists(scene, "PackedScene"):
+			return "Missing level scene"
+		data["scene"] = scene
+		data["sha256"] = FileAccess.get_sha256(scene)
+		return ""
 	if kind == "rig":
+		if data.has("partner_motion"):
+			var library: String = _asset_path(folder, data["partner_motion"], ["tres", "res"])
+			if not library.begins_with("res://") or not ResourceLoader.exists(library, "AnimationLibrary"):
+				return "Partner motion must be a bundled animation library"
+			data["partner_motion"] = library
+			data["partner_sha256"] = FileAccess.get_sha256(library)
 		var path: String = _asset_path(folder, data.get("motion"), ["json"])
 		var source: Variant = _read_json(path, CharacterRig.MAX_MOTION_BYTES) if not path.is_empty() else null
 		if source == null and path.begins_with("res://") and ResourceLoader.exists(path, "JSON"):
@@ -244,6 +309,13 @@ func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, 
 		var layout: Variant = data.get("model_layout", "")
 		if layout not in ["", "camera", "blade", "gun", "fit"] or (layout == "camera" and (not _valid_value(0.0, data.get("model_scale")) or data["model_scale"] <= 0)) or (layout in ["blade", "gun"] and (not _valid_value(0.0, data.get("model_length")) or data["model_length"] <= 0)):
 			return "Invalid model layout or dimensions"
+		if data.has("model_rotation"):
+			var rotation: Variant = data["model_rotation"]
+			if not rotation is Array or rotation.size() != 3:
+				return "Expected three model rotation angles in degrees"
+			for angle: Variant in rotation:
+				if (not angle is int and not angle is float) or not is_finite(float(angle)) or absf(float(angle)) > 360.0:
+					return "Invalid model rotation angle"
 		if layout == "fit":
 			var dimensions: Variant = data.get("model_size")
 			if not dimensions is Array or dimensions.size() != 3:
@@ -251,9 +323,15 @@ func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, 
 			for dimension in dimensions:
 				if not _valid_value(0.0, dimension) or dimension <= 0:
 					return "Expected positive model dimensions"
+		var weapon_error: String = _validate_weapon(data)
+		if not weapon_error.is_empty():
+			return weapon_error
 	elif kind == "contract":
 		if not data.get("need") is Dictionary or not _valid_value(0, data.get("req_fans")) or not _valid_value(0, data.get("reward")) or not _valid_value(0, data.get("fans")):
 			return "Expected conditions, reward and fan thresholds"
+	elif kind == "moment":
+		if not _valid_value(0, data.get("money")) or not _valid_value(0, data.get("fans")) or not _valid_value(0, data.get("limit")) or int(data["limit"]) < 1:
+			return "Expected money, fans and a positive limit per route"
 	elif kind == "body":
 		var rig_id: Variant = data.get("rig")
 		if not rig_id is String or not _reference_allowed(rig_id, pack_id, requires):
@@ -281,6 +359,92 @@ func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, 
 		if kind == "pants" and (not data.get("shorts") is bool or not data.get("footwear") is String):
 			return "Expected shorts flag and footwear"
 	return ""
+
+## Melee and firearm items carry the numbers their capability uses at runtime.
+func _validate_weapon(data: Dictionary) -> String:
+	var use: String = data["use"]
+	if use == "melee":
+		if not _positive(data.get("damage")) or data.get("hands") not in [1, 2, 1.0, 2.0] or not _valid_value(0.0, data.get("grip")):
+			return "Expected melee damage, hands (1 or 2) and grip"
+		if (data.has("shaft_x") and not _valid_value(0.0, data["shaft_x"])) or not data.get("axial", false) is bool or not data.get("hit_sound", "") is String:
+			return "Invalid melee shaft_x, axial or hit_sound"
+		data["hands"] = int(data["hands"])
+	elif use == "firearm":
+		for key: String in ["damage", "cooldown", "range", "reload"]:
+			if not _positive(data.get(key)):
+				return "Expected a positive firearm " + key
+		for key: String in ["spread", "kick"]:
+			if not _valid_value(0.0, data.get(key)):
+				return "Expected a firearm " + key
+		for key: String in ["pellets", "rounds"]:
+			if not _valid_value(0, data.get(key)) or int(data[key]) < 1:
+				return "Expected a whole firearm " + key
+			data[key] = int(data[key])
+		if not _valid_value(0.0, data.get("zoom")) or float(data["zoom"]) < 1.0:
+			return "Expected a firearm zoom of at least 1"
+		for key: String in ["sound", "reload_sound"]:
+			if not data.get(key) is String:
+				return "Expected a firearm " + key
+		for key: String in ["pistol", "scope", "flare"]:
+			if not data.get(key, false) is bool:
+				return "Expected a boolean " + key
+	return ""
+
+func _positive(value: Variant) -> bool:
+	return _valid_value(0.0, value) and float(value) > 0.0
+
+## A sound lists recorded variants. Bundled packs reference imported project files; mods ship
+## the files beside the manifest and they are read directly. The loaded streams travel in
+## "_streams" until _install moves them out of the definition.
+func _validate_sound(data: Dictionary, folder: String) -> String:
+	var files: Variant = data.get("files")
+	if not files is Array or files.is_empty() or files.size() > MAX_SOUND_FILES or not data.get("loop", false) is bool:
+		return "Expected 1-%d sound files and an optional loop flag" % MAX_SOUND_FILES
+	var streams: Array = []
+	var digests: Array = []
+	var paths: Array = []
+	for file: Variant in files:
+		var path: String = _asset_path(folder, file, ["wav", "mp3", "ogg"])
+		var stream: AudioStream = _load_sound(path)
+		if not stream:
+			return "Missing or invalid sound file: " + str(file)
+		if data.get("loop", false):
+			_set_loop(stream)
+		streams.append(stream)
+		paths.append(path)
+		digests.append(FileAccess.get_sha256(path))
+	data["files"] = paths
+	data["sha256"] = digests
+	data["_streams"] = streams
+	return ""
+
+static func _load_sound(path: String) -> AudioStream:
+	if path.is_empty():
+		return null
+	if path.begins_with("res://"):
+		return load(path) as AudioStream if ResourceLoader.exists(path, "AudioStream") else null
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if not file or file.get_length() > MAX_SOUND_BYTES:
+		return null
+	file.close()
+	match path.get_extension():
+		"wav":
+			return AudioStreamWAV.load_from_file(path)
+		"mp3":
+			return AudioStreamMP3.load_from_file(path)
+		"ogg":
+			return AudioStreamOggVorbis.load_from_file(path)
+	return null
+
+static func _set_loop(stream: AudioStream) -> void:
+	if stream is AudioStreamWAV:
+		var wav: AudioStreamWAV = stream as AudioStreamWAV
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_end = roundi(wav.get_length() * wav.mix_rate)
+	elif stream is AudioStreamMP3:
+		(stream as AudioStreamMP3).loop = true
+	elif stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = true
 
 func _valid_value(original: Variant, value: Variant) -> bool:
 	if original is bool:

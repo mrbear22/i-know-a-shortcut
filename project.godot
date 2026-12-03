@@ -43,6 +43,11 @@ window/stretch/aspect="expand"
 
 3d/physics_engine="Jolt Physics"
 
+[steam]
+
+initialization/app_data/app_id=480
+multiplayer_peer/max_channels=8
+
 [rendering]
 
 rendering_device/driver.windows="d3d12"

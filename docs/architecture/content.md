@@ -12,4 +12,12 @@ The catalog reads `manifest.json` from each pack directory under `res://content/
 
 Manifests declare `id`, `schema` (currently 1), `api` (currently 1, implied by legacy manifests), `version`, `requires` and `entries`. An entry declares `kind`, `id` and `values`. An optional `base` inherits a validated definition of the same kind and limits overrides to that kind's public fields. See the [shipped manifest](../../content/packs/core/manifest.json) for standalone definitions. Item, body and prop entries can declare `model`. External models are embedded GLBs beside the manifest. Bundled models can reference imported project GLBs and FBXs. The catalog fingerprint covers resolved definitions, local model digests and motion data. Exported builds need to retain the shipped manifests and model source files if they are to use the same source-byte digests as the editor.
 
+Item behaviour is selected by `use`. Items with `use: "melee"` declare `damage`, `hands` (1 or 2), `grip` in metres from the handle end and optionally `shaft_x`, `axial` and `hit_sound`. Items with `use: "firearm"` declare `damage`, `pellets`, `spread`, `cooldown`, `range`, `zoom`, `sound`, `reload_sound`, `kick`, `rounds`, `reload` and optionally `pistol`, `scope` and `flare`. A derived item may override these numbers and its `model_*` fields. When it supplies its own model, its own layout, bounds and `GripLeft`/`GripRight` sockets are used.
+
+A `moment` entry pays the crew for an incident caught on video: `name`, `money`, `fans` and `limit`, the most times it pays per route. Its ID is the incident kind the expedition reports (`attack`, `shot`, `fall`, `jeep`, `death`); an incident without a matching entry earns nothing.
+
+A `sound` entry lists one to sixteen recorded variants in `files` and an optional `loop` flag. Bundled packs reference imported project files. Mods place WAV, MP3 or OGG files beside the manifest. Gameplay plays a sound by its ID and falls back to the synthesised bank only for cues without a recording.
+
+A `level` entry declares a `name`, a stage `number` and a `scene`. Levels are scenes and may ship only in built-in packs. A campaign stage uses the level with that number, otherwise the last level before it.
+
 When an optional item is absent, its owned count and selected quantity remain in the team save. The active loadout omits it until its ID is registered again.

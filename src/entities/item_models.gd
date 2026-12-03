@@ -6,6 +6,9 @@ static func _weapon(scene: PackedScene, definition: Dictionary, n: Node3D) -> Ve
 	var inst: Node3D = scene.instantiate() as Node3D
 	var length: float = float(definition["model_length"])
 	var turn: Basis = Basis(Vector3(0, 1, 0), Vector3(0, 0, -1), Vector3(-1, 0, 0)) if definition["model_layout"] == "blade" else Basis(Vector3.UP, PI * 0.5)
+	if definition.has("model_rotation"):
+		var rotation: Array = definition["model_rotation"]
+		turn = Basis.from_euler(Vector3(rotation[0], rotation[1], rotation[2]) * (PI / 180.0))
 	var box := AABB()
 	var first := true
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
@@ -61,27 +64,21 @@ static func build(type: String) -> Array:
 	var scene: PackedScene = Content.model(path)
 	var layout: String = definition.get("model_layout", "")
 	var root: Node3D = Node3D.new()
-	if scene and layout in ["blade", "gun"]:
-		return [root, _weapon(scene, definition, root)]
-	if scene and layout == "camera":
-		var size: Vector3 = _prop(scene, float(definition["model_scale"]), root)
-		var led := MK.part(root, MK.sphere(0.018), Color("ff2a2a"), Vector3(size.x * 0.3, size.y * 0.45, -size.z * 0.2), Vector3.ZERO, Vector3.ONE, "glow")
-		led.name = "Led"
-		return [root, size]
-	if not scene or template != type:
-		var built: Array
+	# Without a model, an item (or the template it derives from) is built procedurally.
+	# With one, its own layout, bounds and authored grip sockets are used, so a derivative
+	# that ships a different model also gets matching collision and hand contacts.
+	if not scene:
 		if template != type:
 			root.free()
-			built = build(template)
-			root = built[0]
-		else:
-			built = _build_template(template, root)
-		if scene and path != Content.definition("item", template).get("glb", ""):
-			for child in root.get_children():
-				if child.name not in ["Led", "Mount"]:
-					child.free()
-			root.add_child(scene.instantiate())
-		return built
+			return build(template)
+		return _build_template(type, root)
+	if layout in ["blade", "gun"]:
+		return [root, _weapon(scene, definition, root)]
+	if layout == "camera":
+		var size: Vector3 = _prop(scene, float(definition["model_scale"]), root)
+		var led: MeshInstance3D = MK.part(root, MK.sphere(0.018), Color("ff2a2a"), Vector3(size.x * 0.3, size.y * 0.45, -size.z * 0.2), Vector3.ZERO, Vector3.ONE, "glow")
+		led.name = "Led"
+		return [root, size]
 	var instance: Node3D = scene.instantiate() as Node3D
 	root.add_child(instance)
 	var bounds: AABB
@@ -120,14 +117,6 @@ static func _build_template(type: String, n: Node3D) -> Array:
 			var lc: Color = {"tape_std": Color("f4f0e6"), "tape_long": Color("f2c21b"), "tape_rec": Color("d9393b")}[type]
 			MK.part(n, MK.box(Vector3(0.16, 0.058, 0.07)), lc, Vector3(0, 0.001, 0.014))
 			size = Vector3(0.24, 0.07, 0.16)
-		"tripod":
-			for k in 3:
-				var a := TAU * k / 3.0
-				MK.part(n, MK.cyl(0.02, 0.025, 1.35), Color("2e2e33"), Vector3(sin(a) * 0.22, 0.62, cos(a) * 0.22), Vector3(-cos(a) * 13.0, 0, sin(a) * 13.0))
-			MK.part(n, MK.cyl(0.07, 0.06, 0.1), Color("44474f"), Vector3(0, 1.3, 0))
-			var mount := MK.pivot(n, Vector3(0, 1.46, 0), "Mount")
-			mount.name = "Mount"
-			size = Vector3(0.5, 1.36, 0.5)
 		"mic":
 			MK.part(n, MK.cyl(0.018, 0.022, 1.7), Color("2e2e33"), Vector3(0, 0, -0.55), Vector3(90, 0, 0))
 			MK.part(n, MK.capsule(0.09, 0.42), Color("8f8f86"), Vector3(0, 0, -1.45), Vector3(90, 0, 0))

@@ -22,7 +22,7 @@ static func two_handed(_item: RigidBody3D, _size: Vector3) -> bool:
 	return true
 
 static func axial_tool(item: RigidBody3D) -> bool:
-	return item.get_meta("kind", "") in ["shovel", "axe", "paddle"]
+	return bool(Content.item_value(String(item.get_meta("kind", "")), "axial", false))
 
 static func placeable(item: RigidBody3D) -> bool:
 	return item != null and RouteWeapons.kind(item) in RouteWeapons.BUILDING
@@ -37,11 +37,13 @@ static func long_axis(size: Vector3) -> int:
 static func placement_reach(item: RigidBody3D, reach: float) -> float:
 	return clampf(reach, -0.11, 0.95 if long_axis(dimensions(item)) >= 0 else 0.60)
 
-static func placement_pose(facing: Transform3D, item: RigidBody3D, rotation: Vector3, reach: float, eye_height: float, pitch: float) -> Transform3D:
+static func placement_pose(facing: Transform3D, item: RigidBody3D, rotation: Vector3, reach: float, eye_height: float, pitch: float, pickup: Variant = null) -> Transform3D:
 	var size: Vector3 = dimensions(item)
 	var axis: int = long_axis(size)
 	var basis: Basis = facing.basis * Basis.from_euler(rotation)
-	if axis == Vector3.AXIS_Z:
+	if pickup is Transform3D:
+		basis *= pickup.basis
+	elif axis == Vector3.AXIS_Z:
 		basis = basis * Basis(Vector3.UP, PI * 0.5)
 	var forward: Vector3 = -facing.basis.z
 	var projected: Vector3 = (basis.transposed() * forward).abs()
@@ -53,7 +55,28 @@ static func placement_pose(facing: Transform3D, item: RigidBody3D, rotation: Vec
 		var alignment: float = lengthwise.dot(forward)
 		slide = forward.lerp(lengthwise * signf(alignment), smoothstep(0.12, 0.82, absf(alignment)))
 	var center: Vector3 = facing.origin + forward * (depth + 0.49) + Vector3.UP * hand_height
+	if pickup is Transform3D:
+		center = facing.origin + forward * 0.61 + Vector3.UP * hand_height - basis * pickup.origin
 	return Transform3D(basis, center + slide * placement_reach(item, reach))
+
+## The basis is relative to the holder's facing, and the origin is the point on the item.
+static func pickup_anchor(facing: Transform3D, item: RigidBody3D, point: Vector3) -> Transform3D:
+	var reach: Vector3 = point if point.is_finite() else item.to_local(facing.origin + Vector3.UP * 0.66)
+	var grip: Vector3 = _surface_point(item, reach)[0]
+	return Transform3D(facing.basis.inverse() * item.global_basis.orthonormalized(), grip)
+
+static func _surface_point(item: RigidBody3D, probe: Vector3) -> Array:
+	var half: Vector3 = (dimensions(item) * 0.5).max(Vector3.ONE * 0.01)
+	if item.get_meta("grip_surface", "box") == "ellipsoid":
+		var radial: Vector3 = probe / half
+		var at: Vector3 = (radial.normalized() if not radial.is_zero_approx() else Vector3.UP) * half
+		return [at, (at / (half * half)).normalized()]
+	var at: Vector3 = probe.clamp(-half, half)
+	var side: int = (half - at.abs()).min_axis_index()
+	var normal := Vector3.ZERO
+	normal[side] = -1.0 if at[side] < 0.0 else 1.0
+	at[side] = normal[side] * half[side]
+	return [at, normal]
 
 static func colliders(item: RigidBody3D) -> Array[CollisionShape3D]:
 	var shapes: Array[CollisionShape3D] = []
@@ -91,34 +114,62 @@ static func sweep(space: PhysicsDirectSpaceState3D, shapes: Array[CollisionShape
 	return fraction
 
 ## Try grips measured from the explorer, even if the item started inside geometry.
-## Null means that there is no reachable space to hold the item in this direction.
-static func constrain_carry(item: RigidBody3D, desired: Transform3D, holder: CharacterBody3D, mask: int) -> Variant:
+## When every grip is blocked, the item keeps the last clear pose relative to the holder,
+## so turning or pushing it into the explorer's own body stops instead of passing through.
+static func constrain_carry(item: RigidBody3D, desired: Transform3D, holder: CharacterBody3D, mask: int) -> Transform3D:
 	var shapes: Array[CollisionShape3D] = colliders(item)
 	if shapes.is_empty():
 		return desired
+	var result: Array = _clear_carry(item, shapes, desired, holder, mask)
+	var frame: Transform3D = holder.global_transform
+	if result[1]:
+		item.set_meta(CLEAR_CARRY, [holder.get_instance_id(), frame.affine_inverse() * (result[0] as Transform3D)])
+		return result[0]
+	var last: Array = item.get_meta(CLEAR_CARRY, [])
+	if last.size() == 2 and int(last[0]) == holder.get_instance_id():
+		var kept: Transform3D = frame * (last[1] as Transform3D)
+		var space: PhysicsDirectSpaceState3D = item.get_world_3d().direct_space_state
+		if fits(space, shapes, shape_query(mask, [item.get_rid()]), kept):
+			return kept
+	return result[0]
+
+## The meta key of the last carried pose that was clear of the world and the holder.
+const CLEAR_CARRY: StringName = &"clear_carry"
+
+## [pose, clear]: the first clear grip, or a tucked fallback that is not clear.
+static func _clear_carry(item: RigidBody3D, shapes: Array[CollisionShape3D], desired: Transform3D, holder: CharacterBody3D, mask: int) -> Array:
 	var space: PhysicsDirectSpaceState3D = item.get_world_3d().direct_space_state
 	var query: PhysicsShapeQueryParameters3D = shape_query(mask, [item.get_rid()])
 	var shoulder: Vector3 = holder.global_position + Vector3.UP * 0.88
 	var ray := PhysicsRayQueryParameters3D.create(shoulder, desired.origin, mask, [item.get_rid(), holder.get_rid()])
 	ray.hit_from_inside = true
 	if _available_grip(space, shapes, query, ray, desired):
-		return desired
+		return [desired, true]
 
 	var horizontal: Vector3 = (desired.origin - holder.global_position).slide(Vector3.UP)
 	var closer: Transform3D = desired
 	for retraction: float in [0.12, 0.18, 0.28, 0.42, 0.58]:
 		closer.origin = desired.origin - horizontal * retraction
 		if _available_grip(space, shapes, query, ray, closer):
-			return closer
+			return [closer, true]
 		var raised: Transform3D = closer.translated(Vector3.UP * 0.28)
 		if _available_grip(space, shapes, query, ray, raised):
-			return raised
+			return [raised, true]
 	var side: Vector3 = horizontal.normalized().cross(Vector3.UP) * 0.28
 	for offset: Vector3 in [side, -side]:
 		var tucked: Transform3D = closer.translated(offset + Vector3.UP * 0.16)
 		if _available_grip(space, shapes, query, ray, tucked):
-			return tucked
-	return null
+			return [tucked, true]
+	for lift: float in [0.30, 0.52]:
+		var raised: Transform3D = desired.translated(Vector3.UP * lift)
+		if _available_grip(space, shapes, query, ray, raised):
+			return [raised, true]
+	for distance: float in [0.14, 0.30]:
+		var forward: Transform3D = desired.translated(horizontal.normalized() * distance)
+		if _available_grip(space, shapes, query, ray, forward):
+			return [forward, true]
+	# A fully blocked grip stays tucked in until the explorer moves or turns.
+	return [closer.translated(Vector3.UP * 0.18), false]
 
 static func _available_grip(space: PhysicsDirectSpaceState3D, shapes: Array[CollisionShape3D],
 		query: PhysicsShapeQueryParameters3D, ray: PhysicsRayQueryParameters3D, pose: Transform3D) -> bool:
@@ -139,7 +190,7 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 	var position := Vector3(0.0 if both else 0.27, 1.0 if both else 0.98, -0.47 - minf(depth * 0.5, 0.34))
 	var tall := size.y > maxf(size.x, size.z) * 2.0
 	if tall and not axial_tool(item):
-		# A tall item such as a folded tripod is carried lying across the forearms, so it
+		# A tall item is carried lying across the forearms, so it
 		# neither crosses the face nor needs arms longer than a toy's.
 		return player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.FORWARD, PI * 0.5),
 			Vector3(0.0, 0.92, -0.50 - size.x * 0.5 - reach))
@@ -158,7 +209,15 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 	position.z -= reach
 	return player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.UP, yaw), position)
 
-static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
+static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = null) -> Dictionary:
+	var markers: Dictionary = item.get_meta("grip_markers", {})
+	if not markers.is_empty():
+		var authored: Dictionary = {}
+		for side: int in markers:
+			var socket: Node3D = markers[side]
+			var frame: Basis = socket.global_basis.orthonormalized()
+			authored[side] = [socket.global_position, frame.z, 0.55, 0.012, false, -frame.y]
+		return authored
 	if RouteWeapons.handled(item):
 		return RouteWeapons.contacts(item)
 	var half := dimensions(item) * 0.5
@@ -170,6 +229,17 @@ static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
 	var aperture := clampf(minf(half.x, minf(half.y, half.z)) * 2.0, 0.06, 0.45)
 	var curl := lerpf(0.91, 0.32, inverse_lerp(0.06, 0.45, aperture))
 	var result := {}
+	if pickup is Transform3D:
+		var face: Array = _surface_point(item, pickup.origin)
+		var normal: Vector3 = face[1]
+		var across: Vector3 = local_right.slide(normal).normalized()
+		if across.is_zero_approx():
+			across = local_forward.slide(normal).normalized()
+		for side: int in [1, -1]:
+			var palm: Array = _surface_point(item, pickup.origin + across * side * 0.17)
+			var palm_normal: Vector3 = item.global_basis * palm[1]
+			result[side] = [item.to_global(palm[0]), palm_normal, 0.78, 0.017, false, -player.basis.z]
+		return result
 	var grip_down := item.global_basis.inverse()*Vector3.DOWN
 	var radial := Vector3(grip_down.x,grip_down.y,0.0).normalized()
 	if radial.is_zero_approx():
@@ -235,5 +305,6 @@ static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
 				off.x = cylinder_radial.x * half.x
 				off.z = cylinder_radial.y * half.z
 				normal = Vector3(cylinder_radial.x / half.x, 0.0, cylinder_radial.y / half.z).normalized()
-		result[side] = [item.to_global(off), item.global_basis * normal, curl]
+		var fingers: Vector3 = -item.global_basis.y if item.get_meta("kind", "") == "mic" else -player.basis.z
+		result[side] = [item.to_global(off), item.global_basis * normal, curl, 0.017, false, fingers]
 	return result

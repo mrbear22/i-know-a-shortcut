@@ -5,8 +5,6 @@ extends Control
 const CARD_WIDTH := 460.0
 
 var name_e: LineEdit
-var ip_e: LineEdit
-var port_e: LineEdit
 var status_l: Label
 var card_body: VBoxContainer
 var _page := ""
@@ -25,7 +23,7 @@ func _ready() -> void:
 		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		add_child(bg)
 	var shade := ColorRect.new()
-	shade.color = Color(0.04, 0.06, 0.03, 0.45)
+	shade.color = Color(0.03, 0.05, 0.04, 0.55)
 	shade.anchor_left = 0.6
 	shade.anchor_right = 1.0
 	shade.anchor_bottom = 1.0
@@ -40,16 +38,10 @@ func _ready() -> void:
 	var column := UIK.vbox(16)
 	column.custom_minimum_size.x = CARD_WIDTH
 	side.add_child(column)
-	var logo := UIK.label("I Know a", 58, UIK.ORANGE, true)
-	logo.add_theme_font_override("font", UIK.display())
-	logo.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
-	logo.add_theme_constant_override("shadow_offset_y", 5)
-	logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var logo := UIK.vbox(-2)
+	logo.add_child(_logo_line("I Know a", 44, UIK.GOLD))
+	logo.add_child(_logo_line("Shortcut!", 76, UIK.IVORY))
 	column.add_child(logo)
-	var sub := UIK.label("Shortcut!", 64, UIK.CREAM, true)
-	sub.add_theme_font_override("font", UIK.display())
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	column.add_child(sub)
 	var card := UIK.card()
 	column.add_child(card)
 	var pad := MarginContainer.new()
@@ -76,73 +68,76 @@ func _ready() -> void:
 	name_e = LineEdit.new()
 	name_e.text = Profile.player_name
 	name_e.max_length = 20
-	ip_e = LineEdit.new()
-	ip_e.placeholder_text = "IP хоста, напр. 192.168.0.12"
-	ip_e.text = str(Settings.get_value("last_address"))
-	port_e = LineEdit.new()
-	port_e.text = str(int(Settings.get_value("last_port")))
-	port_e.custom_minimum_size.x = 110
-	for field in [name_e, ip_e, port_e]:
-		field.custom_minimum_size.y = 44
-	name_e.text_submitted.connect(func(_t): _primary())
-	ip_e.text_submitted.connect(func(_t): _join())
-	port_e.text_submitted.connect(func(_t): _primary())
-	Net.join_failed.connect(_on_join_failed)
+	name_e.custom_minimum_size.y = 44
+	name_e.text_submitted.connect(func(_t: String) -> void: _primary())
+	Net.join_failed.connect(set_status)
+	Net.host_failed.connect(set_status)
 	_show("menu")
 
 func _exit_tree() -> void:
-	for field in [name_e, ip_e, port_e]:
-		if is_instance_valid(field) and not field.is_inside_tree():
-			field.queue_free()
+	if is_instance_valid(name_e) and not name_e.is_inside_tree():
+		name_e.queue_free()
 
 func _show(page: String) -> void:
 	_page = page
-	# the input fields survive page switches so typed text is kept
-	for field in [name_e, ip_e, port_e]:
-		if field.get_parent():
-			field.get_parent().remove_child(field)
+	# the name field survives page switches so typed text is kept
+	if name_e.get_parent():
+		name_e.get_parent().remove_child(name_e)
 	for c in card_body.get_children():
 		card_body.remove_child(c)
 		c.queue_free()
-	status_l.text = ""
+	set_status("")
 	match page:
 		"host":
 			_title("Створити гру")
 			_field("Ваше ім'я", name_e)
-			_field("Порт", port_e)
-			_note("Напарники вводять ваш IP і цей порт. Для гри через інтернет відкрийте UDP-порт або скористайтеся Radmin VPN, ZeroTier чи Tailscale.")
-			_actions("Створити", _host)
+			card_body.add_child(UIK.label("Кампанія", 16, UIK.MUTED, true))
+			_fill_campaigns()
+			_actions("", Callable())
 			name_e.grab_focus.call_deferred()
+			_show_steam_problem()
 		"join":
 			_title("Приєднатися")
 			_field("Ваше ім'я", name_e)
-			var row := UIK.hbox(10)
-			ip_e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			row.add_child(ip_e)
-			row.add_child(port_e)
-			_field("Адреса хоста і порт", row)
-			_note("Версія гри й моди мають збігатися з хостом.")
-			_actions("Приєднатися", _join)
-			ip_e.grab_focus.call_deferred()
+			_note("Ігри друзів у Steam. Також можна прийняти запрошення або натиснути «Приєднатися до гри» у списку друзів Steam.")
+			var list := UIK.vbox(8)
+			card_body.add_child(list)
+			_fill_friend_lobbies(list)
+			_actions("Оновити", func() -> void: _fill_friend_lobbies(list))
+			_show_steam_problem()
 		"help":
 			_title("Як грати")
-			_note("Один гравець створює гру, решта приєднуються за його IP. Після вступу команда потрапить у джунглі.")
+			_note("Один гравець створює гру в Steam, друзі приєднуються за запрошенням або через список друзів. Спершу команда збирається на екрані збору: там можна поговорити в мікрофон і налаштуватися, а хост починає експедицію.")
 			_note("Досліджуйте місцевість пішки або на джипі й зберіться біля фінішу. Після фінішу відкриється табір із магазином, дошкою завдань і наступним виїздом. Якщо вся команда загине, кампанія почнеться знову.")
 			_note("Клавіші й чутливість миші — у Налаштуваннях.")
 			_actions("", Callable())
 		_:
-			_menu_button("Створити гру", func(): _show("host"))
+			UIK.primary(_menu_button("Створити гру", func(): _show("host")))
 			_menu_button("Приєднатися", func(): _show("join"))
 			_menu_button("Як грати", func(): _show("help"))
 			_menu_button("Налаштування", _open_settings)
 			_menu_button("Вийти", func(): get_tree().quit())
 
-func _menu_button(text: String, cb: Callable) -> void:
+func _menu_button(text: String, cb: Callable) -> Button:
 	var b := UIK.button(text, cb)
-	b.custom_minimum_size.y = 54
+	b.custom_minimum_size.y = 56
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.add_theme_font_override("font", UIK.display())
-	b.add_theme_font_size_override("font_size", 24)
+	b.add_theme_font_size_override("font_size", 26)
 	card_body.add_child(b)
+	return b
+
+## A logo line in the HUD lettering: display font, dark outline and a hard drop.
+func _logo_line(text: String, size: int, tint: Color) -> Label:
+	var line := UIK.label(text, size, tint, true)
+	line.add_theme_font_override("font", UIK.display())
+	line.add_theme_color_override("font_outline_color", Color(0.04, 0.06, 0.05))
+	line.add_theme_constant_override("outline_size", maxi(6, size / 7))
+	line.add_theme_color_override("font_shadow_color", Color(0.02, 0.03, 0.02, 0.85))
+	line.add_theme_constant_override("shadow_offset_x", 0)
+	line.add_theme_constant_override("shadow_offset_y", maxi(3, size / 14))
+	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return line
 
 func _title(text: String) -> void:
 	var t := UIK.label(text, 32, UIK.INK, true)
@@ -169,7 +164,7 @@ func _actions(text: String, cb: Callable) -> void:
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(gap)
 	if not text.is_empty():
-		var b := UIK.button(text, cb, 200)
+		var b := UIK.primary(UIK.button(text, cb, 200))
 		b.custom_minimum_size.y = 48
 		row.add_child(b)
 	card_body.add_child(row)
@@ -180,11 +175,10 @@ func _open_settings() -> void:
 func set_status(t: String) -> void:
 	if status_l:
 		status_l.text = t
+		status_l.visible = not t.is_empty()
 
 func _primary() -> void:
-	if _page == "join":
-		_join()
-	elif _page == "host":
+	if _page == "host":
 		_host()
 
 func _save_name() -> void:
@@ -193,36 +187,99 @@ func _save_name() -> void:
 		Profile.player_name = n
 		Profile.save()
 
-func _port() -> int:
-	var text := port_e.text.strip_edges()
-	return text.to_int() if text.is_valid_int() and text.to_int() > 0 and text.to_int() < 65536 else -1
+func _show_steam_problem() -> void:
+	if not Net.steam_ready:
+		set_status(Net.steam_error)
+
+func _fill_friend_lobbies(list: VBoxContainer) -> void:
+	for child: Node in list.get_children():
+		child.queue_free()
+	var lobbies: Array[Dictionary] = Net.friend_lobbies()
+	if lobbies.is_empty():
+		var empty := UIK.card(UIK.DARK)
+		var hint := UIK.label("Зараз ніхто з друзів не відкрив гру. Попросіть хоста надіслати запрошення.", 16, UIK.MUTED)
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty.add_child(hint)
+		list.add_child(empty)
+		return
+	for entry: Dictionary in lobbies:
+		var lobby: int = int(entry["lobby"])
+		var row := UIK.card(UIK.DARK)
+		var line := UIK.hbox(12)
+		row.add_child(line)
+		var who := UIK.label(str(entry["name"]), 20, UIK.IVORY, true)
+		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		who.clip_text = true
+		line.add_child(who)
+		line.add_child(UIK.button("Приєднатися", func() -> void: _join(lobby), 150))
+		list.add_child(row)
+
+## Saved campaigns to continue, a new one, and the always-rich debug campaign.
+func _fill_campaigns() -> void:
+	var saved: Array[Dictionary] = Game.slots().filter(func(slot: Dictionary) -> bool: return not slot["debug"])
+	if not saved.is_empty():
+		var list := UIK.vbox(8)
+		for slot: Dictionary in saved:
+			list.add_child(_campaign_row(slot))
+		var scroll := UIK.scroll(list)
+		scroll.custom_minimum_size.y = mini(saved.size(), 3) * 84
+		card_body.add_child(scroll)
+	var fresh := UIK.primary(UIK.button("Нова кампанія", func() -> void: _host_new(false)))
+	fresh.custom_minimum_size.y = 50
+	card_body.add_child(fresh)
+	card_body.add_child(UIK.button("Налагоджувальна кампанія", func() -> void: _host_new(true)))
+
+func _campaign_row(slot: Dictionary) -> Control:
+	var row := UIK.card(UIK.DARK)
+	var line := UIK.hbox(12)
+	row.add_child(line)
+	var text := UIK.vbox(0)
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var team := UIK.label(str(slot["team"]), 20, UIK.IVORY, true)
+	team.clip_text = true
+	team.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	text.add_child(team)
+	var local: Dictionary = Time.get_datetime_dict_from_unix_time(int(slot["modified"]) + int(Time.get_time_zone_from_system()["bias"]) * 60)
+	var played: String = "%02d.%02d %02d:%02d" % [local["day"], local["month"], local["hour"], local["minute"]]
+	text.add_child(UIK.label("День %d · рівень %d · %s · %s" % [int(slot["day"]), int(slot["level"]), UIK.money(int(slot["money"])), played], 15, UIK.MUTED))
+	line.add_child(text)
+	var path: String = slot["path"]
+	var play := UIK.button("Грати", func() -> void: _host_slot(path), 110)
+	play.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(play)
+	return row
+
+func _host_slot(path: String) -> void:
+	Game.select_slot(path)
+	_host()
+
+func _host_new(debug: bool) -> void:
+	if debug and FileAccess.file_exists(Game.DEBUG_SAVE_PATH):
+		Game.select_slot(Game.DEBUG_SAVE_PATH)
+	elif Game.create_slot(debug) != OK:
+		set_status("Не вдалося створити збереження.")
+		return
+	_host()
 
 func _host() -> void:
 	_save_name()
-	var port := _port()
-	if port < 0:
-		set_status("Порт має бути числом від 1 до 65535.")
-		return
-	Settings.set_value("last_port", port)
-	var err: int = get_node("/root/Main").start_host(port)
+	var err: Error = get_node("/root/Main").host_game()
 	if err == ERR_FILE_NOT_FOUND:
 		set_status("У цій збірці немає ігрової мапи.")
+	elif err == ERR_UNAVAILABLE:
+		set_status(Net.steam_error)
 	elif err != OK:
-		set_status("Не вдалося відкрити порт %d (%s). Можливо, він уже зайнятий." % [port, error_string(err)])
+		set_status("Не вдалося створити лобі (%s)." % error_string(err))
+	else:
+		set_status("Створення лобі…")
 
-func _join() -> void:
+func _join(lobby: int) -> void:
 	_save_name()
-	var port := _port()
-	var address := ip_e.text.strip_edges()
-	if port < 0 or address.is_empty():
-		set_status("Вкажіть адресу хоста й порт від 1 до 65535.")
-		return
-	Settings.data["last_address"] = address
-	Settings.set_value("last_port", port)
-	set_status("Підключення…")
-	var err: int = get_node("/root/Main").start_join(address, port)
-	if err != OK:
-		set_status("Помилка підключення (%s)." % error_string(err))
-
-func _on_join_failed(content_mismatch: bool) -> void:
-	set_status("Хост має іншу версію гри або інші моди." if content_mismatch else "Не вдалося підключитися до хоста.")
+	var err: Error = Net.join_lobby(lobby)
+	if err == ERR_UNAVAILABLE:
+		set_status(Net.steam_error)
+	elif err != OK:
+		set_status("Не вдалося приєднатися (%s)." % error_string(err))
+	else:
+		set_status("Підключення…")

@@ -1,5 +1,6 @@
 extends Node
-## New campaigns begin at the first level. The camp connects later expeditions.
+## A session opens on the gathering screen; the host starts the campaign from there. New
+## campaigns begin at the first level, and the camp is reached only after a finished route.
 ## Main always exists on every peer, so cross-scene RPCs (lobby poses, clips, route end) live here.
 
 const Navigator := preload("res://src/ui/route_navigator.gd")
@@ -7,7 +8,10 @@ const Clips := preload("res://src/route/expedition_camera.gd")
 
 signal panel_closed
 
-@export var course_scene: PackedScene
+## The level scene that content packs register for the next campaign stage.
+var course_scene: PackedScene:
+	get:
+		return _level_scene(Game.next_level())
 
 var ui_layer: CanvasLayer
 var screen: Control
@@ -20,6 +24,8 @@ var _settling_route: bool = false
 var _pending_report: Dictionary = {}
 var _navigation: Navigator
 var _navigation_seed: int = 0
+var _gathering: bool = false
+var _payout: Dictionary = {}
 
 func _ready() -> void:
 	ui_layer = CanvasLayer.new()
@@ -48,24 +54,53 @@ func _set_screen(next: Control) -> void:
 
 func show_main_menu() -> void:
 	_navigation = null
+	_gathering = false
+	_payout = {}
 	_remove_journey()
 	_remove_lobby()
 	_set_screen(preload("res://src/ui/main_menu.gd").new())
 
-func start_host(port := Net.DEFAULT_PORT) -> int:
+## Opens a Steam lobby; the session starts when `Net.hosted` arrives.
+func host_game() -> Error:
 	if course_scene == null:
 		return ERR_FILE_NOT_FOUND
-	var error := Net.host(port)
-	if error == OK:
-		Game.host_load()
-		if Game.next_level() == 1:
-			_start_navigation("outbound", randi())
-		else:
-			_show_team()
-	return error
+	if not Net.hosted.is_connected(_begin_hosting):
+		Net.hosted.connect(_begin_hosting)
+	return Net.host_lobby()
 
-func start_join(address: String, port := Net.DEFAULT_PORT) -> int:
-	return Net.join(address, port)
+## Starts a session over an already connected transport (used by the session test).
+func start_session(peer: MultiplayerPeer, as_host: bool) -> Error:
+	if as_host and course_scene == null:
+		return ERR_FILE_NOT_FOUND
+	Net.attach(peer, as_host)
+	if as_host:
+		_begin_hosting()
+	return OK
+
+func _begin_hosting() -> void:
+	Game.host_load()
+	_gathering = true
+	_show_party()
+
+## Host: leaves the gathering screen for the first route, or for camp in a later campaign stage.
+func begin_campaign() -> void:
+	if not Net.is_server() or not _gathering:
+		return
+	_gathering = false
+	if Game.next_level() == 1:
+		_start_navigation("outbound", randi())
+	else:
+		_show_team.rpc()
+		_show_team()
+
+@rpc("authority", "reliable")
+func _show_party() -> void:
+	_navigation = null
+	_remove_journey()
+	_remove_lobby()
+	_set_screen(preload("res://src/ui/party_screen.gd").new())
+	if DisplayServer.get_name() != "headless":
+		Sfx.music("lobby")
 
 func quit_to_menu() -> void:
 	Net.leave()
@@ -109,8 +144,23 @@ func close_panel() -> void:
 		panel_closed.emit()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+	if not (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE):
+		return
+	if is_instance_valid(panel):
 		close_panel()
+	elif Net.online() and is_instance_valid(screen):
+		# session screens without a menu of their own (gathering, route map, earnings)
+		confirm_leave()
+
+## Asks before leaving the session; the host's leaving ends it for the whole crew.
+func confirm_leave() -> void:
+	var dialog: Array = UIK.modal("Вийти в меню?", Vector2(620, 200), "Гра закриється для всієї команди." if Net.is_server() else "Ви покинете гру команди.")
+	var row: HBoxContainer = UIK.hbox(12)
+	row.alignment = BoxContainer.ALIGNMENT_END
+	row.add_child(UIK.button("Залишитися", close_panel, 180))
+	row.add_child(UIK.primary(UIK.button("Вийти", quit_to_menu, 180)))
+	(dialog[1] as VBoxContainer).add_child(row)
+	open_panel(dialog[0])
 
 # ---------------------------------------------------------------- lobby replication
 ## Each peer owns its own walker in camp; poses are cosmetic, so they go straight to everyone.
@@ -148,7 +198,6 @@ func _navigation_completed(navigation: Navigator) -> void:
 	if navigation.kind == "return":
 		_show_team.rpc()
 		_show_team()
-		Game.announce_route_result()
 	else:
 		start_journey(_navigation_seed)
 
@@ -167,14 +216,19 @@ func _sync_journey(peer: int) -> void:
 		_launch_journey.rpc_id(peer, journey.seed_value, expedition_loadout, journey.level_number)
 		if not journey.settlement_error.is_empty():
 			_route_save_failed.rpc_id(peer, journey.settlement_error)
+	elif not _payout.is_empty():
+		_show_payout.rpc_id(peer, _payout)
 	elif is_instance_valid(_navigation):
 		_show_navigation.rpc_id(peer, _navigation.kind, _navigation_seed, _navigation.elapsed)
+	elif _gathering:
+		_show_party.rpc_id(peer)
 	else:
 		_show_team.rpc_id(peer)
 
 @rpc("authority", "reliable")
 func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> void:
-	if course_scene == null:
+	var course: PackedScene = _level_scene(level_number)
+	if course == null:
 		quit_to_menu()
 		screen.set_status("У цій збірці немає ігрової мапи.")
 		return
@@ -186,8 +240,13 @@ func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> v
 	journey = RouteJourney.new()
 	journey.name = "Journey"
 	add_child(journey)
-	journey.setup(course_scene.instantiate() as Node3D, run_seed, loadout, level_number)
+	journey.setup(course.instantiate() as Node3D, run_seed, loadout, level_number)
 	Sfx.music("journey")
+
+## The scene of the level registered for a campaign stage, or null when no pack provides one.
+func _level_scene(number: int) -> PackedScene:
+	var level: Dictionary = Content.level_for(number)
+	return load(level["scene"]) as PackedScene if not level.is_empty() else null
 
 ## Host: everyone returns to camp and the route is settled. A client asks the host, which
 ## agrees once the route is over (a client cannot end a running expedition for the crew).
@@ -216,8 +275,32 @@ func end_journey() -> void:
 		_route_save_failed(message)
 		_settling_route = false
 		return
-	_start_navigation("retry" if campaign_reset else "return", randi())
+	if campaign_reset:
+		_start_navigation("retry", randi())
+	else:
+		_payout = Game.state.get("last_report", {})
+		_show_payout.rpc(_payout)
+		_show_payout(_payout)
 	_settling_route = false
+
+## What the crew earned with its footage, shown before the drive home to camp.
+@rpc("authority", "reliable")
+func _show_payout(report: Dictionary) -> void:
+	_navigation = null
+	_remove_journey()
+	_remove_lobby()
+	var payout: Control = preload("res://src/ui/payout_screen.gd").new()
+	payout.set("report", report)
+	_set_screen(payout)
+	if DisplayServer.get_name() != "headless":
+		Sfx.music("lobby")
+
+## Host: everyone leaves the earnings screen for the drive back to camp.
+func return_to_camp() -> void:
+	if not Net.is_server() or _payout.is_empty():
+		return
+	_payout = {}
+	_start_navigation("return", randi())
 
 @rpc("any_peer", "call_remote", "reliable")
 func _request_end_journey() -> void:

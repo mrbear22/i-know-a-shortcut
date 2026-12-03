@@ -8,16 +8,16 @@ const PROP_MODELS := {"log":"WoodLog_Moss", "branch":"WoodLog", "stone":"Rock_Mo
 ## Pack models whose working end points up (+Y) and so turns the other way onto -Z.
 const HEAD_UP := {"Axe": -1}
 const MATERIALS := {
-	"log": {"size": Vector3(0.47, 0.48, 4.1), "mass": 18.0, "color": "745033"},
-	"plank": {"size": Vector3(0.93, 0.15, 6.0), "mass": 8.0, "color": "a47946"},
-	"branch": {"size": Vector3(0.19, 0.20, 2.4), "mass": 3.0, "color": "865f3c"},
-	"stone": {"size": Vector3(0.46, 0.38, 0.60), "mass": 6.0, "color": "858174", "grip_surface": "ellipsoid"},
-	"crate": {"size": Vector3(0.82, 0.62, 0.64), "mass": 4.0, "color": "99724d"},
-	"barrel": {"size": Vector3(0.55, 0.72, 0.55), "mass": 5.0, "color": "956752", "grip_surface": "cylinder"},
-	"shovel": {"size":Vector3(0.23,0.14,1.32),"mass":3.3,"color":"8c8977"},
-	"axe": {"size":Vector3(0.24,0.11,0.82),"mass":2.8,"color":"857866"},
+	"log": {"size": Vector3(0.47, 0.48, 4.1), "mass": 18.0, "color": "745033", "impact": "wood_hit", "hard_impact": "heavy_fall", "place": "plank_place"},
+	"plank": {"size": Vector3(0.93, 0.15, 6.0), "mass": 8.0, "color": "a47946", "impact": "wood_hit", "hard_impact": "plank_snap", "place": "plank_place"},
+	"branch": {"size": Vector3(0.19, 0.20, 2.4), "mass": 3.0, "color": "865f3c", "impact": "wood_hit", "place": "plank_place"},
+	"stone": {"size": Vector3(0.46, 0.38, 0.60), "mass": 6.0, "color": "858174", "grip_surface": "ellipsoid", "impact": "thud", "hard_impact": "heavy_fall"},
+	"crate": {"size": Vector3(0.82, 0.62, 0.64), "mass": 4.0, "color": "99724d", "impact": "wood_hit", "hard_impact": "thud", "place": "plank_place"},
+	"barrel": {"size": Vector3(0.55, 0.72, 0.55), "mass": 5.0, "color": "956752", "grip_surface": "cylinder", "impact": "metal_hit", "hard_impact": "thud"},
+	"shovel": {"size":Vector3(0.23,0.14,1.32),"mass":3.3,"color":"8c8977", "impact":"metal_hit"},
+	"axe": {"size":Vector3(0.24,0.11,0.82),"mass":2.8,"color":"857866", "impact":"metal_hit"},
 	"torch": {"size":Vector3(0.16,0.17,0.32),"mass":0.8,"color":"73693b","grip_surface":"cylinder"},
-	"paddle": {"size":Vector3(0.25,0.10,1.75),"mass":2.8,"color":"8e724c"},
+	"paddle": {"size":Vector3(0.25,0.10,1.75),"mass":2.8,"color":"8e724c", "impact":"wood_hit"},
 }
 
 var plan: RoutePlan
@@ -151,8 +151,17 @@ func _spawn_equipment(key: String, id: String, base: Transform3D, quantity: int,
 	var visual: Node3D = model[0]
 	visual.name = "Visual"
 	body.add_child(visual)
+	var grips: Dictionary = {}
+	for side: int in [1, -1]:
+		var socket: Node3D = visual.find_child("GripRight" if side > 0 else "GripLeft", true, false) as Node3D
+		if socket:
+			grips[side] = socket
+	if not grips.is_empty():
+		body.set_meta("grip_markers", grips)
 	var shape: BoxShape3D = BoxShape3D.new()
-	shape.size = (model[1] as Vector3).max(Vector3(0.09, 0.09, 0.09))
+	var model_size: Vector3 = (model[1] as Vector3).max(Vector3.ONE * 0.01)
+	body.set_meta("grip_dimensions", model_size)
+	shape.size = model_size.max(Vector3.ONE * 0.025)
 	var collision: CollisionShape3D = CollisionShape3D.new()
 	collision.shape = shape
 	body.add_child(collision)
@@ -298,10 +307,10 @@ func _spawn(id: String) -> void:
 		_fix_in_place(body)
 	body.sleeping = not authored and not id.ends_with("/blocker")
 	active[id] = body
-	if authoritative and kind in ["plank","log","branch","crate","barrel"]:
+	if authoritative and MATERIALS[kind].has("impact"):
 		body.contact_monitor = true
 		body.max_contacts_reported = 2
-		body.body_entered.connect(_wood_contact.bind(body,kind))
+		body.body_entered.connect(_impact_contact.bind(body,kind))
 
 func _add_pack_model(parent: Node3D, id: String, size: Vector3) -> bool:
 	if id.is_empty() or not asset_parts.is_valid():
@@ -332,15 +341,18 @@ func _add_pack_model(parent: Node3D, id: String, size: Vector3) -> bool:
 		instance.transform = setup*part[1]
 	return true
 
-func _wood_contact(_surface: Node, body: RigidBody3D, kind: String) -> void:
+## Course objects sound by their material: "impact" names the sound of an ordinary knock,
+## "hard_impact" the one for a fast hit (a snapping plank, a heavy fall).
+func _impact_contact(_surface: Node, body: RigidBody3D, kind: String) -> void:
 	if body.freeze or body.sleeping:
 		return
-	var speed := body.linear_velocity.length()
-	var now := Time.get_ticks_msec()
-	if speed < 1.3 or now - int(body.get_meta("last_wood_impact", -300)) < 240:
+	var speed: float = body.linear_velocity.length()
+	var now: int = Time.get_ticks_msec()
+	if speed < 1.3 or now - int(body.get_meta("last_impact", -300)) < 240:
 		return
-	body.set_meta("last_wood_impact",now)
-	var cue := "plank_snap" if kind == "plank" and speed > 5.4 else "wood_hit"
+	body.set_meta("last_impact",now)
+	var material: Dictionary = MATERIALS[kind]
+	var cue: String = material.get("hard_impact", material["impact"]) if speed > 5.4 else material["impact"]
 	impact_sound.emit(cue,body.position,clampf(-20.0 + speed * 1.8,-17.0,-7.0))
 
 func _installed(id: String) -> bool:

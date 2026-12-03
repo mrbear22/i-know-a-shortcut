@@ -28,6 +28,19 @@ var _squash := 0.0
 var _grip_blend := {}
 var _grip_points := {}
 var _rest_finger_curl := 0.0
+var _headless: bool = false
+
+## Collapses the head (and the hat on it) for a camera that sits at the eyes.
+func set_headless(active: bool) -> void:
+	if _headless == active:
+		return
+	_headless = active
+	var head_index: int = rig_bone("head")
+	if head_index >= 0:
+		var rest_scale: Vector3 = _skel.get_bone_rest(head_index).basis.get_scale()
+		_skel.set_bone_pose_scale(head_index, rest_scale * (0.025 if active else 1.0))
+	elif head:
+		head.visible = not active
 
 func _init(p_look := {}) -> void:
 	look = CosmeticDB.sanitize(p_look)
@@ -106,6 +119,7 @@ var _eye_y: float = 1.3
 func _build_glb(scene: PackedScene, body: Dictionary) -> void:
 	_rig = Content.definition("rig", body["rig"])
 	_motion = Content.motion(_rig["motion"])
+	_partner_motion = load(_rig["partner_motion"]) as AnimationLibrary if _rig.has("partner_motion") else null
 	var scale_factor: float = float(body["scale"])
 	_glb = scene.instantiate() as Node3D
 	_glb.rotation.y = deg_to_rad(float(body["yaw"]))
@@ -403,21 +417,26 @@ func _apply_wardrobe() -> void:
 	_show("Glasses_sun", gl["style"] == "sun")
 	_show("Glasses_sun_bridge", gl["style"] == "sun")
 	_show("Body", true, skin, 0)
-	# generated base (textured): calm the saturated skin a touch under the jungle grading
-	for base in _glb.find_children("*", "MeshInstance3D", true, false):
-		if not base.mesh or not String(base.name) in ["Explorer", "Explorer_under_long_sleeves"]:
+	# Skin can use an authored vertex palette or a legacy baked texture.
+	for base: MeshInstance3D in _glb.find_children("*", "MeshInstance3D", true, false):
+		var skin_mesh: ArrayMesh = base.mesh as ArrayMesh
+		if not skin_mesh:
 			continue
-		for i in base.mesh.get_surface_count():
-			var mat: Material = base.mesh.surface_get_material(i)
+		var part: String = String(base.name)
+		if not part.begins_with("Explorer_arm") and not part in ["Explorer", "Explorer_head", "Explorer_hair", "Explorer_under_long_sleeves"]:
+			continue
+		for i: int in skin_mesh.get_surface_count():
+			var mat: Material = skin_mesh.surface_get_material(i)
 			if mat is StandardMaterial3D:
 				var mm: StandardMaterial3D = mat.duplicate()
-				# baked textures read too dark under ACES
-				mm.albedo_color = Color(1.16, 1.10, 1.05)
-				# the generator bakes a metallic map: skin must be dielectric
-				mm.metallic = 0.0
-				mm.metallic_texture = null
-				mm.roughness = 0.88
-				mm.roughness_texture = null
+				if not mm.albedo_texture and (skin_mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) != 0:
+					mm.vertex_color_use_as_albedo = true
+				else:
+					mm.albedo_color = Color(1.16, 1.10, 1.05)
+					mm.metallic = 0.0
+					mm.metallic_texture = null
+					mm.roughness = 0.88
+					mm.roughness_texture = null
 				base.set_surface_override_material(i, mm)
 
 ## Rotate a bone by a rotation expressed in model space (relative to its rest pose).
@@ -1014,7 +1033,7 @@ var _tool_load := 0.0
 var _tool_follow := 0.0
 var _blade_height := 0.0
 
-func pose_tool_swing(blade: Vector3, delta: float) -> void:
+func pose_tool_swing(blade: Vector3, delta: float, body_weight: float = 1.0) -> void:
 	var lift := smoothstep(0.07, 0.90, blade.y)
 	var down := smoothstep(0.05, 0.80, -blade.y)
 	var descent := maxf(0.0, (_blade_height - blade.y) / maxf(delta, 0.001))
@@ -1028,10 +1047,11 @@ func pose_tool_swing(blade: Vector3, delta: float) -> void:
 	var twist := traverse * 0.25 - coil * 0.59 + finish * 0.51
 	head.rotation.y -= twist * 0.46
 	pose_rescue_stance(Vector3(coil * 0.46 - finish * 0.67, twist,
-		-coil * 0.23 + finish * 0.19), coil * 0.33 + finish * 0.73, -0.78 * coil + 0.89 * finish)
+		-coil * 0.23 + finish * 0.19) * body_weight, (coil * 0.33 + finish * 0.73) * body_weight, (-0.78 * coil + 0.89 * finish) * body_weight)
 	head.rotation.y += twist * 0.46
 
-const PARTNER_MOTION: AnimationLibrary = preload("res://assets/characters/partner_motion.tres")
+## Partner throw and pull curves of the rig, authored in Blender (see the rig's partner_motion).
+var _partner_motion: AnimationLibrary
 var _get_up_pose: Array[Transform3D] = []
 
 func capture_get_up_pose(source: PlayerModel) -> void:
@@ -1071,7 +1091,8 @@ func pose_drowning(water_height: float, eye_height: float, breath: float, intens
 	if _skel and head_bone >= 0:
 		_skel.force_update_all_bone_transforms()
 		natural_height = _skel.to_global(_skel.get_bone_global_pose(head_bone).origin).y + 0.15
-	position.y += clampf(face_height - natural_height, -0.32, 0.67) * intensity
+	# Out of their depth they still fight up to the surface; only exhaustion pulls them under.
+	position.y += clampf(face_height - natural_height, -0.32, 1.6) * intensity
 	var base_head: Vector3 = head.rotation
 	head.rotation.x += (0.37 * (1.0 - exhaustion) - 0.18 * exhaustion) * intensity
 	head.rotation.z += sin(stroke * 0.48) * 0.08 * strength
@@ -1089,7 +1110,8 @@ func pose_drowning(water_height: float, eye_height: float, breath: float, intens
 		var press: float = smoothstep(-0.48, 0.91, sin(stroke + side * 1.09)) * strength
 		var at: Vector3 = to_global(Vector3(side * (0.25 + 0.29 * strength - 0.16 * press), 0.78,
 			-0.13 - 0.26 * strength + press * 0.21))
-		at.y = water_height + 0.055 * strength - 0.31 * press - 0.43 * exhaustion
+		# Hands thrash above the surface and slap down into it.
+		at.y = water_height + (0.17 - 0.25 * press) * strength - 0.43 * exhaustion
 		contacts[side] = [at, Vector3.UP, 0.05, 0.012, false]
 	pose_grip(contacts, delta)
 
@@ -1113,20 +1135,14 @@ func _pose_team_stance(upper: Vector3, compression: float, transfer: float, stag
 
 func pose_partner_pull(contact: Vector3, normal: Vector3, helper: bool, load: float, ground: bool, delta: float) -> void:
 	var sign: int = 1 if helper else -1
-	if helper:
-		var motion: Animation = PARTNER_MOTION.get_animation(&"pull")
+	if helper and _partner_motion:
+		var motion: Animation = _partner_motion.get_animation(&"pull")
 		var upper: Vector3 = motion.value_track_interpolate(0, load)
 		var stance: Vector3 = motion.value_track_interpolate(1, load)
 		_pose_team_stance(upper, stance.x, stance.y, stance.z, ground)
 		_lower_drag_stance(contact)
 	else:
 		_pose_team_stance(Vector3(0.25 - 0.38 * load, 0.0, 0.12), 0.24 + 0.32 * load, 0.19, 0.0, ground)
-		if not ground:
-			var step: float = smoothstep(0.17, 0.67, load)
-			_pose("thigh." + _right, Basis(Vector3.RIGHT, -0.75 * step))
-			_pose("shin." + _right, Basis(Vector3.RIGHT, -0.42 - 0.72 * step))
-			_pose("thigh." + _left, Basis(Vector3.RIGHT, 0.26 * step))
-			_pose("shin." + _left, Basis(Vector3.RIGHT, -0.41 * step))
 	var hands: Dictionary = {sign: [contact, normal, 0.91, 0.018, false]}
 	if helper and load < 0.72:
 		var brace: Vector3 = to_global(Vector3(-0.37, 0.10 + 0.19 * load, -0.35))
@@ -1134,7 +1150,9 @@ func pose_partner_pull(contact: Vector3, normal: Vector3, helper: bool, load: fl
 	_pose_link_grip(hands, delta)
 
 func pose_partner_throw(contacts: Dictionary, helper: bool, load: float, drive: float, turn: float, ground: bool, delta: float) -> void:
-	var motion: Animation = PARTNER_MOTION.get_animation(&"throw_drive" if drive > 0.0 else &"throw_load")
+	if not _partner_motion:
+		return
+	var motion: Animation = _partner_motion.get_animation(&"throw_drive" if drive > 0.0 else &"throw_load")
 	var at: float = drive if drive > 0.0 else load
 	var upper: Vector3 = motion.value_track_interpolate(0, at)
 	var stance: Vector3 = motion.value_track_interpolate(1, at)
@@ -1335,24 +1353,68 @@ func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true) -> 
 		if weight > 0.0:
 			_solve_grip_arm(suffix, side, contact if not contact.is_empty() else previous, weight)
 		var grip_curl := float(_grip_points.get(side, [null, null, 0.0])[2])
-		_pose_digits(suffix, lerpf(_rest_finger_curl, grip_curl, weight))
+		var wraps: float = weight if not contact.is_empty() and contact.size() > 5 else 0.0
+		_pose_digits(suffix, lerpf(_rest_finger_curl, grip_curl, weight), wraps)
 
-func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -> void:
-	var upper := rig_bone("upper_arm." + suffix)
-	var lower := rig_bone("forearm." + suffix)
-	var hand := rig_bone("hand." + suffix)
-	if mini(upper, mini(lower, hand)) < 0:
-		return
+## Keep a camera-anchored tool within the longest reach required by either hand.
+func fit_melee_grip(contacts: Dictionary) -> Vector3:
+	if not _skel:
+		return Vector3.ZERO
 	_skel.force_update_all_bone_transforms()
-	var shoulder := _skel.get_bone_global_pose(upper)
-	var elbow := _skel.get_bone_global_pose(lower)
-	var wrist := _skel.get_bone_global_pose(hand)
+	var correction := Vector3.ZERO
+	for pass_index: int in 2:
+		for side: int in contacts:
+			var suffix: String = _right if side > 0 else _left
+			var upper: int = rig_bone("upper_arm." + suffix)
+			var lower: int = rig_bone("forearm." + suffix)
+			var hand: int = rig_bone("hand." + suffix)
+			if mini(upper, mini(lower, hand)) < 0:
+				continue
+			var wrist: Transform3D = _skel.get_bone_global_pose(hand)
+			var shoulder: Vector3 = _skel.to_global(_skel.get_bone_global_pose(upper).origin)
+			var elbow: Vector3 = _skel.to_global(_skel.get_bone_global_pose(lower).origin)
+			var wrist_at: Vector3 = _skel.to_global(wrist.origin)
+			var target: Vector3 = _skel.to_global(_wrist_goal(suffix, contacts[side], wrist)[0]) + correction
+			var budget: float = (shoulder.distance_to(elbow) + elbow.distance_to(wrist_at)) * 0.96
+			var span: Vector3 = target - shoulder
+			correction -= span - span.limit_length(budget)
+	return correction
+
+func _wrist_goal(suffix: String, contact: Array, wrist: Transform3D) -> Array:
 	var to_skeleton := _skel.global_transform.affine_inverse()
 	var surface_normal: Vector3 = contact[1]
 	var normal := (to_skeleton.basis * surface_normal).normalized()
 	var contact_position: Vector3 = contact[0]
 	var clearance := float(contact[3]) if contact.size() > 3 else 0.045
 	var aim := to_skeleton * contact_position + normal * clearance
+	var finger_direction := Vector3.ZERO
+	if contact.size() > 5:
+		var preferred: Vector3 = contact[5]
+		finger_direction = (to_skeleton.basis * preferred).slide(normal).normalized()
+		if not finger_direction.is_zero_approx():
+			var knuckle: int = rig_bone("middle.01." + suffix)
+			var palm_offset: float = 0.050
+			if knuckle >= 0:
+				palm_offset = clampf(wrist.origin.distance_to(_skel.get_bone_global_pose(knuckle).origin) * 0.57, 0.015, 0.095)
+			aim -= finger_direction * palm_offset
+	return [aim, normal, finger_direction]
+
+func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -> void:
+	var upper: int = rig_bone("upper_arm." + suffix)
+	var lower: int = rig_bone("forearm." + suffix)
+	var hand: int = rig_bone("hand." + suffix)
+	if mini(upper, mini(lower, hand)) < 0:
+		return
+	_skel.force_update_all_bone_transforms()
+	var shoulder: Transform3D = _skel.get_bone_global_pose(upper)
+	var elbow: Transform3D = _skel.get_bone_global_pose(lower)
+	var wrist: Transform3D = _skel.get_bone_global_pose(hand)
+	var to_skeleton := _skel.global_transform.affine_inverse()
+	var goal: Array = _wrist_goal(suffix, contact, wrist)
+	var aim: Vector3 = goal[0]
+	var normal: Vector3 = goal[1]
+	var finger_direction: Vector3 = goal[2]
+	var handle_grip: bool = contact.size() > 6 and bool(contact[6]) and not finger_direction.is_zero_approx()
 	var upper_length := shoulder.origin.distance_to(elbow.origin)
 	var lower_length := elbow.origin.distance_to(wrist.origin)
 	if minf(upper_length, lower_length) < 0.001:
@@ -1373,6 +1435,8 @@ func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -
 	var across := (to_skeleton.basis * (global_basis * Vector3(side * 0.56, -1.0, 0.18))).normalized()
 	if dragging:
 		across = (to_skeleton.basis * (global_basis * Vector3(side * 0.71, -0.34, -0.38))).normalized()
+	elif handle_grip:
+		across = across.lerp(-finger_direction, 0.36).normalized()
 	var axis := (across - direction * across.dot(direction)).normalized()
 	if axis.is_zero_approx():
 		return
@@ -1398,6 +1462,11 @@ func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -
 	_aim_bone(lower, posed_lower.basis, posed_hand.origin - posed_lower.origin, end - posed_lower.origin, weight)
 	_skel.force_update_all_bone_transforms()
 	var palm_axis := (end - joint).normalized()
+	if handle_grip:
+		palm_axis = finger_direction
+	elif not finger_direction.is_zero_approx():
+		var flex: float = palm_axis.angle_to(finger_direction)
+		palm_axis = palm_axis.slerp(finger_direction, minf(1.0, 0.79 / maxf(flex, 0.001))).normalized()
 	var palm_normal := (normal - palm_axis * normal.dot(palm_axis)).normalized()
 	if dragging:
 		# Preserve the inherited wrist frame. The surface may turn almost 180°
@@ -1421,7 +1490,7 @@ func _set_bone_basis(index: int, target: Basis, weight: float) -> void:
 	var next := (parent_basis.inverse() * target.orthonormalized()).get_rotation_quaternion()
 	_skel.set_bone_pose_rotation(index, _skel.get_bone_pose_rotation(index).slerp(next, weight))
 
-func _pose_digits(suffix: String, curl: float) -> void:
+func _pose_digits(suffix: String, curl: float, wrap: float = 0.0) -> void:
 	for digit in ["index", "middle", "ring", "pinky", "thumb"]:
 		var thumb: bool = digit == "thumb"
 		for segment in range(1, 3 if thumb else 4):
@@ -1429,6 +1498,8 @@ func _pose_digits(suffix: String, curl: float) -> void:
 			if data.is_empty():
 				continue
 			var rest: Quaternion = data[1]
-			var angle: float = curl * (0.43 if thumb else [0.62, 0.78, 0.53][segment - 1])
-			var opposition := curl * (0.19 if suffix == "L" else -0.19) if thumb and segment == 1 else 0.0
+			var angle: float = curl * (lerpf(0.43, 0.61, wrap) if thumb else [0.62, 0.78, 0.53][segment - 1])
+			if not thumb:
+				angle *= 1.0 + wrap * (0.16 if digit in ["ring", "pinky"] else 0.07)
+			var opposition: float = curl * lerpf(0.19, 0.48, wrap) * (1.0 if suffix == "L" else -1.0) if thumb and segment == 1 else 0.0
 			_skel.set_bone_pose_rotation(data[0], rest * Quaternion.from_euler(Vector3(-angle, opposition, 0.0)))

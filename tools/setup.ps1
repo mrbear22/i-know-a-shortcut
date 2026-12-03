@@ -18,5 +18,7 @@ Write-Host 'Importing the project...'
 # Twice: the first pass registers script classes, the second imports everything that needs them.
 foreach ($i in 1, 2) {
     $p = Start-Process $exe -ArgumentList '--headless', '--path', "`"$root`"", '--import' -Wait -NoNewWindow -PassThru
+    # The first pass may stop early while script classes are still missing; the second must succeed.
+    if ($i -eq 2 -and $p.ExitCode -ne 0) { throw "Godot import failed with exit code $($p.ExitCode)" }
 }
 if (-not (Test-Path (Join-Path $root '.godot\global_script_class_cache.cfg'))) { throw 'Import did not finish' }

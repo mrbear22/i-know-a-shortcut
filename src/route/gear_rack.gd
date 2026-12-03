@@ -44,7 +44,7 @@ func arrange(sizes: Array, flat: Array) -> Array:
 				row = candidate
 				break
 		# Lengthwise along the rack; weapons lie on their side, gear stands upright and a
-		# tall bundle such as a tripod lies down.
+		# tall bundle lies down.
 		var basis := Basis(Vector3.UP, PI * 0.5)
 		var height := extent.y
 		if extent.y > maxf(extent.x, extent.z) * 2.0:

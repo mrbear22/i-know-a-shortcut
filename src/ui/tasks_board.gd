@@ -52,11 +52,13 @@ func _fill() -> void:
 		if d.is_empty():
 			continue
 		var chosen: bool = Game.state.get("contract", "") == id
-		var card := UIK.card(Color("e7f2d8") if chosen else UIK.PAPER)
+		var card := UIK.card(UIK.RAISED if chosen else UIK.PAPER)
+		if chosen:
+			card.add_theme_stylebox_override("panel", UIK.shard(UIK.RAISED, UIK.GOLD, 2.5, 14.0, Vector2(16, 12)).with_shadow(Color(UIK.GOLD.darkened(0.45), 0.9)))
 		var cv := UIK.vbox(4)
 		card.add_child(cv)
 		var top := UIK.hbox(8)
-		var title := UIK.label(("✔ " if chosen else "") + str(d["name"]), 20, UIK.INK, true)
+		var title := UIK.label(str(d["name"]), 20, UIK.GOLD if chosen else UIK.INK, true)
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(title)
 		top.add_child(UIK.label("%s · +%d підп." % [UIK.money(int(d["reward"])), int(d["fans"])], 18, UIK.GREEN, true))
@@ -81,5 +83,5 @@ func _fill() -> void:
 		for i in range(history.size() - 2, maxi(-1, history.size() - 7), -1):
 			var r = history[i]
 			if r is Dictionary:
-				var mark := "✔" if r.get("done", false) else "✘"
-				side.add_child(UIK.label("%s День %d: %s, %d м" % [mark, int(r.get("day", 0)), str(r.get("name", "без завдання")), int(r.get("distance", 0))], 14, UIK.MUTED))
+				var mark := "виконано" if r.get("done", false) else "не виконано"
+				side.add_child(UIK.label("День %d: %s, %d м, %s" % [ int(r.get("day", 0)), str(r.get("name", "без завдання")), int(r.get("distance", 0)), mark], 14, UIK.MUTED))

@@ -4,27 +4,17 @@ class_name RouteWeapons extends RefCounted
 
 enum Mode { NONE, SWING, AIM, LOOK }
 
-## damage: hit points at a full-speed swing; hands: 1 or 2; grip: metres from the +Z end.
-const MELEE := {
-	"knife": {"damage": 22.0, "hands": 1, "grip": 0.06},
-	"hatchet": {"damage": 28.0, "hands": 2, "grip": 0.06},
-	"axe": {"damage": 34.0, "hands": 2, "grip": 0.07},
-	"shovel": {"damage": 26.0, "hands": 2, "grip": 0.10},
-	"paddle": {"damage": 20.0, "hands": 2, "grip": 0.14},
-}
-## rounds: magazine size; reload: seconds to refill it.
-const FIREARMS := {
-	"revolver": {"damage": 55.0, "pellets": 1, "spread": 0.006, "cooldown": 0.55, "range": 90.0, "zoom": 1.35, "pistol": true, "sound": "gunshot", "kick": 0.05, "rounds": 6, "reload": 2.2},
-	"flaregun": {"damage": 12.0, "pellets": 1, "spread": 0.012, "cooldown": 2.2, "range": 70.0, "zoom": 1.2, "pistol": true, "flare": true, "sound": "flare", "kick": 0.03, "rounds": 1, "reload": 1.6},
-	"shotgun": {"damage": 17.0, "pellets": 8, "spread": 0.05, "cooldown": 0.95, "range": 45.0, "zoom": 1.25, "sound": "shotgun", "kick": 0.09, "rounds": 2, "reload": 2.0},
-	"rifle": {"damage": 95.0, "pellets": 1, "spread": 0.0015, "cooldown": 1.3, "range": 220.0, "zoom": 4.5, "scope": true, "sound": "rifle", "kick": 0.07, "rounds": 5, "reload": 2.8},
-}
+## Weapon numbers live in the item definitions of content packs: `use: "melee"` items carry
+## damage (hit points at a full-speed swing), hands (1 or 2), grip (metres from the +Z end) and
+## optional shaft_x, axial and hit_sound; `use: "firearm"` items carry damage, pellets, spread,
+## cooldown, range, zoom, sound, reload_sound, kick, rounds (magazine size), reload (seconds)
+## and optional pistol, scope and flare flags.
 ## Only building materials may be turned in the hands with the right mouse button.
 const BUILDING := ["plank", "log", "branch", "stone", "crate", "barrel"]
 ## A melee weapon at rest: raised in front, angled slightly to the right.
 const SWING_REST := Vector2(0.05, -0.30)
-const SWING_PITCH := Vector2(-0.48, 0.57)
-const SWING_YAW := Vector2(-0.72, 0.39)
+const SWING_PITCH := Vector2(-0.58, 0.85)
+const SWING_YAW := Vector2(-0.96, 0.65)
 ## Seconds for raising a gun or binoculars to the eyes.
 const RAISE_TIME := 0.32
 
@@ -32,13 +22,22 @@ static func kind(item: RigidBody3D) -> String:
 	return String(item.get_meta("kind", "")) if item else ""
 
 static func mode_for(item_kind: String) -> int:
-	if MELEE.has(item_kind):
-		return Mode.SWING
-	if FIREARMS.has(item_kind):
-		return Mode.AIM
-	if item_kind == "binoculars":
-		return Mode.LOOK
+	match Content.item_behavior(item_kind):
+		"melee":
+			return Mode.SWING
+		"firearm":
+			return Mode.AIM
+		"binoculars":
+			return Mode.LOOK
 	return Mode.NONE
+
+## The melee definition of an item, or an empty dictionary when it is not a melee weapon.
+static func melee(item_kind: String) -> Dictionary:
+	return Content.definition("item", item_kind) if Content.item_behavior(item_kind) == "melee" else {}
+
+## The firearm definition of an item, or an empty dictionary when it is not a firearm.
+static func firearm(item_kind: String) -> Dictionary:
+	return Content.definition("item", item_kind) if Content.item_behavior(item_kind) == "firearm" else {}
 
 static func handled(item: RigidBody3D) -> bool:
 	return mode_for(kind(item)) != Mode.NONE
@@ -68,8 +67,10 @@ static func held_pose(player: Transform3D, item: RigidBody3D, height: float, loo
 ## Carry the blade low beside the belly, edge down and tip forward.
 static func melee_carry_pose(player: Transform3D, item: RigidBody3D, height: float) -> Transform3D:
 	var size := ExpeditionGrip.dimensions(item)
-	var spec: Dictionary = MELEE.get(kind(item), {"grip": 0.08})
-	var grip := Vector3(0.0, 0.0, size.z * 0.5 - float(spec["grip"]))
+	var spec: Dictionary = melee(kind(item))
+	if spec.is_empty():
+		spec = {"grip": 0.08}
+	var grip := Vector3(float(spec.get("shaft_x", 0.0)), 0.0, size.z * 0.5 - float(spec["grip"]))
 	var body := player.basis.orthonormalized()
 	var low_blade := body * Basis(Vector3.UP, -0.10) * Basis(Vector3.RIGHT, -0.62)
 	var low_hand := player * Vector3(0.30, height * 0.50, -0.42)
@@ -84,12 +85,14 @@ static func neck_pivot(player: Transform3D, height: float) -> Vector3:
 
 static func melee_view_pose(item: RigidBody3D, swing: Vector2, kick: float = 0.0, raise: float = 1.0) -> Transform3D:
 	var size: Vector3 = ExpeditionGrip.dimensions(item)
-	var spec: Dictionary = MELEE[kind(item)]
-	var pivot := Vector3(0.23 if int(spec["hands"]) == 1 else 0.16, -0.24, -0.10)
-	var arc := Basis(Vector3.UP, swing.y) * Basis(Vector3.RIGHT, swing.x)
-	var grip_position: Vector3 = pivot + arc * Vector3(0.0, -0.07, -0.36 + kick * 0.033)
-	var blade: Basis = arc * Basis(Vector3.RIGHT, 0.57 + kick * 0.065)
-	var grip := Vector3(0.0, 0.0, size.z * 0.5 - float(spec["grip"]))
+	var spec: Dictionary = melee(kind(item))
+	var side: float = SWING_REST.y - swing.y
+	var lift: float = swing.x - SWING_REST.x
+	var neutral_x: float = 0.22 if int(spec["hands"]) == 1 else 0.12
+	var grip_position := Vector3(neutral_x + side * 0.54, clampf(-0.25 + lift * 0.43, -0.43, 0.13), -0.54 + kick * 0.030 + 0.045 * absf(side))
+	var blade := Basis(Vector3.UP, -side * 1.16 - 0.10) * Basis(Vector3.RIGHT, 0.69 + lift * 1.20 + kick * 0.06)
+	blade *= Basis(Vector3.FORWARD, -0.24 - side * 0.48)
+	var grip := Vector3(float(spec.get("shaft_x", 0.0)), 0.0, size.z * 0.5 - float(spec["grip"]))
 	var raised := Transform3D(blade, grip_position - blade * grip)
 	if raise >= 1.0:
 		return raised
@@ -103,7 +106,7 @@ static func _look_basis(look: Vector2) -> Basis:
 ## behind the hands can sink into the round toy belly or the big head.
 static func gun_pose(player: Transform3D, item: RigidBody3D, height: float, look: Vector2, raise: float) -> Transform3D:
 	var size := ExpeditionGrip.dimensions(item)
-	var pistol: bool = FIREARMS.get(kind(item), {}).get("pistol", false)
+	var pistol: bool = firearm(kind(item)).get("pistol", false)
 	var rear := Vector3(0.0, 0.0, size.z * 0.5)
 	var body := player.basis.orthonormalized()
 	var low_basis: Basis
@@ -147,33 +150,35 @@ static func pose_body(model: PlayerModel, player: Transform3D, item: RigidBody3D
 	model.pose_aim(pitch * (0.5 if mode == Mode.SWING else 1.0), weight)
 
 ## Palm contacts in world space, in the format PlayerModel.pose_grip expects.
-static func contacts(item: RigidBody3D) -> Dictionary:
+static func contacts(item: RigidBody3D, rendered_pose: Variant = null) -> Dictionary:
 	var item_kind := kind(item)
 	var half := ExpeditionGrip.dimensions(item) * 0.5
-	var basis := item.global_basis
+	var pose: Transform3D = rendered_pose if rendered_pose is Transform3D else item.global_transform
+	var basis: Basis = pose.basis
 	var result := {}
 	match mode_for(item_kind):
 		Mode.SWING:
-			var spec: Dictionary = MELEE[item_kind]
-			var radius := minf(half.x, half.y) * 0.35 + 0.015
-			var main := Vector3(0.0, 0.0, half.z - float(spec["grip"]))
-			result[1] = [item.to_global(main + Vector3.RIGHT * radius), basis * Vector3.RIGHT, 0.95]
+			var spec: Dictionary = melee(item_kind)
+			var radius: float = clampf(minf(half.x, half.y) * 0.46, 0.016, 0.049)
+			var main := Vector3(float(spec.get("shaft_x", 0.0)), 0.0, half.z - float(spec["grip"]))
+			result[1] = [pose * (main + Vector3.RIGHT * radius), basis.x, 1.0, 0.006, false, -basis.y, true]
 			if int(spec["hands"]) > 1:
-				var support := main - Vector3(0.0, 0.0, 0.17)
-				result[-1] = [item.to_global(support - Vector3.RIGHT * radius), basis * Vector3.LEFT, 0.95]
+				var separation: float = clampf(half.z * 0.55, 0.105, 0.24)
+				var support := main - Vector3(0.0, 0.0, separation)
+				result[-1] = [pose * (support + Vector3.LEFT * radius), -basis.x, 0.97, 0.006, false, -basis.y, true]
 		Mode.AIM:
-			var pistol: bool = FIREARMS[item_kind].get("pistol", false)
+			var pistol: bool = firearm(item_kind).get("pistol", false)
 			# Grips are measured in metres from the rear end, so they stay on the handle
 			# and the fore-end whatever the gun's length.
 			if pistol:
-				result[1] = [item.to_global(Vector3(0.02, -half.y * 0.42, half.z - 0.07)), basis * Vector3.RIGHT, 0.92]
-				result[-1] = [item.to_global(Vector3(-0.025, -half.y * 0.70, half.z - 0.05)), basis * Vector3(-0.6, -0.8, 0.0).normalized(), 0.82]
+				result[1] = [pose * Vector3(0.02, -half.y * 0.42, half.z - 0.07), basis.x, 0.92, 0.015, false, -basis.z]
+				result[-1] = [pose * Vector3(-0.025, -half.y * 0.70, half.z - 0.05), basis * Vector3(-0.6, -0.8, 0.0).normalized(), 0.82, 0.018, false, -basis.z]
 			else:
-				result[1] = [item.to_global(Vector3(0.025, -half.y * 0.30, half.z - minf(0.25, half.z * 0.45))), basis * Vector3.RIGHT, 0.92]
-				result[-1] = [item.to_global(Vector3(-0.02, -half.y * 0.45, half.z - minf(0.55, half.z * 1.05))), basis * Vector3(-0.4, -0.9, 0.0).normalized(), 0.86]
+				result[1] = [pose * Vector3(0.025, -half.y * 0.30, half.z - minf(0.25, half.z * 0.45)), basis.x, 0.92, 0.015, false, -basis.z]
+				result[-1] = [pose * Vector3(-0.02, -half.y * 0.45, half.z - minf(0.55, half.z * 1.05)), basis * Vector3(-0.4, -0.9, 0.0).normalized(), 0.86, 0.018, false, -basis.z]
 		Mode.LOOK:
-			result[1] = [item.to_global(Vector3(half.x, 0.0, half.z * 0.2)), basis * Vector3.RIGHT, 0.7]
-			result[-1] = [item.to_global(Vector3(-half.x, 0.0, half.z * 0.2)), basis * Vector3.LEFT, 0.7]
+			result[1] = [pose * Vector3(half.x, 0.0, half.z * 0.2), basis.x, 0.70, 0.014, false, -basis.z]
+			result[-1] = [pose * Vector3(-half.x, 0.0, half.z * 0.2), -basis.x, 0.70, 0.014, false, -basis.z]
 	return result
 
 ## Points along a melee weapon that are swept for hits: the tip and the middle of the blade.

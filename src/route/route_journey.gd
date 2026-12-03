@@ -3,6 +3,7 @@ class_name RouteJourney extends Node3D
 const INPUT_TIMEOUT := 0.7
 const WALKER_LAYER: int = 64
 const CARRY_COLLISION_MASK: int = 63 | WALKER_LAYER
+const HELD_CLEARANCE_MASK: int = 1 | RouteVehicle.BED_LAYER | WALKER_LAYER
 const WALKER_WEIGHT: float = 640.0
 const TEST_COMPANION: int = -1
 const ALLY_TARGET: String = "ally/"
@@ -60,9 +61,14 @@ var _peers := {}
 var _send_in := 0.0
 var _snapshot_in := 0.0
 var _physics_clock := 0.0
-var _progress_label: Label
+var _result_label: Label
 var _hud: Control
 var _aimed_item := ""
+var _aimed_prop_point: Vector3 = Vector3.INF
+var _carry_anchors: Dictionary = {}
+var _thrown_props: Dictionary = {}
+## Thrown bodies in flight: patient -> [thrower, expiry, peers already bowled over].
+var _flying_bodies: Dictionary = {}
 var _aimed_limb := ""
 var _drags := {}
 var _handholds: Dictionary = {}
@@ -72,6 +78,8 @@ var _prop_actions := {}
 const PROP_LIFT_TIME := 0.38
 const PROP_THROW_RELEASE := 0.32
 const PROP_THROW_TIME := 0.67
+const PROP_WINDUP_TIME: float = 0.20
+const PROP_CHARGE_TIME: float = 0.75
 ## Q with a dragged teammate: let go and turn to the body (BODY_TURN_TIME), take it in
 ## both arms (BODY_BRACE_TIME), turn back with it (BODY_WINDUP_TIME), then charge and throw.
 const BODY_TURN_TIME := 0.18
@@ -84,6 +92,8 @@ const BODY_CHARGE_TIME := 0.58
 const BODY_GET_UP_TIME: float = 1.04
 ## Fraction of walking speed while dragging a teammate.
 const DRAG_SPEED := 0.62
+## Seconds for a helper to haul a hanging friend from the rim to their chest.
+const HOIST_TIME: float = 0.95
 var _leave_button: Button
 var _pause_menu: Control
 var _camera: ExpeditionView
@@ -93,6 +103,8 @@ var _mic_listener: AudioListener3D
 var _rotation_item := ""
 var _carry_angles := Vector3.ZERO
 var _carry_reach: float = 0.0
+## Mouse travel not yet turned into a 15° step while Ctrl snaps the held item's rotation.
+var _turn_remainder: Vector3 = Vector3.ZERO
 var _selfie := false
 var _pockets := {}
 var _active_slots := {}
@@ -100,7 +112,15 @@ var _hidden_pocket_items := {}
 var _zoom_gear := ""
 var _lens_zoom := 1.0
 var _rec_label: Label
-var _voice_box: VBoxContainer
+var _moment_label: Label
+var _moment_tween: Tween
+## Host: incidents a camera may have caught, id -> [moment kind, physics clock], and how many
+## of each moment kind the crew filmed. Moment kinds and their pay are pack content.
+var _incidents: Dictionary = {}
+var _incident_serial: int = 0
+var _moments: Dictionary = {}
+var _voice_icon_texture: Texture2D
+var _player_tags: Dictionary = {}
 var _yaw := 0.0
 var _pitch := -0.20
 var _camera_is_seated := false
@@ -115,6 +135,7 @@ var _last_part_impact := -1.0
 func setup(course: Node3D, run_seed: int, loadout: Dictionary = {}, current_level: int = 1) -> void:
 	seed_value = run_seed
 	level_number = current_level
+	_capture.run = "%d-%d" % [seed_value, level_number]
 	add_child(course)
 	var start_marker: Marker3D = course.get_node("Start") as Marker3D
 	_start = start_marker.position
@@ -197,15 +218,24 @@ func _build_hud() -> void:
 	add_child(layer)
 	_hud = preload("res://src/route/route_hud.gd").new()
 	layer.add_child(_hud)
-	_progress_label = UIK.label("", 20, Color("f4ede0"))
-	_progress_label.position = Vector2(26, 62)
-	layer.add_child(_progress_label)
+	_result_label = UIK.label("", 20, Color("f4ede0"))
+	_result_label.position = Vector2(26, 62)
+	_result_label.hide()
+	layer.add_child(_result_label)
 	_rec_label = UIK.label("● REC", 17, Color("ed7869"), true)
 	_rec_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_rec_label.offset_left = -94
 	_rec_label.offset_top = 26
 	_rec_label.hide()
 	layer.add_child(_rec_label)
+	_moment_label = UIK.label("", 26, UIK.GOLD, true)
+	_moment_label.add_theme_font_override("font", UIK.display())
+	_moment_label.add_theme_stylebox_override("normal", UIK.shard(UIK.DARK, UIK.GOLD, 2.0, 10.0, Vector2(22, 8)).with_shadow(Color(UIK.GOLD.darkened(0.45), 0.9)))
+	_moment_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_moment_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_moment_label.offset_top = 92
+	_moment_label.modulate.a = 0.0
+	layer.add_child(_moment_label)
 	_leave_button = Button.new()
 	_leave_button.text = "Повернутися до табору"
 	_leave_button.flat = true
@@ -233,23 +263,38 @@ func _build_hud() -> void:
 	var title := UIK.label("Меню", 34, UIK.INK, true)
 	title.add_theme_font_override("font", UIK.display())
 	menu.add_child(title)
+	var level_title: String = "Джунглі" if level_number == 1 else "Експедиція"
+	menu.add_child(UIK.label("Рівень %d · %s" % [level_number, level_title], 18, UIK.MUTED))
 	menu.add_child(UIK.button("Продовжити", _toggle_pointer, 320))
 	menu.add_child(UIK.button("Налаштування", func(): get_parent().open_panel(preload("res://src/ui/settings_panel.gd").new()), 320))
 	if Net.is_server():
 		var back := UIK.button("Почати рівень заново" if level_number == 1 else "Повернутися до табору", func(): get_parent().end_journey(), 320)
 		back.tooltip_text = "Завершує виїзд на полігон для всієї команди."
 		menu.add_child(back)
-	else:
-		menu.add_child(UIK.button("Вийти в головне меню", func(): get_parent().quit_to_menu(), 320))
-	_voice_box = UIK.vbox(4)
-	_voice_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	_voice_box.grow_vertical = Control.GROW_DIRECTION_END
-	_voice_box.offset_left = 25
-	_voice_box.offset_top = 23
-	layer.add_child(_voice_box)
-	Voice.speaking_changed.connect(_on_voice_speaking)
-	Voice.settings_changed.connect(_update_voice_hud)
-	_update_voice_hud()
+	var leave := UIK.button("Вийти в головне меню", func(): get_parent().quit_to_menu(), 320)
+	if Net.is_server():
+		leave.tooltip_text = "Закриває гру для всієї команди."
+	menu.add_child(leave)
+	if DisplayServer.get_name() != "headless":
+		var icon_viewport := SubViewport.new()
+		icon_viewport.size = Vector2i(32, 32)
+		icon_viewport.transparent_bg = true
+		icon_viewport.disable_3d = true
+		icon_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		add_child(icon_viewport)
+		var badge := Panel.new()
+		badge.position = Vector2(1.0, 1.0)
+		badge.size = Vector2(30.0, 30.0)
+		var background := StyleBoxFlat.new()
+		background.bg_color = Color(0.05, 0.08, 0.06, 0.93)
+		background.set_corner_radius_all(15)
+		badge.add_theme_stylebox_override("panel", background)
+		icon_viewport.add_child(badge)
+		var icon := MicIcon.new(23.0, Color("9be37f"), Color(0.0, 0.0, 0.0, 0.90))
+		icon.position = Vector2(6.0, 4.0)
+		icon.size = icon.custom_minimum_size
+		icon_viewport.add_child(icon)
+		_voice_icon_texture = icon_viewport.get_texture()
 
 func _toggle_pointer() -> void:
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -330,6 +375,29 @@ func _spawn_walker(peer: int, look: Dictionary, at: Vector3) -> void:
 	add_child(body)
 	if peer != TEST_COMPANION:
 		Voice.anchor(peer, body)
+		if _voice_icon_texture:
+			var tag := Node3D.new()
+			tag.name = "PlayerTag"
+			tag.hide()
+			add_child(tag)
+			var nickname := Label3D.new()
+			nickname.name = "Nickname"
+			nickname.text = Net.pname(peer)
+			nickname.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			nickname.font_size = 44
+			nickname.outline_size = 9
+			nickname.pixel_size = 0.0033
+			nickname.visible = peer != Net.my_id()
+			tag.add_child(nickname)
+			var marker := Sprite3D.new()
+			marker.name = "VoiceMarker"
+			marker.texture = _voice_icon_texture
+			marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			marker.pixel_size = 0.010
+			marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			marker.hide()
+			tag.add_child(marker)
+			_player_tags[peer] = tag
 	body.set_meta("look", look)
 	body.position = at
 	body.set_meta("safe_ground", body.position)
@@ -341,6 +409,7 @@ func _spawn_walker(peer: int, look: Dictionary, at: Vector3) -> void:
 func _remove_walker(peer: int) -> void:
 	_drop(peer)
 	for id in _pockets.get(peer,[]):
+		_carry_anchors.erase(id)
 		var item := _held_item(id)
 		if item:
 			item.show()
@@ -351,6 +420,10 @@ func _remove_walker(peer: int) -> void:
 	_active_slots.erase(peer)
 	_release_friend(peer)
 	rescue.clear_peer(peer)
+	var tag: Node3D = _player_tags.get(peer)
+	if tag:
+		tag.queue_free()
+		_player_tags.erase(peer)
 	_peers[peer].queue_free()
 	_peers.erase(peer)
 	_release_handhold(peer)
@@ -364,37 +437,36 @@ func _remove_walker(peer: int) -> void:
 	if peer == driver:
 		driver = 0
 
-func _on_voice_speaking(_peer: int, _speaking: bool) -> void:
-	_update_voice_hud()
-
-func _update_voice_hud() -> void:
-	for row in _voice_box.get_children():
-		row.queue_free()
-	for peer in Net.players:
-		if Voice.is_speaking(peer):
-			_voice_row(Net.pname(peer), Color("9be37f"))
-	if Voice.settings["mic_muted"]:
-		_voice_row("Мікрофон вимкнено", Color("ff8a7a"), true)
-	elif Voice.settings["mode"] == "ptt" and not Voice.transmitting:
-		_voice_row("V — говорити", Color("cfcfcf"))
-
-func _voice_row(text: String, tint: Color, crossed := false) -> void:
-	var row := UIK.hbox(8)
-	var icon := MicIcon.new(20.0, tint, Color(0, 0, 0, 0.85))
-	icon.crossed = crossed
-	row.add_child(icon)
-	var label := UIK.label(text, 18, Color.WHITE)
-	label.add_theme_color_override("font_shadow_color", Color.BLACK)
-	label.add_theme_constant_override("shadow_offset_x", 2)
-	label.add_theme_constant_override("shadow_offset_y", 2)
-	row.add_child(label)
-	_voice_box.add_child(row)
+func _update_player_tags() -> void:
+	for peer: int in _player_tags:
+		var tag: Node3D = _player_tags[peer]
+		var marker: Sprite3D = tag.get_node("VoiceMarker")
+		var body: CharacterBody3D = _peers[peer]
+		var downed: RigidBody3D = rescue.bodies.get(peer)
+		marker.visible = Voice.is_speaking(peer) and not Voice.peer_muted(peer)
+		tag.visible = (body.visible or downed != null) and (peer != Net.my_id() or marker.visible)
+		if not tag.visible:
+			continue
+		marker.position.y = 0.24 if peer != Net.my_id() else 0.0
+		if downed:
+			var head: RigidBody3D = RouteRescue.ragdoll(downed).drag_segment("head")
+			tag.global_position = (head if head else downed).global_position + Vector3.UP * 0.65
+		else:
+			var model: PlayerModel = body.get_meta("visual") as PlayerModel if body.has_meta("visual") else null
+			var head: int = model.rig_bone("head") if model and model._skel else -1
+			var at: Vector3 = body.global_position + Vector3.UP * _eye_height(peer)
+			if head >= 0:
+				at = model._skel.to_global(model._skel.get_bone_global_pose(head).origin)
+			tag.global_position = at + Vector3.UP * 0.89
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and _camera and _camera.camera_aim:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 			var factor := 1.25 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8
-			_lens_zoom = clampf(_lens_zoom*factor,1.0,_zoom_limit(_zoom_gear))
+			var zoom: float = clampf(_lens_zoom*factor,1.0,_zoom_limit(_zoom_gear))
+			if not is_equal_approx(zoom, _lens_zoom):
+				Sfx.ui("zoom", -16.0)
+			_lens_zoom = zoom
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN] and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -404,11 +476,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			var item: RigidBody3D = _held_item(_rotation_item)
 			var building: bool = ExpeditionGrip.placeable(item)
 			var direction: float = 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
-			if not building and Input.is_physical_key_pressed(KEY_ALT) and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-				_carry_angles.z = wrapf(_carry_angles.z + direction * 0.16, -PI, PI)
+			if _turning_held():
+				_turn_held(Vector3(0.0, 0.0, direction * deg_to_rad(15.0)))
 			else:
 				var reach: float = _carry_reach + direction * 0.18
 				_carry_reach = ExpeditionGrip.placement_reach(item, reach) if building else clampf(reach, MIN_CARRY_REACH, MAX_CARRY_REACH)
+			get_viewport().set_input_as_handled()
+			return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_MIDDLE and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_sync_carry_rotation(Net.my_id())
+		if _can_turn_held(Net.my_id()):
+			_carry_angles = Vector3.ZERO
+			_turn_remainder = Vector3.ZERO
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and _aim_mode == RouteWeapons.Mode.AIM:
@@ -425,19 +504,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		_sync_carry_rotation(peer)
 		if _local_aim_mode() == RouteWeapons.Mode.SWING:
 			_swing = RouteWeapons.clamp_swing(_swing + Vector2(-event.relative.y, -event.relative.x) * 0.0048 * sensitivity)
-		if _can_turn_held(peer):
-			var building: bool = ExpeditionGrip.placeable(_held_item(_rotation_item))
-			var turn: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) if building else Input.is_physical_key_pressed(KEY_ALT) and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
-			var roll: bool = building and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
-			if turn or roll:
-				var change: Vector2 = event.relative * (0.009 * sensitivity)
-				if turn:
-					_carry_angles.x = wrapf(_carry_angles.x + change.y, -PI, PI)
-					_carry_angles.y = wrapf(_carry_angles.y - change.x, -PI, PI)
-				if roll:
-					_carry_angles.z = wrapf(_carry_angles.z - change.x, -PI, PI)
-				get_viewport().set_input_as_handled()
-				return
+		if _can_turn_held(peer) and _turning_held():
+			# The item turns the way the mouse drags it, as if held in both hands: sideways
+			# about the vertical, up and down about the shoulders' axis.
+			var change: Vector2 = event.relative * (0.008 * sensitivity)
+			_turn_held(Vector3(change.y, change.x, 0.0))
+			get_viewport().set_input_as_handled()
+			return
 		var invert := -1.0 if Settings.get_value("invert_y") else 1.0
 		# Looking through a lens slows the view down with the magnification.
 		var steady := 1.0 / maxf(_camera.optical_zoom, 1.0) if _camera and _camera.camera_aim else 1.0
@@ -483,7 +556,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_send_action("place")
 			KEY_R:
 				# With a gun in hand R reloads; otherwise it returns to the start.
-				if RouteWeapons.FIREARMS.has(RouteWeapons.kind(_held_item(held.get(Net.my_id(), "")))):
+				if not RouteWeapons.firearm(RouteWeapons.kind(_held_item(held.get(Net.my_id(), "")))).is_empty():
 					_start_local_reload()
 				else:
 					_send_action("recover")
@@ -495,6 +568,28 @@ func _unhandled_input(event: InputEvent) -> void:
 				_send_action("shift_up")
 			KEY_Z:
 				_send_action("shift_down")
+
+## Either mouse button held down turns a rotatable item instead of the view.
+func _turning_held() -> bool:
+	return Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+
+## Turn the held item about the holder's axes: x tips it toward or away, y turns it
+## sideways, z tilts it. Angles accumulate as a rotation, so every drag direction keeps its
+## meaning whatever the item's current orientation. Ctrl turns in 15° steps.
+func _turn_held(turn: Vector3) -> void:
+	var snapping: bool = Input.is_physical_key_pressed(KEY_CTRL)
+	if snapping:
+		var step: float = deg_to_rad(15.0)
+		_turn_remainder += turn
+		# Whole steps only, toward zero, so a slow drag still advances one step at a time.
+		turn = Vector3(float(int(_turn_remainder.x / step)), float(int(_turn_remainder.y / step)), float(int(_turn_remainder.z / step))) * step
+		_turn_remainder -= turn
+	else:
+		_turn_remainder = Vector3.ZERO
+	var held_basis: Basis = Basis(Vector3.UP, turn.y) * Basis(Vector3.RIGHT, turn.x) * Basis(Vector3.FORWARD, turn.z) * Basis.from_euler(_carry_angles)
+	_carry_angles = held_basis.orthonormalized().get_euler()
+	if snapping:
+		_carry_angles = _carry_angles.snapped(Vector3.ONE * deg_to_rad(15.0))
 
 func _can_turn_held(peer: int) -> bool:
 	if _rotation_item.is_empty() or _holds_camera(peer):
@@ -557,7 +652,7 @@ var _gun_ready_at := 0.0
 ## Local: keep the ammo counter about the gun currently in hand.
 func _update_gun_hud() -> void:
 	var id: String = held.get(Net.my_id(), "")
-	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(_held_item(id)), {})
+	var spec: Dictionary = RouteWeapons.firearm(RouteWeapons.kind(_held_item(id)))
 	if spec.is_empty():
 		_hud.set_ammo(-1, 0, 0.0)
 		return
@@ -575,16 +670,16 @@ func _update_gun_hud() -> void:
 	_hud.set_ammo(_gun_rounds, int(spec["rounds"]), progress)
 
 func _start_local_reload() -> void:
-	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(_held_item(_gun_id)), {})
+	var spec: Dictionary = RouteWeapons.firearm(RouteWeapons.kind(_held_item(_gun_id)))
 	if spec.is_empty() or _gun_reload_end > 0.0 or _gun_rounds >= int(spec["rounds"]):
 		return
 	_gun_reload_end = _local_clock() + float(spec["reload"])
 	_send_action("reload")
-	Sfx.ui("reload", -8.0)
+	Sfx.ui(String(spec["reload_sound"]), -8.0)
 
 func _fire() -> void:
 	var item := _held_item(held.get(Net.my_id(), ""))
-	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(item), {})
+	var spec: Dictionary = RouteWeapons.firearm(RouteWeapons.kind(item))
 	if spec.is_empty() or _raise < 0.85:
 		return
 	var now := _local_clock()
@@ -599,7 +694,7 @@ func _fire() -> void:
 	_gun_ready_at = now + float(spec["cooldown"])
 	if _gun_rounds == 0:
 		_gun_reload_end = now + float(spec["cooldown"]) + float(spec["reload"])
-		get_tree().create_timer(float(spec["cooldown"])).timeout.connect(Sfx.ui.bind("reload", -8.0))
+		get_tree().create_timer(float(spec["cooldown"])).timeout.connect(Sfx.ui.bind(String(spec["reload_sound"]), -8.0))
 	_send_action("shoot")
 	if _camera:
 		_camera.impact(float(spec["kick"]) * 3.0)
@@ -610,7 +705,7 @@ func _fire() -> void:
 func _shoot(peer: int, look: Vector2) -> void:
 	var item := _held_item(held.get(peer, ""))
 	var item_kind := RouteWeapons.kind(item)
-	var spec: Dictionary = RouteWeapons.FIREARMS.get(item_kind, {})
+	var spec: Dictionary = RouteWeapons.firearm(item_kind)
 	if spec.is_empty() or float(_raises.get(peer, 0.0)) < 0.6:
 		return
 	var id: String = held[peer]
@@ -627,10 +722,15 @@ func _shoot(peer: int, look: Vector2) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([peer, _physics_clock])
 	var ends: Array = []
+	var hits: Dictionary = {}
 	for pellet in int(spec["pellets"]):
 		var spread := float(spec["spread"])
 		var direction := (Basis(Vector3.UP, look.x + rng.randfn(0.0, spread)) * Basis(Vector3.RIGHT, look.y + rng.randfn(0.0, spread))) * Vector3.FORWARD
-		ends.append(_trace_shot(peer, eye, direction, float(spec["range"]), float(spec["damage"]), item))
+		ends.append(_trace_shot(peer, eye, direction, float(spec["range"]), float(spec["damage"]), item, hits))
+	# Pellets of one blast land as one hit, so a close shotgun blast knocks a person over.
+	for victim: int in hits:
+		var hit: Array = hits[victim]
+		_hurt(victim, hit[0], (hit[1] as Vector3).limit_length(8.0) + Vector3.UP * 0.8, float(hit[0]) >= 50.0, "shot")
 	var flare := bool(spec.get("flare", false))
 	_shot_effect(seed_value, item_kind, muzzle, ends, flare)
 	if Net.players.size() > 1:
@@ -648,7 +748,7 @@ func _magazine(id: String, spec: Dictionary) -> int:
 
 func _reload(peer: int) -> void:
 	var id: String = held.get(peer, "")
-	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(_held_item(id)), {})
+	var spec: Dictionary = RouteWeapons.firearm(RouteWeapons.kind(_held_item(id)))
 	if spec.is_empty():
 		return
 	var rounds := _magazine(id, spec)
@@ -657,7 +757,7 @@ func _reload(peer: int) -> void:
 	_send_gun_state(peer, id)
 
 func _send_gun_state(peer: int, id: String) -> void:
-	var spec: Dictionary = RouteWeapons.FIREARMS.get(RouteWeapons.kind(_held_item(id)), {})
+	var spec: Dictionary = RouteWeapons.firearm(RouteWeapons.kind(_held_item(id)))
 	if spec.is_empty():
 		return
 	var rounds := _magazine(id, spec)
@@ -679,7 +779,7 @@ func _gun_state(token: int, id: String, rounds: int, reload_left: float, ready_i
 	_gun_reload_end = now + reload_left if reload_left > 0.0 else 0.0
 	_gun_ready_at = maxf(_gun_ready_at, now + ready_in)
 
-func _trace_shot(shooter: int, eye: Vector3, direction: Vector3, reach: float, damage: float, gun: RigidBody3D) -> Vector3:
+func _trace_shot(shooter: int, eye: Vector3, direction: Vector3, reach: float, damage: float, gun: RigidBody3D, hits: Dictionary) -> Vector3:
 	var query := PhysicsRayQueryParameters3D.create(eye, eye + direction * reach, 1 | 2 | 16 | 32, [gun.get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	var distance := reach if hit.is_empty() else eye.distance_to(hit["position"])
@@ -696,7 +796,8 @@ func _trace_shot(shooter: int, eye: Vector3, direction: Vector3, reach: float, d
 			victim = peer
 	var end := eye + direction * distance
 	if victim != 0:
-		_hurt(victim, damage, direction * clampf(damage * 0.09, 1.2, 7.0) + Vector3.UP * 0.8, damage >= 50.0)
+		var tally: Array = hits.get(victim, [0.0, Vector3.ZERO])
+		hits[victim] = [float(tally[0]) + damage, (tally[1] as Vector3) + direction * clampf(damage * 0.09, 1.2, 7.0)]
 		_sound_event("hit", end, -6.0)
 	elif not hit.is_empty():
 		var prop := hit.get("collider") as RigidBody3D
@@ -708,8 +809,8 @@ func _trace_shot(shooter: int, eye: Vector3, direction: Vector3, reach: float, d
 func _shot_effect(token: int, item_kind: String, muzzle: Vector3, ends: Array, flare: bool) -> void:
 	if token != seed_value or DisplayServer.get_name() == "headless":
 		return
-	var spec: Dictionary = RouteWeapons.FIREARMS.get(item_kind, {})
-	Sfx.play_at(String(spec.get("sound", "gunshot")), muzzle, -2.0 if item_kind != "flaregun" else -6.0, 1.0, _route_audio, 140.0)
+	var spec: Dictionary = RouteWeapons.firearm(item_kind)
+	Sfx.play_at(String(spec.get("sound", "gunshot")), muzzle, -6.0 if spec.get("flare", false) else -2.0, 1.0, _route_audio, 140.0)
 	var flash := OmniLight3D.new()
 	flash.light_color = Color("ffd38a") if not flare else Color("ff5a3c")
 	flash.light_energy = 6.0
@@ -787,6 +888,26 @@ func _release_rescue_input() -> void:
 		_rescue_hold_requested = false
 		_send_action("rescue_cancel")
 
+func _throw_cursor_target(peer: int) -> Vector3:
+	var center: Vector2 = get_viewport().get_visible_rect().get_center()
+	var origin: Vector3 = _camera.project_ray_origin(center)
+	var end: Vector3 = origin + _camera.project_ray_normal(center) * 35.0
+	var exclude: Array[RID] = []
+	var player: CharacterBody3D = _peers.get(peer)
+	if player:
+		exclude.append(player.get_rid())
+	var item: RigidBody3D = _held_item(held.get(peer, ""))
+	if item:
+		exclude.append(item.get_rid())
+	var ray := PhysicsRayQueryParameters3D.create(origin, end, CARRY_COLLISION_MASK, exclude)
+	return get_world_3d().direct_space_state.intersect_ray(ray).get("position", end)
+
+static func _parse_aim_point(value: String) -> Vector3:
+	var coords: PackedStringArray = value.split(",")
+	if coords.size() == 3 and coords[0].is_valid_float() and coords[1].is_valid_float() and coords[2].is_valid_float():
+		return Vector3(float(coords[0]), float(coords[1]), float(coords[2]))
+	return Vector3.INF
+
 func _send_action(action: String) -> void:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and action not in ["gun_state", "rescue_cancel"]:
 		return
@@ -795,12 +916,18 @@ func _send_action(action: String) -> void:
 	var target := _aimed_item if action == "carry" else ""
 	if action == "carry" and not _aimed_limb.is_empty():
 		target += "|" + _aimed_limb
+	elif action == "carry" and _aimed_prop_point.is_finite():
+		target += "|%f,%f,%f" % [_aimed_prop_point.x, _aimed_prop_point.y, _aimed_prop_point.z]
 	if action == "slap":
 		target = str(_slap_target(Net.my_id()))
 	elif action == "place":
 		_sync_carry_rotation(Net.my_id())
 		target = "%f,%f,%f,%f,%f" % [_carry_angles.x, _carry_angles.y, _carry_angles.z, _carry_reach, wrapf(_yaw, -PI, PI)]
-	elif action in ["throw", "throw_release"]:
+	elif action == "throw_release":
+		var peer: int = Net.my_id()
+		var cursor: Vector3 = _throw_cursor_target(peer)
+		target = "%f|%f,%f,%f" % [wrapf(_yaw, -PI, PI), cursor.x, cursor.y, cursor.z]
+	elif action == "throw":
 		target = str(wrapf(_yaw, -PI, PI))
 	elif action == "shoot":
 		target = "%f,%f" % [wrapf(_yaw, -PI, PI), _pitch]
@@ -899,14 +1026,17 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 					var yaw: float = float(sample[1]) if sample.size() > 1 else body.rotation.y
 					var pitch: float = float(sample[9]) if sample.size() > 9 else 0.0
 					var facing := Transform3D(Basis(Vector3.UP, yaw), body.global_position)
-					var target: Transform3D = ExpeditionGrip.placement_pose(facing, item, Vector3.ZERO, 0.0, _eye_height(peer), pitch)
-					var grip: Variant = ExpeditionGrip.constrain_carry(item, target, body, CARRY_COLLISION_MASK)
-					if grip == null:
-						return
-					item.global_transform = grip
+					var point: Vector3 = _parse_aim_point(selection.get_slice("|", 1))
+					var anchor: Transform3D = ExpeditionGrip.pickup_anchor(facing, item, point)
+					_carry_anchors[id] = anchor
+					var target: Transform3D = ExpeditionGrip.placement_pose(facing, item, Vector3.ZERO, 0.0, _eye_height(peer), pitch, anchor)
+					item.global_transform = ExpeditionGrip.constrain_carry(item, target, body, HELD_CLEARANCE_MASK)
+				item.linear_velocity = Vector3.ZERO
+				item.angular_velocity = Vector3.ZERO
 				item.freeze = true
 				item.collision_layer = 0
 				held[peer] = id
+				_sound_event("grab", item.global_position, -20.0)
 				if not building:
 					_prop_actions[peer] = ["lift", 0.0, id, item.global_transform]
 		"place":
@@ -941,16 +1071,23 @@ func command(peer: int, action: String, aimed: Variant = null) -> void:
 						var face := atan2(-toward.x, -toward.z) if toward.length_squared() > 0.01 else body.rotation.y
 						_prop_actions[peer] = ["body_windup", 0.0, held[peer], face, body.rotation.y]
 					else:
-						_prop_actions[peer] = ["throw", 0.0, held[peer]]
+						_prop_actions[peer] = ["prop_windup", 0.0, held[peer]]
 		"throw_release":
 			var windup: Array = _prop_actions.get(peer, [])
+			var input: String = String(aimed) if aimed != null else ""
+			var heading: String = input.get_slice("|", 0)
+			var yaw: float = float(heading) if heading.is_valid_float() else body.rotation.y
+			if not is_finite(yaw):
+				yaw = body.rotation.y
 			if on_foot and not windup.is_empty() and windup[0] == "body_windup" and _drags.has(peer):
-				var yaw := float(aimed) if aimed != null and String(aimed).is_valid_float() else body.rotation.y
 				# [kind, time, id, aim yaw, face yaw, power, start yaw]
 				_prop_actions[peer] = ["body_throw", minf(float(windup[1]), BODY_WINDUP_TIME), windup[2], wrapf(yaw, -PI, PI), windup[3], _body_throw_power(float(windup[1])), windup[4]]
+			elif on_foot and not windup.is_empty() and windup[0] == "prop_windup" and held.get(peer) == windup[2]:
+				var cursor: Vector3 = _parse_aim_point(input.get_slice("|", 1))
+				_prop_actions[peer] = ["throw", minf(float(windup[1]), PROP_WINDUP_TIME), windup[2], wrapf(yaw, -PI, PI), _prop_throw_power(float(windup[1])), cursor]
 		"throw_cancel":
 			var windup: Array = _prop_actions.get(peer, [])
-			if not windup.is_empty() and windup[0] == "body_windup":
+			if not windup.is_empty() and windup[0] in ["body_windup", "prop_windup"]:
 				_prop_actions.erase(peer)
 		"recover":
 			_drop(peer)
@@ -1076,7 +1213,7 @@ func _crash(travel := Vector3.ZERO) -> void:
 		if through_glass and slot >= 3 and severe < 4.35:
 			continue
 		var launch := jeep.impact * 1.43 + Vector3.UP * (1.8 + severe * 0.31)
-		var downed := _hurt(peer, 20.0 + severe * 4.0, launch, true)
+		var downed := _hurt(peer, 20.0 + severe * 4.0, launch, true, "jeep")
 		if downed:
 			downed.angular_velocity = launch.cross(Vector3.UP) * 0.65
 
@@ -1145,7 +1282,7 @@ func _check_loose_wheel(wheel: RigidBody3D) -> void:
 		var player: CharacterBody3D = _peers[peer]
 		if RouteVehicle.wheel_crosses_player(start, end, player.global_position, float(player.get_meta("eye_height", 1.45)) * 0.60):
 			var downed := _hurt(peer, clampf(velocity.length() * 4.8, 20.0, 80.0),
-				velocity.limit_length(10.0) * 0.63 + Vector3.UP * 0.8, true)
+				velocity.limit_length(10.0) * 0.63 + Vector3.UP * 0.8, true, "jeep")
 			if downed:
 				wheel.linear_velocity *= 0.54
 				wheel.set_meta("previous_wheel_velocity", wheel.linear_velocity)
@@ -1241,7 +1378,7 @@ func _place_free(peer: int, item: RigidBody3D, aimed: Variant) -> void:
 		var angles: Vector3 = Vector3(float(pose[0]), float(pose[1]), float(pose[2])).clamp(-Vector3.ONE * PI, Vector3.ONE * PI)
 		var reach: float = clampf(float(pose[3]), MIN_CARRY_REACH, MAX_CARRY_REACH)
 		var facing: Transform3D = Transform3D(Basis(Vector3.UP, wrapf(float(pose[4]), -PI, PI)), _peers[peer].global_position)
-		target = ExpeditionGrip.carry_pose(facing, item, angles, reach)
+		target = ExpeditionGrip.constrain_carry(item, ExpeditionGrip.carry_pose(facing, item, angles, reach), _peers[peer], HELD_CLEARANCE_MASK)
 	var shapes: Array[CollisionShape3D] = ExpeditionGrip.colliders(item)
 	if shapes.is_empty():
 		return
@@ -1256,10 +1393,9 @@ func _place_free(peer: int, item: RigidBody3D, aimed: Variant) -> void:
 		settle = true
 		if not ExpeditionGrip.fits(space, shapes, query, target):
 			_drop(peer)
+			_place_sound(item)
 			return
 	if not ExpeditionGrip.fits(space, shapes, query, target):
-		if not building:
-			return
 		var found: bool = false
 		for lift: float in [0.025, 0.065, 0.12, 0.20]:
 			var candidate: Transform3D = target.translated(Vector3.UP * lift)
@@ -1280,7 +1416,16 @@ func _place_free(peer: int, item: RigidBody3D, aimed: Variant) -> void:
 						found = true
 						break
 		if not found:
-			return
+			# No room where the item is held: lay it down in front of the feet instead,
+			# and if even that is blocked, let go of it rather than ignore the key.
+			var floor_pose: Transform3D = _set_down_pose(_peers[peer], item)
+			if ExpeditionGrip.fits(space, shapes, query, floor_pose):
+				target = floor_pose
+				settle = true
+			else:
+				_drop(peer)
+				_place_sound(item)
+				return
 	if settle:
 		var distance: float = 1.62 if building else 1.08
 		var support: float = ExpeditionGrip.sweep(space, shapes, query, target, Vector3.DOWN * distance)
@@ -1289,6 +1434,13 @@ func _place_free(peer: int, item: RigidBody3D, aimed: Variant) -> void:
 	item.global_transform = target
 	item.angular_velocity = Vector3.ZERO
 	_drop(peer)
+	_place_sound(item)
+
+## Host: the sound of an item being set down, from its material or the default.
+func _place_sound(item: RigidBody3D) -> void:
+	var kind: String = RouteWeapons.kind(item)
+	var material: Dictionary = RouteResources.MATERIALS.get(kind, {})
+	_sound_event(String(material.get("place", "place")), item.global_position, -12.0)
 
 ## Where a held weapon or piece of gear is laid down: lengthwise across the holder's path,
 ## just past their toes, flat on its side, so it never starts inside the holder.
@@ -1303,14 +1455,17 @@ func _set_down_pose(player: CharacterBody3D, item: RigidBody3D) -> Transform3D:
 
 func _drop(peer: int, impulse := Vector3.ZERO) -> void:
 	_prop_actions.erase(peer)
+	_pulling.erase(peer)
 	if not held.has(peer):
 		return
 	var item: RigidBody3D = _held_item(held[peer])
+	_carry_anchors.erase(held[peer])
 	held.erase(peer)
 	if _drags.erase(peer):
 		return
 	if item:
 		item.remove_meta("melee_sweeping")
+		item.remove_meta(ExpeditionGrip.CLEAR_CARRY)
 		item.freeze = false
 		item.collision_layer = 2
 		item.sleeping = false
@@ -1328,6 +1483,7 @@ func _start_drag(peer: int, id: String, limb: String) -> void:
 	# Dragged bodies and their limb joints remain authoritative rigid bodies.
 	held[peer] = id
 	_drags[peer] = limb
+	_sound_event("grab", segment.global_position, -10.0)
 
 func _drag_reachable(player: CharacterBody3D, segment: RigidBody3D) -> bool:
 	var bonus: float = _crouch_reach(int(_peers.find_key(player)))
@@ -1349,12 +1505,28 @@ func _ledge_candidate(helper: int, target: int) -> bool:
 func _try_ally_grab(helper: int, target: int) -> bool:
 	if not _can_grab_ally(helper, target):
 		return false
-	_handholds[helper] = target
 	if _peers[helper].position.y - _peers[target].position.y > 0.42:
-		_pulling[helper] = _physics_clock
+		_hoist_ally(helper, target)
 	else:
+		_handholds[helper] = target
 		_scoop_ally(helper)
+	_sound_event("grab", _peers[target].position + Vector3.UP * 1.1, -10.0)
 	return true
+
+## A friend caught by the raised hand goes limp and hangs from it: the helper hauls the
+## ragdoll over the rim by that hand, and it gets up on the ledge once it settles.
+func _hoist_ally(helper: int, target: int) -> void:
+	var lifter: CharacterBody3D = _peers[helper]
+	var climber: CharacterBody3D = _peers[target]
+	var side: Vector3 = climber.global_basis.x
+	var hand: String = "hand.R" if side.dot(lifter.position - climber.position) > 0.0 else "hand.L"
+	var patient: RigidBody3D = _knock_out(target, climber.velocity * Vector3(1, 0.3, 1))
+	patient.set_meta("ally_toss", true)
+	patient.set_meta("hoist_rim", (climber.position - lifter.position) * Vector3(1, 0, 1))
+	_stunned[target] = _physics_clock + 0.4
+	held[helper] = RouteRescue.id_for(target)
+	_drags[helper] = hand
+	_pulling[helper] = _physics_clock
 
 func _update_catch_requests() -> void:
 	for helper: int in _catch_requests.keys():
@@ -1365,21 +1537,21 @@ func _update_catch_requests() -> void:
 func _can_grab_ally(helper: int, target: int) -> bool:
 	if helper == target or not walkers.get(helper, false) or not walkers.get(target, false):
 		return false
-	if held.has(helper) or held.has(target) or _handholds.has(helper) or _handholds.has(target) or helper in _handholds.values() or target in _handholds.values():
+	if held.has(helper) or _prop_actions.has(helper) or _seat_steps.has(helper) or _seat_steps.has(target) or _handholds.has(helper) or _handholds.has(target) or helper in _handholds.values() or target in _handholds.values():
 		return false
 	var lifter: CharacterBody3D = _peers[helper]
 	var ally: CharacterBody3D = _peers[target]
 	var offset: Vector3 = ally.position - lifter.position
 	var flat: Vector3 = offset * Vector3(1, 0, 1)
-	if not _walker_grounded(helper) or flat.length() > 1.75 + _crouch_reach(helper) or offset.y < -3.10 or offset.y > 0.54:
+	if flat.length() > 2.0 + _crouch_reach(helper) or offset.y < -3.10 or offset.y > 0.60:
 		return false
 	if offset.y < -0.42:
-		return _can_catch_hand(lifter, target)
-	if not _walker_grounded(target) or flat.length() > 1.74 + _crouch_reach(helper):
+		return _walker_grounded(helper) and _can_catch_hand(lifter, target)
+	if (not _walker_grounded(helper) and absf(lifter.velocity.y) > 1.3) or (not _walker_grounded(target) and absf(ally.velocity.y) > 1.3):
 		return false
-	var hand: Vector3 = lifter.position + Vector3.UP * 0.49 + flat.limit_length(0.64)
-	var shoulder: Vector3 = ally.position + Vector3.UP * float(ally.get_meta("eye_height", 1.45))
-	var ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(hand, shoulder, 1)
+	var hand: Vector3 = lifter.position + Vector3.UP * _eye_height(helper) * 0.68
+	var shoulder: Vector3 = ally.position + Vector3.UP * _eye_height(target) * 0.80
+	var ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(hand, shoulder, 1 | RouteVehicle.BED_LAYER)
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 func _release_handhold(peer: int) -> void:
@@ -1394,8 +1566,6 @@ func _scoop_ally(helper: int) -> void:
 	var target: int = _handholds[helper]
 	var lifter: CharacterBody3D = _peers[helper]
 	var ally: CharacterBody3D = _peers[target]
-	if not lifter.is_on_floor() or not ally.is_on_floor() or absf(lifter.position.y - ally.position.y) > 0.55:
-		return
 	var toward: Vector3 = ally.position - lifter.position
 	var face: float = atan2(-toward.x, -toward.z)
 	var patient: RigidBody3D = _knock_out(target)
@@ -1428,28 +1598,6 @@ func _can_catch_hand(lifter: CharacterBody3D, target_peer: int) -> bool:
 		return false
 	var ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(raised_hand, hand + Vector3.UP * 0.025, 1)
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
-
-func _step_team_movement(peer: int, body: CharacterBody3D) -> bool:
-	var helper: Variant = _handholds.find_key(peer)
-	if helper == null or not _pulling.has(helper):
-		return false
-	var lifter: CharacterBody3D = _peers[helper]
-	var offset: Vector3 = lifter.position - body.position
-	var flat: Vector3 = offset * Vector3(1, 0, 1)
-	var elapsed: float = _physics_clock - float(_pulling[helper])
-	if elapsed > 2.05 or (elapsed > 0.48 and body.is_on_floor() and offset.y < 0.15 and flat.length() < 1.04):
-		_release_handhold(peer)
-		return false
-	var toward: Vector3 = flat.normalized()
-	var clear_rim: float = 1.0 - smoothstep(-0.11, 0.17, offset.y)
-	var advance: Vector3 = toward * lerpf(0.34, 2.72, clear_rim)
-	# The climber swings past one shoulder instead of trying to occupy the rescuer's capsule.
-	advance += Vector3.UP.cross(toward) * 1.92 * clear_rim * (1.0 - smoothstep(0.95, 1.24, elapsed))
-	var clearance: float = lerpf(0.31, -0.08, smoothstep(0.82, 1.12, elapsed))
-	var lift: float = smoothstep(0.0, 0.38, elapsed)
-	var up: float = clampf((offset.y + clearance) * 10.0, -1.7, lerpf(2.25, 3.65, lift))
-	body.velocity = advance + Vector3.UP * up
-	return true
 
 func _prune_handholds() -> void:
 	for helper: int in _handholds.keys():
@@ -1541,6 +1689,9 @@ func _update_drags(delta := 1.0 / 60.0) -> void:
 			patient.linear_velocity = velocity
 			chest.linear_velocity = velocity
 			continue
+		if _pulling.has(peer):
+			_hoist(peer, player, segment, patient, proxy, height)
+			continue
 		var relative := player.global_position - segment.global_position
 		if relative.length_squared() > 3.25 * 3.25:
 			_drop(peer)
@@ -1579,6 +1730,32 @@ func _update_drags(delta := 1.0 / 60.0) -> void:
 			var traction: Vector3 = stretch * smoothstep(0.45, 1.30, stretch.length()) * 210.0
 			patient.apply_central_force(traction.limit_length(320.0))
 
+## The hand rises from the rim to the helper's chest and back toward the hip, the body
+## hanging from it; past the rim the hips are drawn in beside the helper's feet.
+func _hoist(peer: int, player: CharacterBody3D, hand: RigidBody3D, patient: RigidBody3D, proxy: RouteRagdoll, height: float) -> void:
+	var elapsed: float = _physics_clock - float(_pulling[peer])
+	var below: Vector3 = patient.get_meta("hoist_rim", -player.global_basis.z)
+	var toward: Vector3 = below.normalized() if below.length_squared() > 0.0001 else -player.global_basis.z
+	var rim: float = player.global_position.y
+	var over: float = smoothstep(rim - 0.25, rim + 0.25, patient.global_position.y)
+	# The hips come to rest beside the helper's feet, well back from the edge.
+	var rest: Vector3 = player.global_position - toward * 0.2 + Vector3.UP.cross(toward) * 0.65
+	var inward: Vector3 = (rest - patient.global_position) * Vector3(1, 0, 1)
+	if elapsed > HOIST_TIME * 3.0 or (over > 0.95 and inward.length() < 0.3):
+		_drop(peer)
+		patient.linear_velocity = patient.linear_velocity.limit_length(0.6)
+		return
+	var raise: float = smoothstep(0.05, HOIST_TIME * 0.6, elapsed)
+	var reel: float = smoothstep(HOIST_TIME * 0.45, HOIST_TIME, elapsed)
+	var grip: Vector3 = player.global_position + toward * lerpf(0.82, 0.28, reel) + Vector3.UP * lerpf(0.10, height * 0.68, raise)
+	var to_grip: Vector3 = grip - hand.global_position
+	hand.apply_central_force((to_grip * 900.0 - hand.linear_velocity * 40.0).limit_length(1400.0))
+	# The arm and joints alone would tear: lift the whole body by its hips toward the rim,
+	# then haul it in over the edge, so the hanging limbs swing on their own.
+	proxy.support_at_height(lerpf(rim - 1.05, rim + 0.18, raise), lerpf(0.55, 1.0, raise))
+	var traction: Vector3 = inward * (40.0 + 260.0 * over) - patient.linear_velocity * Vector3(1, 0, 1) * 14.0
+	patient.apply_central_force(traction.limit_length(420.0) * (0.35 + 0.65 * over))
+
 func _update_prop_actions(delta: float) -> void:
 	for peer: int in _prop_actions.keys():
 		var record: Array = _prop_actions[peer]
@@ -1588,6 +1765,12 @@ func _update_prop_actions(delta: float) -> void:
 			record[1] += delta
 			if float(record[1]) >= BODY_GET_UP_TIME:
 				_prop_actions.erase(peer)
+			continue
+		if record[0] == "prop_windup":
+			if not player or not walkers.get(peer, false) or held.get(peer) != record[2]:
+				_prop_actions.erase(peer)
+			else:
+				record[1] = minf(previous + delta, PROP_WINDUP_TIME + PROP_CHARGE_TIME)
 			continue
 		if record[0] == "body_windup":
 			if not player or not walkers.get(peer,false) or not _drags.has(peer) or held.get(peer) != record[2]:
@@ -1614,7 +1797,7 @@ func _update_prop_actions(delta: float) -> void:
 			if body_throw:
 				_release_body_throw(peer, player, record[2], record[3], record[5])
 			else:
-				_drop(peer, -player.global_basis.z * 5.0 + Vector3.UP * 1.7)
+				_release_prop_throw(peer, record)
 			_prop_actions[peer] = record
 		var duration := (BODY_THROW_TIME if body_throw else PROP_THROW_TIME) if throwing else PROP_LIFT_TIME
 		if record[1] >= duration:
@@ -1624,6 +1807,83 @@ static func _body_throw_power(elapsed: float) -> float:
 	var progress := clampf((elapsed - BODY_CHARGE_DELAY) / BODY_CHARGE_TIME, 0.0, 1.0)
 	# A slow start and geometric acceleration leave room for a short toss.
 	return (pow(8.0, progress) - 1.0) / 7.0
+
+static func _prop_throw_power(elapsed: float) -> float:
+	return smoothstep(PROP_WINDUP_TIME, PROP_WINDUP_TIME + PROP_CHARGE_TIME, elapsed)
+
+func _release_prop_throw(peer: int, record: Array) -> void:
+	var item: RigidBody3D = _held_item(record[2])
+	if not item:
+		return
+	var forward: Vector3 = -Basis(Vector3.UP, float(record[3])).z
+	var aim_point: Vector3 = record[5]
+	var direction: Vector3 = forward
+	if aim_point.is_finite():
+		var toward: Vector3 = aim_point - item.global_position
+		if toward.length_squared() > 0.01 and toward.normalized().dot(forward) > -0.10:
+			direction = toward.normalized()
+	var power: float = record[4]
+	var weight: float = lerpf(1.0, 0.66, smoothstep(1.0, 16.0, item.mass))
+	var speed: float = lerpf(1.75, 11.0, power) * weight
+	_drop(peer, direction * speed)
+	_thrown_props[item] = [item.global_transform, peer, _physics_clock + 2.0]
+
+func _update_thrown_props(delta: float) -> void:
+	for item: RigidBody3D in _thrown_props.keys():
+		var flight: Array = _thrown_props[item]
+		if not is_instance_valid(item) or item.freeze or _physics_clock >= float(flight[2]):
+			_thrown_props.erase(item)
+			continue
+		var previous: Transform3D = flight[0]
+		var current: Transform3D = item.global_transform
+		flight[0] = current
+		var velocity: Vector3 = (current.origin - previous.origin) / delta
+		var speed: float = velocity.length()
+		if speed < 2.4:
+			continue
+		var size: Vector3 = ExpeditionGrip.dimensions(item)
+		var axis: int = size.max_axis_index()
+		var across: float = size.x + size.y + size.z - size[axis] - size[size.min_axis_index()]
+		var radius: float = maxf(0.09, across * 0.55)
+		var extent: float = maxf(0.0, size[axis] * 0.50 - radius)
+		var steps: int = clampi(ceili(extent * 2.0 / (radius + 0.38)), 0, 12)
+		var target: int = 0
+		for step: int in range(steps + 1):
+			var sample := Vector3.ZERO
+			if steps > 0:
+				sample[axis] = lerpf(-extent, extent, float(step) / float(steps))
+			target = _thrown_prop_target(item, previous * sample, current * sample, int(flight[1]), radius + 0.38)
+			if target != 0:
+				break
+		if target != 0:
+			var strength: float = speed * lerpf(0.72, 1.50, smoothstep(0.3, 5.0, item.mass))
+			var eyes: float = _peers[target].global_position.y + _eye_height(target)
+			# Anything thrown hard enough to sting drops a person when it lands on the head.
+			var to_head: bool = current.origin.y > eyes - 0.38
+			_hurt(target, clampf(strength * 2.8, 6.0, 68.0), velocity.limit_length(8.0) * 0.72, strength >= 7.5 or (to_head and strength >= 4.0))
+			item.linear_velocity *= 0.25
+			_thrown_props.erase(item)
+
+func _thrown_prop_target(item: RigidBody3D, start: Vector3, end: Vector3, carrier: int, radius: float) -> int:
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var ray := PhysicsRayQueryParameters3D.create(start, end, 1 | RouteVehicle.BED_LAYER, [item.get_rid()])
+	var stop: Vector3 = space.intersect_ray(ray).get("position", end)
+	var target: int = 0
+	var first: float = INF
+	for peer: int in _peers:
+		if peer == carrier or not walkers.get(peer, false) or _seat_steps.has(peer):
+			continue
+		var player: CharacterBody3D = _peers[peer]
+		var feet: Vector3 = player.global_position
+		var points := Geometry3D.get_closest_points_between_segments(start, stop, feet + Vector3.UP * 0.18, feet + Vector3.UP * _eye_height(peer))
+		var depth: float = start.distance_squared_to(points[0])
+		if points[0].distance_to(points[1]) <= radius and depth < first:
+			ray.from = points[0] - (end - start).normalized() * 0.02
+			ray.to = points[1]
+			if space.intersect_ray(ray).is_empty():
+				target = peer
+				first = depth
+	return target
 
 func _release_body_throw(peer: int, player: CharacterBody3D, id: String, yaw: float, power: float) -> void:
 	var patient := rescue.body_for(id)
@@ -1635,7 +1895,12 @@ func _release_body_throw(peer: int, player: CharacterBody3D, id: String, yaw: fl
 	var launch := forward * lerpf(1.30, 6.20, power) + Vector3.UP * lerpf(1.40, 4.50, power)
 	if patient.has_meta("ally_toss"):
 		_stunned[int(id.trim_prefix(RouteRescue.PREFIX))] = _physics_clock + 0.72
-		launch = forward * lerpf(2.55, 3.65, power) + Vector3.UP * lerpf(8.55, 9.75, power)
+		# Looking up boosts a friend onto a ledge; looking level hurls them across the ground.
+		var sample: Array = _inputs.get(peer, [])
+		var look_pitch: float = float(sample[9]) if sample.size() > 9 else 0.0
+		var elevation: float = lerpf(deg_to_rad(40.0), deg_to_rad(74.0), smoothstep(-0.35, 0.15, look_pitch))
+		var toss_speed: float = lerpf(8.9, 10.2, power)
+		launch = forward * cos(elevation) * toss_speed + Vector3.UP * sin(elevation) * toss_speed
 	if jeep:
 		var spot := jeep.cargo_throw_target()
 		var horizontal := (spot - player.global_position) * Vector3(1, 0, 1)
@@ -1654,6 +1919,32 @@ func _release_body_throw(peer: int, player: CharacterBody3D, id: String, yaw: fl
 	patient.linear_velocity = launch
 	RouteRescue.ragdoll(patient).launch(launch)
 	patient.angular_velocity = forward.cross(Vector3.UP) * 1.55 + Vector3.UP * 1.30
+	_flying_bodies[patient] = [peer, _physics_clock + 2.4, []]
+
+## A thrown body bowls over anyone it flies into, once per person per throw.
+func _update_flying_bodies() -> void:
+	for key: Variant in _flying_bodies.keys():
+		var flight: Array = _flying_bodies[key]
+		# A body is freed as soon as its friend gets back up.
+		var patient: RigidBody3D = key as RigidBody3D if is_instance_valid(key) else null
+		var proxy: RouteRagdoll = RouteRescue.ragdoll(patient) if patient else null
+		if not proxy or _physics_clock >= float(flight[1]):
+			_flying_bodies.erase(key)
+			continue
+		var chest: RigidBody3D = proxy.drag_segment("chest")
+		var velocity: Vector3 = chest.linear_velocity
+		if velocity.length() < 3.5:
+			continue
+		var thrown: Variant = rescue.bodies.find_key(patient)
+		for peer: int in _peers:
+			if peer == int(flight[0]) or peer == thrown or peer in flight[2] or not walkers.get(peer, false) or _seat_steps.has(peer):
+				continue
+			var feet: Vector3 = _peers[peer].global_position
+			var contact: Vector3 = Geometry3D.get_closest_point_to_segment(chest.global_position, feet + Vector3.UP * 0.2, feet + Vector3.UP * _eye_height(peer))
+			if contact.distance_to(chest.global_position) < 0.75:
+				(flight[2] as Array).append(peer)
+				_hurt(peer, clampf(velocity.length() * 3.5, 12.0, 45.0), velocity.limit_length(8.0) * 0.7 + Vector3.UP * 1.6, true, "fall")
+				_sound_event("hit", contact, -8.0)
 
 
 func _prop_action_transform(peer: int, target: Transform3D, body: CharacterBody3D) -> Transform3D:
@@ -1664,8 +1955,8 @@ func _prop_action_transform(peer: int, target: Transform3D, body: CharacterBody3
 	if action[0] == "lift":
 		var start: Transform3D = action[3]
 		return start.interpolate_with(target, smoothstep(0.03, PROP_LIFT_TIME, elapsed))
-	var windup := smoothstep(0.0, 0.20, elapsed)
-	var throw_out := smoothstep(0.20, PROP_THROW_RELEASE, elapsed)
+	var windup := smoothstep(0.0, PROP_WINDUP_TIME, elapsed)
+	var throw_out := smoothstep(PROP_WINDUP_TIME, PROP_THROW_RELEASE, elapsed) if action[0] == "throw" else 0.0
 	var height := float(body.get_meta("eye_height", 1.45))
 	target.origin += body.global_basis * Vector3(0.13 * (windup - throw_out), height * (0.25 * windup - 0.11 * throw_out), height * (0.28 * windup - 0.53 * throw_out))
 	return target
@@ -1676,8 +1967,12 @@ func _held_item(id: String) -> RigidBody3D:
 func _pickable(id: String, player: CharacterBody3D) -> bool:
 	if id.is_empty() or id in held.values():
 		return false
-	var item := _held_item(id)
-	return item != null and item.collision_layer in [2,RouteVehicle.CARGO_LAYER] and item.position.distance_squared_to(player.position+Vector3.UP*0.7) < 3.4*3.4
+	var item: RigidBody3D = _held_item(id)
+	if item == null or item.collision_layer not in [2, RouteVehicle.CARGO_LAYER]:
+		return false
+	var local_hand: Vector3 = item.to_local(player.global_position + Vector3.UP * 0.7)
+	var half: Vector3 = ExpeditionGrip.dimensions(item) * 0.5
+	return local_hand.distance_squared_to(local_hand.clamp(-half, half)) < 3.4 * 3.4
 
 func _aimed_pickup(player: CharacterBody3D) -> String:
 	var center := get_viewport().get_visible_rect().get_center()
@@ -1704,18 +1999,29 @@ func _aimed_pickup(player: CharacterBody3D) -> String:
 			if not limb.is_empty() and body_id not in held.values() and not _being_rescued(patient) and _drag_reachable(player, collider):
 				_aimed_limb = limb
 				return body_id
-	return id if _pickable(id,player) and _has_pickup_reach(id,player) else _aimed_friend(player, origin, direction)
+	if _pickable(id, player) and _has_pickup_reach(id, player):
+		var item: RigidBody3D = resources.active[id]
+		if ExpeditionGrip.placeable(item):
+			_aimed_prop_point = item.to_local(hit["position"])
+		return id
+	return _aimed_friend(player, origin, direction)
 
 func _aimed_friend(player: CharacterBody3D, origin: Vector3, direction: Vector3) -> String:
 	var helper: int = Net.my_id()
 	var eye: Vector3 = player.position + Vector3.UP * _eye_height(helper)
-	var live: int = _slap_target(helper)
-	if live != 0 and _can_grab_ally(helper, live):
-		return ALLY_TARGET + str(live)
 	var closest: float = 0.65
 	var selection: String = ""
 	for peer: int in _peers:
 		var target: CharacterBody3D = _peers[peer]
+		if _can_grab_ally(helper, peer):
+			var height: float = _eye_height(peer)
+			for fraction: float in [0.45, 0.70, 0.95]:
+				var point: Vector3 = target.position + Vector3.UP * height * fraction
+				var miss: float = minf(_aim_error(origin, direction, point), _aim_error(eye, direction, point))
+				if miss < closest:
+					closest = miss
+					selection = ALLY_TARGET + str(peer)
+			continue
 		if not _ledge_candidate(helper, peer) or _walker_grounded(peer):
 			continue
 		var point: Vector3 = target.position + Vector3.UP * float(target.get_meta("eye_height", 1.45))
@@ -1748,25 +2054,27 @@ func _aim_error(origin: Vector3, direction: Vector3, point: Vector3) -> float:
 func _has_pickup_reach(id: String, player: CharacterBody3D) -> bool:
 	var item: RigidBody3D = _held_item(id)
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var reach := PhysicsRayQueryParameters3D.create(player.global_position + Vector3.UP * 0.75, item.global_position, 19, [player.get_rid()])
-	var hit: Dictionary = space.intersect_ray(reach)
-	if hit.is_empty() or hit.get("collider") == item:
+	var reach := PhysicsRayQueryParameters3D.create(player.global_position + Vector3.UP * 0.75, item.global_position, 1 | RouteVehicle.BED_LAYER, [player.get_rid()])
+	var half: Vector3 = ExpeditionGrip.dimensions(item) * 0.5
+	var local_hand: Vector3 = item.to_local(reach.from)
+	reach.to = item.to_global(local_hand.clamp(-half, half))
+	if space.intersect_ray(reach).is_empty():
 		return true
 	# An accessible edge can stick out of terrain even when the object's centre is buried.
-	var half: Vector3 = ExpeditionGrip.dimensions(item) * 0.44
 	for axis: Vector3 in [Vector3.UP, Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK, Vector3.DOWN]:
-		reach.to = item.to_global(axis * half)
-		if space.intersect_ray(reach).get("collider") == item:
+		reach.to = item.to_global(axis * half * 0.88)
+		if space.intersect_ray(reach).is_empty():
 			return true
 	return false
 
 func _find_carryable(where: Vector3) -> String:
 	return resources.find_near(where, 3.4, held)
 
-func _hurt(peer: int, damage: float, impulse: Vector3, tumble: bool) -> RigidBody3D:
+func _hurt(peer: int, damage: float, impulse: Vector3, tumble: bool, cause: String = "attack") -> RigidBody3D:
 	if rescue.down(peer):
 		return null
 	health[peer] = maxf(0.0, float(health.get(peer,MAX_HEALTH)) - damage)
+	_incident("death" if health[peer] <= 0.0 else cause, (_peers[peer] as Node3D).global_position + Vector3.UP * 0.9)
 	if health[peer] > 0.0 and not tumble:
 		return null
 	if health[peer] > 0.0:
@@ -1910,7 +2218,7 @@ func _update_field_rescues(delta: float) -> void:
 		var head: RigidBody3D = proxy._segments.get("head")
 		for pump: float in RouteRescue.FIELD_PUMPS:
 			if chest and elapsed < pump and float(attempt[1]) >= pump:
-				_sound_event("hit", chest.global_position, -23.0)
+				_sound_event("cpr", chest.global_position, -12.0)
 		for slap in RouteRescue.FIELD_SLAPS:
 			if elapsed < slap and float(attempt[1]) >= slap:
 				_sound_event("slap", head.position if head else body.position + Vector3.UP * 0.42, -4.5)
@@ -2000,10 +2308,24 @@ func _knock_out(peer: int, force := Vector3.ZERO) -> RigidBody3D:
 	_seat_steps.erase(peer)
 	_inputs.erase(peer)
 	var live := body.get_meta("visual") as PlayerModel if body.has_meta("visual") else null
+	if live:
+		live.set_headless(false)
 	var downed := rescue.make_body(peer, Transform3D(body.basis.orthonormalized(), body.position + Vector3.UP * 0.42), true, body.get_meta("look"), live)
+	# A hit tips the body over along its direction, so falls read as cartwheels rather than slumps.
+	var spin: Vector3 = Vector3.UP.cross(force * Vector3(1, 0, 1)) * 0.85
 	downed.linear_velocity = force
-	RouteRescue.ragdoll(downed).launch(force)
+	downed.angular_velocity = spin
+	RouteRescue.ragdoll(downed).launch(force, spin)
+	if Net.is_server():
+		downed.contact_monitor = true
+		downed.max_contacts_reported = maxi(downed.max_contacts_reported, 1)
+		downed.body_entered.connect(_body_landed.bind(downed), CONNECT_ONE_SHOT)
 	return downed
+
+## Host: the first contact of a knocked-out body with the world sounds as a fall.
+func _body_landed(_surface: Node, downed: RigidBody3D) -> void:
+	if is_instance_valid(downed):
+		_sound_event("body_fall", downed.global_position, clampf(-20.0 + downed.linear_velocity.length() * 2.0, -18.0, -6.0))
 
 func _release_friend(peer: int) -> void:
 	var id := RouteRescue.id_for(peer)
@@ -2074,7 +2396,71 @@ func report() -> Dictionary:
 		"distance": _furthest_distance,
 		"camps": _camps.size(),
 		"intact": intact,
+		"moments": _moments.duplicate(),
 	}
+
+# ---------------------------------------------------------------- filmed moments
+## Host: something worth filming happened at `at`. Every peer checks whether its running
+## video recording saw it; the host credits the first filmer and pays it out at settlement.
+func _incident(kind: String, at: Vector3) -> void:
+	if not Net.is_server() or Content.definition("moment", kind).is_empty():
+		return
+	for id: int in _incidents.keys():
+		if _physics_clock - float(_incidents[id][1]) > 3.0:
+			_incidents.erase(id)
+	_incident_serial += 1
+	_incidents[_incident_serial] = [kind, _physics_clock]
+	if Net.players.size() > 1:
+		_receive_incident.rpc(seed_value, _incident_serial, at)
+	_receive_incident(seed_value, _incident_serial, at)
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_incident(token: int, id: int, at: Vector3) -> void:
+	if token != seed_value or not at.is_finite() or not _recording or _capture.audio_only or not _in_shot(at):
+		return
+	if Net.is_server():
+		_credit_moment(1, id)
+	else:
+		_report_moment.rpc_id(1, seed_value, id)
+
+## The point is inside the recording camera's view, near enough and not behind terrain.
+func _in_shot(at: Vector3) -> bool:
+	var eye: Vector3 = _camera.global_position
+	if eye.distance_to(at) > 60.0 or not _camera.is_position_in_frustum(at):
+		return false
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(eye, at, 1))
+	return hit.is_empty() or (hit["position"] as Vector3).distance_to(at) < 1.2
+
+@rpc("any_peer", "call_remote", "reliable")
+func _report_moment(token: int, id: int) -> void:
+	if Net.is_server() and token == seed_value:
+		_credit_moment(multiplayer.get_remote_sender_id(), id)
+
+func _credit_moment(filmer: int, id: int) -> void:
+	if not _incidents.has(id) or not _peers.has(filmer) or _held_behavior(filmer) != "camera":
+		return
+	var kind: String = _incidents[id][0]
+	_incidents.erase(id)
+	var moment: Dictionary = Content.definition("moment", kind)
+	if int(_moments.get(kind, 0)) >= int(moment.get("limit", 0)):
+		return
+	_moments[kind] = int(_moments.get(kind, 0)) + 1
+	if Net.players.size() > 1:
+		_moment_filmed.rpc(seed_value, kind)
+	_moment_filmed(seed_value, kind)
+
+@rpc("authority", "call_remote", "reliable")
+func _moment_filmed(token: int, kind: String) -> void:
+	var moment: Dictionary = Content.definition("moment", kind)
+	if token != seed_value or moment.is_empty() or not is_instance_valid(_moment_label):
+		return
+	_moment_label.text = "%s  +%s" % [str(moment["name"]), UIK.money(int(moment["money"]))]
+	if _moment_tween:
+		_moment_tween.kill()
+	_moment_label.modulate.a = 1.0
+	_moment_tween = create_tween()
+	_moment_tween.tween_interval(2.2)
+	_moment_tween.tween_property(_moment_label, "modulate:a", 0.0, 0.5)
 
 func _check_finish() -> void:
 	var box: BoxShape3D = _finish_zone.shape as BoxShape3D
@@ -2210,6 +2596,8 @@ func _physics_process(delta: float) -> void:
 	if Net.is_server():
 		_update_aim(delta)
 		_prune_handholds()
+		_update_thrown_props(delta)
+		_update_flying_bodies()
 		_inputs[me] = [_local_controls(),_yaw,_physics_clock,Input.is_physical_key_pressed(KEY_SHIFT),_carry_angles,_rotation_item,_local_crouch(),0,_aim_mode,_pitch,_swing,_carry_reach]
 		for peer in _peers:
 			var sample: Array = _inputs.get(peer, [Vector2.ZERO, 0.0, 0.0, false])
@@ -2312,7 +2700,7 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 	var carrying_item: RigidBody3D = _held_item(held.get(peer, ""))
 	var building: bool = ExpeditionGrip.placeable(carrying_item)
 	var direction := Basis(Vector3.UP, yaw) * Vector3(motion.x, 0.0, -motion.y)
-	if _prop_actions.get(peer, [""])[0] == "get_up" or _field_rescues.has(peer):
+	if _prop_actions.get(peer, [""])[0] == "get_up" or _field_rescues.has(peer) or _pulling.has(peer):
 		direction = Vector3.ZERO
 	var partner: Variant = _handholds.get(peer, _handholds.find_key(peer))
 	var carrying_body := _carrying_body(peer)
@@ -2320,9 +2708,9 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 		body.rotation.y = yaw
 	elif direction.length_squared() > 0.04 and not carrying_body and partner == null:
 		body.rotation.y = lerp_angle(body.rotation.y, atan2(-direction.x, -direction.z), 1.0 - exp(-delta * 18.0))
-	if partner != null:
-		var ally: CharacterBody3D = _peers[partner]
-		var toward: Vector3 = ally.position - body.position
+	var hoisted := _dragged_limb(peer) if _pulling.has(peer) else null
+	if partner != null or hoisted:
+		var toward: Vector3 = (hoisted.global_position if hoisted else _peers[partner].position) - body.position
 		if Vector2(toward.x, toward.z).length_squared() > 0.04:
 			body.rotation.y = lerp_angle(body.rotation.y, atan2(-toward.x, -toward.z), 1.0 - exp(-delta * 12.0))
 	var aiming: Array = _inputs.get(peer, [])
@@ -2340,8 +2728,7 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 		direction *= DRAG_SPEED * (1.0 - 0.45 * tension * pulling_away)
 		if carrying_body:
 			direction *= 0.55
-	if not _step_team_movement(peer, body):
-		_step_grounded_walk(peer, body, direction, sprint and dragged == null, crouch, delta)
+	_step_grounded_walk(peer, body, direction, sprint and dragged == null, crouch, delta)
 	var fall_speed := body.velocity.y
 	body.move_and_slide()
 	if _update_submersion(peer, body, delta):
@@ -2353,13 +2740,13 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 	if body.is_on_floor():
 		body.set_meta("safe_ground", body.position + Vector3.UP * 0.04)
 	if fall_speed < -9.0 and body.is_on_floor():
-		_hurt(peer,clampf((-fall_speed-8.0)*3.7,6.0,95.0),Vector3(body.velocity.x,0.2,body.velocity.z),fall_speed < -13.0)
+		_hurt(peer,clampf((-fall_speed-8.0)*3.7,6.0,95.0),Vector3(body.velocity.x,0.2,body.velocity.z),fall_speed < -13.0,"fall")
 		return
 	var weighted_support: bool = false
 	for index in body.get_slide_collision_count():
 		var contact: KinematicCollision3D = body.get_slide_collision(index)
 		var item := contact.get_collider() as RigidBody3D
-		if item and not item.get_meta("wheel", false) and item.linear_velocity.length_squared() > 16.0:
+		if item and not _thrown_props.has(item) and not item.get_meta("wheel", false) and item.linear_velocity.length_squared() > 16.0:
 			_hurt(peer,clampf(item.mass*item.linear_velocity.length()*0.65,4.0,80.0),item.linear_velocity*0.4,item.mass > 5.0)
 			return
 		if not weighted_support and item and not item.freeze and item.has_meta("grip_dimensions") and contact.get_normal().y >= cos(body.floor_max_angle):
@@ -2377,14 +2764,12 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 				facing.basis = Basis(Vector3.UP, float(input[1]))
 			if building:
 				var pitch: float = float(input[9]) if input.size() > 9 else 0.0
-				var placement: Transform3D = ExpeditionGrip.placement_pose(facing, item, angles, reach, _eye_height(peer), pitch)
-				var grip: Variant = ExpeditionGrip.constrain_carry(item, _prop_action_transform(peer, placement, body), body, CARRY_COLLISION_MASK)
-				if grip == null:
-					_drop(peer)
-				else:
-					item.global_transform = grip
+				var placement: Transform3D = ExpeditionGrip.placement_pose(facing, item, angles, reach, _eye_height(peer), pitch, _carry_anchors.get(held[peer]))
+				item.global_transform = ExpeditionGrip.constrain_carry(item, _prop_action_transform(peer, placement, body), body, HELD_CLEARANCE_MASK)
 				return
 			var pose := _weapon_pose(peer, body, item, delta) if RouteWeapons.handled(item) else ExpeditionGrip.carry_pose(facing,item,angles,reach)
+			if turnable:
+				pose = ExpeditionGrip.constrain_carry(item, pose, body, HELD_CLEARANCE_MASK)
 			var target := _prop_action_transform(peer, pose, body)
 			var before := item.global_transform
 			var melee: bool = RouteWeapons.mode_for(RouteWeapons.kind(item)) == RouteWeapons.Mode.SWING
@@ -2404,10 +2789,17 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 # tick. Slow placement and a stationary tool do not count as impacts.
 func _held_tool_impacts(carrier: int, item: RigidBody3D, before: Transform3D, delta: float) -> void:
 	var item_kind := RouteWeapons.kind(item)
-	var blade: Dictionary = RouteWeapons.MELEE.get(item_kind, {})
+	var blade: Dictionary = RouteWeapons.melee(item_kind)
 	if blade.is_empty() and item_kind not in ["plank","branch","log"]:
 		return
-	if delta <= 0.0 or _physics_clock < float(item.get_meta("next_swing_impact",0.0)):
+	if delta <= 0.0:
+		return
+	if not blade.is_empty() and _physics_clock >= float(item.get_meta("next_swing_sound", 0.0)):
+		var tip: Vector3 = Vector3(0.0, 0.0, -ExpeditionGrip.dimensions(item).z * 0.5)
+		if (item.global_transform * tip).distance_to(before * tip) / delta > 6.0:
+			item.set_meta("next_swing_sound", _physics_clock + 0.45)
+			_sound_event("swing", item.global_transform * tip, -12.0)
+	if _physics_clock < float(item.get_meta("next_swing_impact",0.0)):
 		return
 	var half_length := ExpeditionGrip.dimensions(item).z*0.48
 	if blade.is_empty() and half_length < 0.3:
@@ -2455,7 +2847,7 @@ func _held_tool_impacts(carrier: int, item: RigidBody3D, before: Transform3D, de
 			item.set_meta("next_swing_impact",_physics_clock+0.32)
 			if not blade.is_empty():
 				_send_melee_impact(carrier, item, speed)
-			_sound_event("metal_hit" if item_kind in ["shovel","knife","hatchet","axe"] else "wood_hit",target_end,-15.0)
+			_sound_event(String(blade.get("hit_sound", "wood_hit")) if not blade.is_empty() else "wood_hit",target_end,-15.0)
 			return
 
 func _send_melee_impact(carrier: int, item: RigidBody3D, speed: float) -> void:
@@ -2548,7 +2940,7 @@ func _hit_walkers_with_jeep(previous: Vector3, impact_speed: float) -> void:
 		if offset.dot(direction) < 0.04:
 			continue
 		var impulse := direction * (impact_speed*0.85+0.7)+Vector3.UP*(1.3+impact_speed*0.23)
-		var ragdoll := _hurt(peer,clampf(9.0+impact_speed*6.4,0.0,120.0),impulse,true)
+		var ragdoll := _hurt(peer,clampf(9.0+impact_speed*6.4,0.0,120.0),impulse,true,"jeep")
 		if ragdoll:
 			ragdoll.angular_velocity = direction.cross(Vector3.UP)*2.4
 			_sound_event("hit",chest,-9.0)
@@ -2575,7 +2967,7 @@ func _publish() -> void:
 	if not batch.is_empty():
 		batches.append(batch)
 	var states := rescue.snapshot()
-	var route_state: Array = [finished, failed, health, _field_rescues, _pockets, _active_slots, _slaps, _drags, _prop_actions, _physics_clock, _handholds, _pulling, resources.equipment_remaining]
+	var route_state: Array = [finished, failed, health, _field_rescues, _pockets, _active_slots, _slaps, _drags, _prop_actions, _physics_clock, _handholds, _pulling, resources.equipment_remaining, _carry_anchors]
 	var vehicle: Array = []
 	if jeep:
 		vehicle = [jeep.progress, jeep.lateral, jeep.speed, jeep.position.y, driver, jeep.glass_broken, _seat_slots, _seat_steps.keys(), _open_doors(), jeep.rotation.y, jeep.gear, jeep.missing_parts, jeep.position, jeep.road_lean()]
@@ -2609,6 +3001,7 @@ func _snapshot(token: int, route_state: Array, vehicle: Array, poses: Dictionary
 	_handholds = route_state[10]
 	_pulling = route_state[11]
 	resources.apply_equipment_usage(route_state[12])
+	_carry_anchors = route_state[13]
 	var host_time: float = float(route_state[9])
 	_note_host_time(host_time)
 	if jeep and not vehicle.is_empty():
@@ -2769,19 +3162,17 @@ func _interpolate_network(delta: float) -> void:
 			continue
 		if id == held.get(me, "") and ExpeditionGrip.placeable(item) and walkers.get(me, false):
 			var facing: Transform3D = Transform3D(Basis(Vector3.UP, _yaw), _peers[me].global_position)
-			var placement: Transform3D = ExpeditionGrip.placement_pose(facing, item, _carry_angles, _carry_reach, _eye_height(me), _pitch)
-			var grip: Variant = ExpeditionGrip.constrain_carry(item, _prop_action_transform(me, placement, _peers[me]), _peers[me], CARRY_COLLISION_MASK)
-			if grip != null:
-				item.global_transform = grip
-				item.collision_layer = 0
-				continue
+			var placement: Transform3D = ExpeditionGrip.placement_pose(facing, item, _carry_angles, _carry_reach, _eye_height(me), _pitch, _carry_anchors.get(id))
+			item.global_transform = ExpeditionGrip.constrain_carry(item, _prop_action_transform(me, placement, _peers[me]), _peers[me], HELD_CLEARANCE_MASK)
+			item.collision_layer = 0
+			continue
 		if id == held.get(me, "") and not ExpeditionGrip.placeable(item) and walkers.get(me, false) and _prop_actions.get(me, []).is_empty():
 			var player: CharacterBody3D = _peers[me]
 			if RouteWeapons.handled(item):
 				item.global_transform = RouteWeapons.held_pose(player.global_transform, item, _eye_height(me), Vector2(_yaw, _pitch), _swing, _raise, _aim_mode == RouteWeapons.Mode.SWING)
 			elif RouteWeapons.can_rotate(item, id):
 				var facing := Transform3D(Basis(Vector3.UP, _yaw), player.global_position)
-				item.global_transform = ExpeditionGrip.carry_pose(facing, item, _carry_angles, _carry_reach)
+				item.global_transform = ExpeditionGrip.constrain_carry(item, ExpeditionGrip.carry_pose(facing, item, _carry_angles, _carry_reach), player, HELD_CLEARANCE_MASK)
 			else:
 				item.global_transform = ExpeditionGrip.carry_pose(player.global_transform, item)
 			item.collision_layer = record[1]
@@ -2880,7 +3271,7 @@ func _update_weapon_view(peer: int) -> void:
 			_camera.camera_aim = true
 			_camera.fov_override = 72.0
 		RouteWeapons.Mode.AIM:
-			var spec: Dictionary = RouteWeapons.FIREARMS.get(item_kind, {})
+			var spec: Dictionary = RouteWeapons.firearm(item_kind)
 			# The view goes to the sights once the gun is most of the way up.
 			_camera.camera_aim = _raise > 0.55
 			_camera.optical_zoom = lerpf(1.0, float(spec.get("zoom", 1.2)), smoothstep(0.55, 1.0, _raise))
@@ -3027,14 +3418,6 @@ func _pose_ally_hand(peer: int, partner: int, model: PlayerModel, delta: float) 
 	var toward: Vector3 = (gap * Vector3(1, 0, 1)).normalized()
 	var across: Vector3 = Vector3.UP.cross(-toward)
 	var grounded: bool = _peers[peer].is_on_floor() if Net.is_server() else _remote_grounded.get(peer, true)
-	if _pulling.has(helper):
-		var now: float = _physics_clock if Net.is_server() else render_time()
-		var load: float = smoothstep(0.0, 0.60, now - float(_pulling[helper]))
-		var hand: Vector3 = _ledge_wrist_target(lifter, ally)
-		var reel_in: float = smoothstep(0.45, 1.0, load)
-		hand = hand.lerp(lifter.position + toward * 0.38 + Vector3.UP * 0.93, reel_in)
-		model.pose_partner_pull(hand, (across if is_helper else -across), is_helper, load, grounded, delta)
-		return
 	var center: Vector3 = lifter.position.lerp(ally.position, 0.50) + Vector3.UP * 0.94
 	var hands: Dictionary = {}
 	for side: int in [1, -1]:
@@ -3146,10 +3529,16 @@ func _update_view(delta: float) -> void:
 	for peer in _peers:
 		var body: CharacterBody3D = _peers[peer]
 		var in_cabin := _seat_slots.has(peer)
-		body.visible = (walkers.get(peer, false) or in_cabin or _seat_steps.has(peer)) and not (peer == me and _camera.hides_walker(eye) and not (_camera.camera_aim and _selfie))
-		if not body.visible or not body.has_meta("visual"):
+		var local_blade: bool = peer == me and is_instance_valid(_melee_visual)
+		var melee_view: bool = local_blade and _camera.global_position.distance_squared_to(eye) < 0.30
+		# In first person the own body stays in view without its head, so hands and held items show.
+		var own_view: bool = peer == me and _camera.hides_walker(eye) and not (_camera.camera_aim and _selfie)
+		body.visible = walkers.get(peer, false) or in_cabin or _seat_steps.has(peer)
+		var model: PlayerModel = body.get_meta("visual") as PlayerModel if body.has_meta("visual") else null
+		if model:
+			model.set_headless(melee_view or own_view)
+		if not body.visible or not model:
 			continue
-		var model: PlayerModel = body.get_meta("visual")
 		model.set_pack_items(_stowed_kinds(peer))
 		var speed := Vector2(body.velocity.x, body.velocity.z).length()
 		var on_ground: bool = body.is_on_floor() if Net.is_server() else _remote_grounded.get(peer, true)
@@ -3165,8 +3554,8 @@ func _update_view(delta: float) -> void:
 		elif speed > 0.45:
 			anim = PlayerModel.A.RUN if _movement[peer].running or speed > ExpeditionMovement.WALK + 0.35 else PlayerModel.A.WALK
 		var look_yaw := wrapf(_yaw - body.rotation.y, -PI, PI) if peer == me and not in_cabin else 0.0
-		model.rotation.y = 0.0
-		model.animate(anim, 0.0, speed, delta, false, look_yaw, _movement[peer].running, body.velocity.y)
+		model.rotation.y = look_yaw if melee_view else 0.0
+		model.animate(anim, 0.0, speed, delta, false, 0.0 if melee_view else look_yaw, _movement[peer].running, body.velocity.y)
 		var get_up: Array = _prop_actions.get(peer, [])
 		if not get_up.is_empty() and get_up[0] == "get_up":
 			model.pose_get_up(float(get_up[1]) / BODY_GET_UP_TIME, delta)
@@ -3180,8 +3569,16 @@ func _update_view(delta: float) -> void:
 		if _pose_reaching_for_ledge(peer, body, model, delta):
 			continue
 		var item := _held_item(held[peer]) if held.has(peer) else null
-		var grip := ExpeditionGrip.contacts(item, body.global_transform) if item else {}
+		var grip := ExpeditionGrip.contacts(item, body.global_transform, _carry_anchors.get(held.get(peer, ""))) if item else {}
+		if melee_view and item:
+			grip = RouteWeapons.contacts(item, _melee_visual.global_transform)
 		var limb := _dragged_limb(peer)
+		if limb and _pulling.has(peer):
+			var now: float = _physics_clock if Net.is_server() else render_time()
+			var load: float = smoothstep(0.0, HOIST_TIME * 0.5, now - float(_pulling[peer]))
+			var reach: Vector3 = (limb.global_position - body.global_position) * Vector3(1, 0, 1)
+			model.pose_partner_pull(limb.global_position, Vector3.UP.cross(-reach.normalized()), true, load, on_ground, delta)
+			continue
 		if limb:
 			var throw_action: Array = _prop_actions.get(peer, [])
 			var throwing_body: bool = not throw_action.is_empty() and throw_action[0] in ["body_windup", "body_throw"]
@@ -3217,6 +3614,9 @@ func _update_view(delta: float) -> void:
 			elif prop_action[0] == "body_throw":
 				model.pose_partner_release(elapsed - BODY_THROW_RELEASE, BODY_THROW_TIME - BODY_THROW_RELEASE, delta)
 				continue
+			elif prop_action[0] == "prop_windup":
+				var load: float = smoothstep(0.0, PROP_WINDUP_TIME, elapsed)
+				model.pose_rescue_stance(Vector3(0.19, -0.18, 0.07) * load, load * 0.32, load * 0.30)
 			else:
 				model.pose_impact("throw", elapsed / PROP_THROW_TIME)
 		var recoil := _slap_reaction(peer)
@@ -3228,31 +3628,38 @@ func _update_view(delta: float) -> void:
 			model.twist_upper_body(slap_shoulder_turn(slap_time))
 			grip = _slap_grip(peer)
 		# Only a raised blade turns the shoulders; one carried low at the side does not.
-		if item and RouteWeapons.mode_for(RouteWeapons.kind(item)) == RouteWeapons.Mode.SWING and prop_action.is_empty() and not in_cabin \
-				and item.global_position.y > body.global_position.y + float(body.get_meta("eye_height", 1.45)) * 0.56:
-			model.pose_tool_swing(body.global_basis.inverse() * -item.global_basis.z, delta)
+		var raised_melee: bool = item and RouteWeapons.mode_for(RouteWeapons.kind(item)) == RouteWeapons.Mode.SWING \
+			and (melee_view or item.global_position.y > body.global_position.y + _eye_height(peer) * 0.56)
+		if raised_melee and prop_action.is_empty() and not in_cabin:
+			var blade: Basis = _melee_visual.global_basis if melee_view else item.global_basis
+			model.pose_tool_swing(model.global_basis.inverse() * -blade.z, delta, 0.48 if melee_view else 1.0)
+			if melee_view:
+				_melee_visual.global_position += model.fit_melee_grip(grip)
+				grip = RouteWeapons.contacts(item, _melee_visual.global_transform)
 		# Spine, chest and head follow a raised gun, binoculars or blade.
-		if item and prop_action.is_empty() and not in_cabin:
+		elif item and prop_action.is_empty() and not in_cabin:
 			RouteWeapons.pose_body(model, body.global_transform, item, _eye_height(peer))
 		if ExpeditionGrip.placeable(item):
 			model.pose_carried_grip(grip, delta)
 		else:
-			model.pose_grip(grip, delta)
+			model.pose_grip(grip, delta, not melee_view)
+	_update_player_tags()
 	_over_for = _over_for + delta if failed or finished else 0.0
-	_progress_label.text = "РІВЕНЬ %d · %s" % [level_number, "ДЖУНГЛІ" if level_number == 1 else "ЕКСПЕДИЦІЯ"]
 	if not settlement_error.is_empty():
-		_progress_label.text = settlement_error
+		_result_label.text = settlement_error
 	elif failed or finished:
 		var result: String = "Команда загинула" if failed else "Рівень %d пройдено" % level_number
-		_progress_label.text = result if failed else result + " · повернення за %d с" % ceili(maxf(0.0, RETURN_DELAY - _over_for))
+		_result_label.text = result if failed else result + " · повернення за %d с" % ceili(maxf(0.0, RETURN_DELAY - _over_for))
 		if Net.is_server() and _over_for >= RETURN_DELAY:
 			get_parent().end_journey.call_deferred()
 	var can_return: bool = failed or finished or not settlement_error.is_empty()
+	_result_label.visible = can_return
 	_leave_button.text = "Повторити збереження" if not settlement_error.is_empty() else "Повернутися до табору"
 	_leave_button.visible = can_return and not _pause_menu.visible
 	if can_return:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_aimed_item = ""
+	_aimed_prop_point = Vector3.INF
 	_aimed_limb = ""
 	var hints := []
 	var can_aim := on_foot and not failed and not finished and not rescue.down(me) and not _camera.camera_aim and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
@@ -3261,9 +3668,8 @@ func _update_view(delta: float) -> void:
 	if can_aim:
 		if _handholds.has(me):
 			hints.append(["F","Відпустити руку"])
-			if not _pulling.has(me):
-				hints.append(["Q","Утримуй для підготовки, відпусти для кидка"])
-		elif me in _handholds.values():
+			hints.append(["Q","Утримуй для підготовки, відпусти для кидка"])
+		elif me in _handholds.values() or _pulling.has(me):
 			hints.append(["F","Відпустити руку"])
 		elif rescuing:
 			hints.append(["F","Продовжуй утримувати для реанімації"])
@@ -3290,17 +3696,20 @@ func _update_view(delta: float) -> void:
 						if _aim_mode == RouteWeapons.Mode.LOOK:
 							hints.append(["Колесо","Зум"])
 					_:
-						if ExpeditionGrip.placeable(holding):
-							hints.append(["ЛКМ + миша","Повернути"])
-							hints.append(["ПКМ + миша","Прокрутити"])
-							hints.append(["Колесо","Ближче / далі"])
-						elif RouteWeapons.can_rotate(holding, held[me]):
-							hints.append(["Alt + ПКМ","Крутити деталь"])
-							hints.append(["Колесо","Ближче / далі"])
+						if RouteWeapons.can_rotate(holding, held[me]):
+							if _turning_held():
+								hints.append(["Миша","Крутити в руках"])
+								hints.append(["Колесо","Нахилити"])
+								hints.append(["Ctrl","Кроком 15°"])
+							else:
+								hints.append(["ЛКМ / ПКМ + миша","Крутити в руках"])
+								hints.append(["Колесо","Ближче / далі"])
+								hints.append(["СКМ","Вирівняти"])
 				if _held_behavior(me) == "mic":
 					hints.append(["ЛКМ","Запис звуку"])
 			hints.append(["G","Покласти"])
-			hints.append(["Q","Кинути"])
+			var windup: Array = _prop_actions.get(me, [])
+			hints.append(["Q","Відпусти, щоб кинути" if not windup.is_empty() and windup[0] == "prop_windup" else "Утримуй для кидка"])
 		else:
 			_aimed_item = _aimed_pickup(local)
 			if not _aimed_item.is_empty():
@@ -3321,6 +3730,8 @@ func _update_view(delta: float) -> void:
 	var throw_charge: Array = _prop_actions.get(me, [])
 	var charging: bool = can_aim and not throw_charge.is_empty() and throw_charge[0] == "body_windup" and float(throw_charge[1]) >= BODY_CHARGE_DELAY
 	var interaction_progress: float = _body_throw_power(float(throw_charge[1])) if charging else -1.0
+	if can_aim and not throw_charge.is_empty() and throw_charge[0] == "prop_windup":
+		interaction_progress = _prop_throw_power(float(throw_charge[1]))
 	if rescuing:
 		interaction_progress = clampf(float(rescue_attempt[1]) / RouteRescue.FIELD_TIME, 0.0, 1.0)
 	_hud.set_interaction_progress(interaction_progress, rescuing)

@@ -207,10 +207,13 @@ var _inventory := PackedStringArray()
 var _inventory_kinds := PackedStringArray()
 var _selected := 0
 var _inventory_visible := false
+var _selected_tip_until: int = 0
 ## Smoothly animated highlight position (slot index) of the active slot.
 var _selected_shown := 0.0
 
 func set_inventory(items: PackedStringArray, selected: int, shown: bool, kinds := PackedStringArray()) -> void:
+	if not _inventory.is_empty() and selected != _selected:
+		_selected_tip_until = Time.get_ticks_msec() + 5000
 	_inventory = items
 	_selected = selected
 	_inventory_visible = shown
@@ -254,6 +257,8 @@ func _draw_inventory() -> void:
 		_edge(badge, Color(0, 0, 0, 0.55), 1.2)
 		draw_string(font, tip + Vector2(5, 16), str(index + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("29251d") if active else IVORY)
 	# Name of what is in the hands on a torn tag above the slots.
+	if Time.get_ticks_msec() >= _selected_tip_until:
+		return
 	var label: String = _inventory[_selected] if _selected < count else ""
 	if label.is_empty():
 		label = "Порожні руки"
@@ -266,41 +271,15 @@ func _draw_inventory() -> void:
 ## The HUD follows the game's low-poly look: chipped, slightly uneven corners and flat
 ## facets instead of rounded boxes. Shapes are seeded so they stay put between frames.
 func _shard(rect: Rect2, seed_value: int, chip: float) -> PackedVector2Array:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value
-	var x0 := rect.position.x
-	var y0 := rect.position.y
-	var x1 := rect.end.x
-	var y1 := rect.end.y
-	var cut := func() -> float: return rng.randf_range(chip * 0.25, chip)
-	var wobble := func() -> float: return rng.randf_range(-chip * 0.22, chip * 0.22)
-	return PackedVector2Array([
-		Vector2(x0 + wobble.call(), y0 + cut.call()),
-		Vector2(x0 + cut.call(), y0 + wobble.call()),
-		Vector2((x0 + x1) * 0.5 + wobble.call() * 3.0, y0 + wobble.call()),
-		Vector2(x1 - cut.call(), y0 + wobble.call()),
-		Vector2(x1 + wobble.call(), y0 + cut.call()),
-		Vector2(x1 + wobble.call(), y1 - cut.call()),
-		Vector2(x1 - cut.call(), y1 + wobble.call()),
-		Vector2(x0 + cut.call(), y1 + wobble.call()),
-		Vector2(x0 + wobble.call(), y1 - cut.call()),
-	])
+	return ShardStyle.outline(rect, seed_value, chip)
 
 ## Fill a shard with two flat facets: lighter upper-left, darker lower-right, split along
 ## a diagonal through the shape, as on the low-poly rocks and leaves.
 func _slab(points: PackedVector2Array, tint: Color, faceted: bool) -> void:
-	draw_colored_polygon(points, tint)
-	if not faceted or points.size() < 6:
-		return
-	var light := PackedVector2Array([points[0], points[1], points[2], points[3], points[points.size() - 3]])
-	draw_colored_polygon(light, Color(1, 1, 1, 0.07 * tint.a))
-	var dark := PackedVector2Array([points[4], points[5], points[6]])
-	draw_colored_polygon(dark, Color(0, 0, 0, 0.16 * tint.a))
+	ShardStyle.paint(get_canvas_item(), points, tint, faceted)
 
 func _edge(points: PackedVector2Array, tint: Color, width: float) -> void:
-	var closed := points.duplicate()
-	closed.append(points[0])
-	draw_polyline(closed, tint, width, false)
+	ShardStyle.trace(get_canvas_item(), points, tint, width)
 
 # ---------------------------------------------------------------- item icons
 ## Each item kind is rendered once in a small off-screen studio and kept as a texture.

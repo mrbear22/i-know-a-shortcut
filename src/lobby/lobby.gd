@@ -23,9 +23,9 @@ var _spots: Array = []  # [id, position, prompt]
 var _nearest := ""
 
 var _hud: CanvasLayer
-var _title: Label
-var _stats: Label
-var _task: Label
+var _team: Label
+var _money: Label
+var _fans: Label
 var _roster: VBoxContainer
 var _prompt: Label
 var _notice: Label
@@ -52,9 +52,6 @@ func _ready() -> void:
 		main.panel_closed.connect(_on_panel_closed)
 	_sync_players()
 	_refresh_hud()
-	var last: Dictionary = Game.state.get("last_report", {})
-	if not last.is_empty():
-		_show_notice(TeamRules.describe(last))
 	_capture(true)
 
 func _exit_tree() -> void:
@@ -454,16 +451,21 @@ func _build_hud() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = UIK.theme()
 	_hud.add_child(root)
-	var info := UIK.vbox(2)
-	info.position = Vector2(26, 22)
-	root.add_child(info)
-	_title = _shadowed(UIK.label("", 30, Color.WHITE, true))
-	_title.add_theme_font_override("font", UIK.display())
-	info.add_child(_title)
-	_stats = _shadowed(UIK.label("", 17, Color("f4ede0")))
-	info.add_child(_stats)
-	_task = _shadowed(UIK.label("", 17, Color("ffd28a"), true))
-	info.add_child(_task)
+	# the channel's balance: big money and subscriber counts on a HUD slab
+	var slab := PanelContainer.new()
+	slab.add_theme_stylebox_override("panel", UIK.shard(UIK.DARK, Color(UIK.IVORY, 0.22), 1.5, 16.0, Vector2(26, 16)))
+	slab.position = Vector2(26, 22)
+	slab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(slab)
+	var info := UIK.vbox(0)
+	slab.add_child(info)
+	_team = UIK.label("", 22, UIK.MUTED, true)
+	_team.add_theme_font_override("font", UIK.display())
+	info.add_child(_team)
+	var balance := UIK.hbox(36)
+	info.add_child(balance)
+	_money = _counter(balance, "на рахунку", UIK.GOLD)
+	_fans = _counter(balance, "підписників", UIK.IVORY)
 	_roster = UIK.vbox(4)
 	_roster.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_roster.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -487,16 +489,19 @@ func _build_hud() -> void:
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(_notice)
-	var keys := _shadowed(UIK.label("WASD — ходити   Shift — біг   Space — стрибок   E — взаємодія   Esc — меню", 15, Color(1, 1, 1, 0.8)))
-	keys.autowrap_mode = TextServer.AUTOWRAP_OFF
-	keys.custom_minimum_size.x = 0
-	keys.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	keys.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	keys.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	keys.offset_left = 26
-	keys.offset_bottom = -20
-	root.add_child(keys)
 	_build_menu(root)
+
+## A large number with a short caption under it.
+func _counter(row: HBoxContainer, caption: String, tint: Color) -> Label:
+	var column := UIK.vbox(-6)
+	row.add_child(column)
+	var value := UIK.label("", 60, tint, true)
+	value.add_theme_font_override("font", UIK.display())
+	value.add_theme_color_override("font_outline_color", Color(0.04, 0.06, 0.05))
+	value.add_theme_constant_override("outline_size", 8)
+	column.add_child(value)
+	column.add_child(UIK.label(caption, 17, UIK.MUTED, true))
+	return value
 
 func _build_menu(root: Control) -> void:
 	_menu = Control.new()
@@ -520,7 +525,9 @@ func _build_menu(root: Control) -> void:
 	var main := get_parent()
 	v.add_child(UIK.button("Продовжити", func(): _toggle_menu(false), 340))
 	v.add_child(UIK.button("Налаштування", func(): main.open_panel(preload("res://src/ui/settings_panel.gd").new()), 340))
-	var leave := UIK.button("Закрити табір (усі вийдуть)" if Net.is_server() else "Вийти в головне меню", func(): main.quit_to_menu(), 340)
+	if Net.can_invite():
+		v.add_child(UIK.button("Запросити друзів у Steam", Net.invite_friends, 340))
+	var leave :=UIK.button("Закрити табір (усі вийдуть)" if Net.is_server() else "Вийти в головне меню", func(): main.quit_to_menu(), 340)
 	v.add_child(leave)
 
 func _shadowed(label: Label) -> Label:
@@ -531,13 +538,12 @@ func _shadowed(label: Label) -> Label:
 	return label
 
 func _refresh_hud() -> void:
-	if not is_instance_valid(_title):
+	if not is_instance_valid(_team):
 		return
 	var s := Game.state
-	_title.text = str(s.get("team", ""))
-	_stats.text = "Наступний рівень %d   ·   %s   ·   підписники %d" % [Game.next_level(), UIK.money(int(s.get("money", 0))), int(s.get("fans", 0))]
-	var task := Content.definition("contract", str(s.get("contract", "")))
-	_task.text = "Завдання: " + (str(task.get("name", "")) + " — " + ContractDB.summary(task.get("need", {})) if not task.is_empty() else "не обрано (дошка завдань)")
+	_team.text = str(s.get("team", ""))
+	_money.text = UIK.money(int(s.get("money", 0)))
+	_fans.text = str(int(s.get("fans", 0)))
 	for row in _roster.get_children():
 		row.queue_free()
 	for peer in Net.players:

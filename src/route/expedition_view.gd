@@ -61,7 +61,7 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 			first_person = true
 		elif _obstruction < 0.18:
 			first_person = false
-	_blend = move_toward(_blend, 1.0 if first_person else 0.0, delta * (8.5 if carry_view else 4.8))
+	_blend = move_toward(_blend, 1.0 if first_person else 0.0, delta * (11.0 if immediate_look else (8.5 if carry_view else 4.8)))
 	var target := open.lerp(eye, smoothstep(0.0, 1.0, _blend))
 	var smooth := 1.0 - exp(-delta * (32.0 if carry_view else (24.0 if seated else (maxf(10.0, aim_rate) if camera_aim else 18.0))))
 	var step := target if position.distance_to(target) > 8.0 else position.lerp(target, smooth)

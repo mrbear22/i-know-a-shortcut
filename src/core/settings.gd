@@ -27,8 +27,6 @@ var data := {
 	"narration": 1.0,
 	"mouse_sensitivity": 1.0,
 	"invert_y": false,
-	"last_address": "127.0.0.1",
-	"last_port": 24680,
 }
 
 func _ready() -> void:

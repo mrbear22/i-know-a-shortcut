@@ -1,8 +1,9 @@
 class_name ClipScreen extends Node3D
 ## Camp TV on a wooden stand that loops the latest expedition recordings (newest first),
-## with their sound. Sound-only microphone recordings show a title card instead of pictures.
-## The origin is on the ground under the stand; the screen faces +Z. In the walkable camp the
-## sound comes from the TV itself (`positional`); in the menu diorama it plays flat.
+## with their sound; each level run plays as one video stitched from all its segments.
+## Sound-only microphone recordings show a title card instead of pictures. The origin is on the
+## ground under the stand; the screen faces +Z. In the walkable camp the sound comes from the TV
+## itself (`positional`); the menu diorama shows pictures only and stays silent.
 
 const Clips := preload("res://src/route/expedition_camera.gd")
 const SCREEN_SIZE := Vector2(2.06, 1.15)
@@ -70,16 +71,16 @@ func refresh() -> void:
 	next_clip()
 
 func next_clip() -> void:
-	var paths := Clips.latest()
-	_count = paths.size()
+	var videos := Clips.videos()
+	_count = videos.size()
 	_speaker.stop()
 	_speaker.stream = null
-	if paths.is_empty():
+	if videos.is_empty():
 		_frames = []
 		_caption.text = "Записів ще немає.\nЛКМ у експедиції — запис камерою."
 		return
-	_index = (_index + 1) % paths.size()
-	var clip := Clips.load_clip(paths[_index])
+	_index = (_index + 1) % videos.size()
+	var clip := Clips.load_video(videos[_index])
 	_frames = clip.get("frames", [])
 	_speaker.stream = Clips.audio_stream(clip.get("audio", PackedByteArray()))
 	var sound_only: bool = clip.get("sound_only", false)
@@ -99,7 +100,7 @@ func clip_label() -> String:
 
 func _sync_audio() -> void:
 	# headless servers and tests have no audio output; a stream still playing at exit leaks
-	if is_visible_in_tree() and _speaker.stream and DisplayServer.get_name() != "headless":
+	if positional and is_visible_in_tree() and _speaker.stream and DisplayServer.get_name() != "headless":
 		if not _speaker.playing:
 			_speaker.play()
 	else:

@@ -41,7 +41,7 @@ func _fill() -> void:
 		info.add_child(UIK.label(d["desc"], 15, UIK.MUTED))
 		h.add_child(info)
 		h.add_child(UIK.label("На складі: %d" % int(Game.state["owned"].get(t, 0)), 16, UIK.INK))
-		var b := UIK.button(("%s" % UIK.money(int(d["price"]))) if not locked else "🔒 %d підп." % int(d["fans"]), func(): Game.request("buy", [t]), 150)
+		var b := UIK.button(("%s" % UIK.money(int(d["price"]))) if not locked else "Від %d підп." % int(d["fans"]), func(): Game.request("buy", [t]), 150)
 		b.disabled = locked or int(Game.state["money"]) < int(d["price"])
 		h.add_child(b)
 		list.add_child(card)

@@ -48,7 +48,7 @@ func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 	var frame := _skeleton.global_transform
 	var hips := model.rig_bone("hips")
 	_segments["hips"] = root_body
-	_bindings.append([hips, root_body, root_body.global_transform.affine_inverse() * frame * _skeleton.get_bone_global_pose(hips)])
+	_bindings.append([hips, root_body, root_body.global_transform.affine_inverse() * frame * _skeleton.get_bone_global_pose(hips), -1, Vector3.ZERO, Quaternion.IDENTITY, 0.0, 0.0])
 	root_body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 	for spec in LINKS:
 		var bone := model.rig_bone(spec[0])
@@ -71,7 +71,8 @@ func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 		part.collision_mask = 23
 		part.continuous_cd = true
 		part.linear_damp = 0.15
-		part.angular_damp = 1.25
+		# The trunk settles; loose limbs keep flopping a little longer.
+		part.angular_damp = 1.25 if spec[0] in ["chest", "head"] else 0.7
 		part.physics_material_override = SLIDE
 		part.freeze = not authority
 		var shape := CollisionShape3D.new()
@@ -86,7 +87,15 @@ func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 		_segments[spec[0]] = part
 		if spec[0] == "chest":
 			_front_in_chest = part.global_basis.inverse() * -root_body.global_basis.z
-		_bindings.append([bone, part, part.global_transform.affine_inverse() * start])
+		# Where and how this bone sits on its physical parent. Joints stretch and overshoot their
+		# limits under load; the skin and the cloth over it must not.
+		var parent_bone := model.rig_bone(spec[1])
+		var parent_pose: Transform3D = frame * _skeleton.get_bone_global_pose(parent_bone)
+		# A wrist barely turns on its own: the forearm carries the hand's roll.
+		var twist: float = 0.43 if spec[0] in ["head", "chest"] else 0.22 if String(spec[0]).begins_with("hand") else 0.62
+		_bindings.append([bone, part, part.global_transform.affine_inverse() * start, parent_bone,
+			parent_pose.affine_inverse() * start.origin,
+			parent_pose.basis.get_rotation_quaternion().inverse() * start.basis.get_rotation_quaternion(), float(spec[5]), twist])
 		if authority:
 			var joint := ConeTwistJoint3D.new()
 			joint.top_level = true
@@ -96,7 +105,7 @@ func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 			joint.node_a = joint.get_path_to(parent)
 			joint.node_b = joint.get_path_to(part)
 			joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, float(spec[5]))
-			joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, 0.43 if spec[0] in ["head", "chest"] else 0.62)
+			joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, twist)
 	if DisplayServer.get_name() == "headless":
 		_model.hide()
 
@@ -111,13 +120,37 @@ func _process(delta: float) -> void:
 		if not _authority and i > 0 and i - 1 < _targets.size() and _received.size() < 2:
 			var target: Transform3D = _targets[i - 1]
 			part.global_transform = target if part.global_position.distance_to(target.origin) > 3.0 else part.global_transform.interpolate_with(target, 1.0 - exp(-delta * 18.0))
-		world_poses[binding[0]] = part.global_transform * binding[2]
+		var pose: Transform3D = part.global_transform * binding[2]
+		if world_poses.has(binding[3]):
+			var parent_pose: Transform3D = world_poses[binding[3]]
+			pose.origin = parent_pose * (binding[4] as Vector3)
+			pose.basis = _within_limits(parent_pose.basis, pose.basis, binding[5], binding[6], binding[7])
+		world_poses[binding[0]] = pose
 	for chain: Array in limb_reactions.values():
 		_react_chain(world_poses, chain[0], chain[1], chain[2])
 	if torso_press > 0.0:
 		_press_torso(world_poses)
 	for bone: int in world_poses:
 		_skeleton.set_bone_global_pose_override(bone, to_skeleton * world_poses[bone], 1.0, true)
+
+## The bone's turn on its parent, held inside the joint's swing cone and twist range around
+## the bone (Y) axis, measured from the pose the ragdoll was built in.
+static func _within_limits(parent: Basis, child: Basis, built: Quaternion, swing_span: float, twist_span: float) -> Basis:
+	var parent_turn: Quaternion = parent.get_rotation_quaternion()
+	var offset: Quaternion = built.inverse() * parent_turn.inverse() * child.get_rotation_quaternion()
+	if offset.w < 0.0:
+		offset = -offset
+	var twist := Quaternion(0.0, offset.y, 0.0, offset.w).normalized() if absf(offset.y) + offset.w > 0.0001 else Quaternion.IDENTITY
+	var swing: Quaternion = offset * twist.inverse()
+	var twist_angle: float = twist.get_angle()
+	var swing_angle: float = swing.get_angle()
+	if twist_angle <= twist_span and swing_angle <= swing_span:
+		return child
+	if twist_angle > twist_span:
+		twist = Quaternion(twist.get_axis(), twist_span)
+	if swing_angle > swing_span:
+		swing = Quaternion(swing.get_axis(), swing_span)
+	return Basis(parent_turn * built * swing * twist).scaled(child.get_scale())
 
 func _press_torso(world_poses: Dictionary) -> void:
 	var travel: float = TORSO_PRESS_TRAVEL * torso_press
@@ -178,10 +211,15 @@ func support_at_height(height: float, weight: float) -> void:
 		var segment: RigidBody3D = binding[1]
 		segment.apply_central_force(Vector3.UP * (segment.mass * upward))
 
-func launch(velocity: Vector3) -> void:
+## Sends the body flying. The trunk takes the full hit and the `spin`; arms, legs and the
+## head start slower so they trail and flail instead of turning with it as one stiff piece.
+func launch(velocity: Vector3, spin := Vector3.ZERO) -> void:
 	for i in range(1, _bindings.size()):
 		var part: RigidBody3D = _bindings[i][1]
-		part.linear_velocity = velocity
+		var trunk: bool = part == _segments.get("chest")
+		var share: float = 1.0 if trunk else 0.55
+		part.linear_velocity = velocity * lerpf(0.7, 1.0, share) + spin.cross(part.global_position - _root.global_position) * share
+		part.angular_velocity = spin * share
 
 func move_with_root(old: Transform3D, current: Transform3D) -> void:
 	var shift := current * old.affine_inverse()

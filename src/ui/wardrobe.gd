@@ -70,10 +70,10 @@ func _fill() -> void:
 			var d: Dictionary = CosmeticDB.get_def(slot, id)
 			var locked := int(Game.state.get("fans", 0)) < int(d.get("fans", 0))
 			var sel: bool = Profile.look.get(slot, "") == id
-			var b := UIK.button(("✔ " if sel else "") + d["name"] + ("  🔒%d" % int(d["fans"]) if locked else ""), func(): _pick(slot, id))
+			var b := UIK.button(str(d["name"]) + (" · від %d підп." % int(d["fans"]) if locked else ""), func(): _pick(slot, id))
 			b.disabled = locked
 			if sel:
-				b.add_theme_stylebox_override("normal", UIK.sb(UIK.GREEN, 10, UIK.GREEN.darkened(0.3), 2, 12))
+				UIK.primary(b)
 			flow.add_child(b)
 		opts.add_child(flow)
 

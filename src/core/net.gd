@@ -1,50 +1,168 @@
 extends Node
-## ENet session membership, protocol compatibility and profile snapshots.
+## Session membership over Steam lobbies, protocol compatibility and profile snapshots.
+## The host creates a friends-only lobby; friends enter it from an invite, the Steam
+## friends list or the in-game list of friends' lobbies. Any MultiplayerPeer can be
+## attached directly (the foundational session test uses a loopback peer).
 
 signal peer_registered(peer: int)
 signal players_changed
+signal hosted
+signal host_failed(message: String)
 signal joined
-signal join_failed(content_mismatch: bool)
+signal join_failed(message: String)
 signal disconnected
 
-const DEFAULT_PORT := 24680
-const MAX_PLAYERS := 6
-const PROTOCOL_VERSION: int = 33
+const MAX_PLAYERS: int = 6
+const PROTOCOL_VERSION: int = 35
+const APP_ID_SETTING: String = "steam/initialization/app_data/app_id"
+const LOBBY_GAME: String = "i_know_a_shortcut"
+const CONTENT_MISMATCH: String = "Хост має іншу версію гри або інші моди."
 
-var players := {}   # peer_id -> {name, look}
+var players: Dictionary = {}   # peer_id -> {name, look}
+var steam_ready: bool = false
+var steam_error: String = ""
+var lobby_id: int = 0
+var _creating_lobby: bool = false
+var _joining_lobby: int = 0
 
 func _ready() -> void:
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected)
-	multiplayer.connection_failed.connect(func(): _reset(); join_failed.emit(false))
-	multiplayer.server_disconnected.connect(func(): _reset(); disconnected.emit())
+	multiplayer.connection_failed.connect(_on_connection_failed)
+	multiplayer.server_disconnected.connect(func() -> void: _reset(); disconnected.emit())
+	_start_steam()
 
-func host(port := DEFAULT_PORT) -> int:
-	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(port, MAX_PLAYERS)
-	if err != OK:
-		return err
-	multiplayer.multiplayer_peer = peer
-	players = {1: Profile.info()}
-	players_changed.emit()
+func _start_steam() -> void:
+	if DisplayServer.get_name() == "headless":
+		steam_error = "Steam недоступний у режимі без вікна."
+		return
+	var app_id: int = int(ProjectSettings.get_setting(APP_ID_SETTING, 480))
+	var result: Dictionary = Steam.steamInitEx(app_id, true)
+	steam_ready = int(result.get("status", -1)) == Steam.STEAM_API_INIT_RESULT_OK
+	if not steam_ready:
+		steam_error = "Steam не запущено. Відкрийте Steam і перезапустіть гру."
+		push_warning("Steam initialization failed: %s" % str(result.get("verbal", result)))
+		return
+	Steam.lobby_created.connect(_on_lobby_created)
+	Steam.lobby_joined.connect(_on_lobby_joined)
+	Steam.join_requested.connect(func(requested: int, _friend: int) -> void: join_lobby(requested))
+	_join_from_launch_arguments.call_deferred()
+
+## Steam starts the game with "+connect_lobby <id>" when a friend joins while it is closed.
+func _join_from_launch_arguments() -> void:
+	var arguments: PackedStringArray = OS.get_cmdline_args()
+	var index: int = arguments.find("+connect_lobby")
+	if index >= 0 and index + 1 < arguments.size() and arguments[index + 1].is_valid_int():
+		join_lobby(arguments[index + 1].to_int())
+
+## Starts a friends-only lobby. `hosted` or `host_failed` follows.
+func host_lobby() -> Error:
+	if not steam_ready:
+		return ERR_UNAVAILABLE
+	if online() or _creating_lobby:
+		return ERR_ALREADY_IN_USE
+	_creating_lobby = true
+	Steam.createLobby(Steam.LOBBY_TYPE_FRIENDS_ONLY, MAX_PLAYERS)
 	return OK
 
-func join(address: String, port := DEFAULT_PORT) -> int:
-	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_client(address, port)
-	if err != OK:
-		return err
-	multiplayer.multiplayer_peer = peer
+## Enters a friend's lobby. `joined` or `join_failed` follows.
+func join_lobby(id: int) -> Error:
+	if not steam_ready:
+		return ERR_UNAVAILABLE
+	if id == 0 or id == lobby_id:
+		return ERR_INVALID_PARAMETER
+	if online():
+		leave()
+	_joining_lobby = id
+	Steam.joinLobby(id)
 	return OK
+
+## Lobbies of Steam friends who are playing this game: [{lobby, name}].
+func friend_lobbies() -> Array[Dictionary]:
+	var lobbies: Array[Dictionary] = []
+	if not steam_ready:
+		return lobbies
+	var app_id: int = Steam.getAppID()
+	for index: int in Steam.getFriendCount(Steam.FRIEND_FLAG_IMMEDIATE):
+		var friend: int = Steam.getFriendByIndex(index, Steam.FRIEND_FLAG_IMMEDIATE)
+		var game: Dictionary = Steam.getFriendGamePlayed(friend)
+		var lobby: int = int(game.get("lobby", 0))
+		if lobby != 0 and int(game.get("id", 0)) == app_id:
+			lobbies.append({"lobby": lobby, "name": Steam.getFriendPersonaName(friend)})
+	return lobbies
+
+func can_invite() -> bool:
+	return steam_ready and lobby_id != 0
+
+func invite_friends() -> void:
+	if can_invite():
+		Steam.activateGameOverlayInviteDialog(lobby_id)
+
+func _on_lobby_created(result: int, created: int) -> void:
+	if not _creating_lobby:
+		return
+	_creating_lobby = false
+	if result != Steam.RESULT_OK:
+		host_failed.emit("Steam не зміг створити лобі (код %d)." % result)
+		return
+	lobby_id = created
+	Steam.setLobbyData(lobby_id, "game", LOBBY_GAME)
+	Steam.setLobbyData(lobby_id, "protocol", str(PROTOCOL_VERSION))
+	Steam.setLobbyData(lobby_id, "host", Steam.getPersonaName())
+	var peer: SteamMultiplayerPeer = SteamMultiplayerPeer.new()
+	var error: Error = peer.host_with_lobby(lobby_id) as Error
+	if error != OK:
+		leave()
+		host_failed.emit("Не вдалося відкрити гру в лобі (%s)." % error_string(error))
+		return
+	attach(peer, true)
+	hosted.emit()
+
+func _on_lobby_joined(entered: int, _permissions: int, _locked: bool, response: int) -> void:
+	if entered != _joining_lobby:
+		return # The host also enters the lobby it has just created.
+	_joining_lobby = 0
+	if response != Steam.CHAT_ROOM_ENTER_RESPONSE_SUCCESS:
+		Steam.leaveLobby(entered)
+		join_failed.emit("Не вдалося увійти до лобі: воно заповнене, закрите або вже не існує.")
+		return
+	lobby_id = entered
+	if Steam.getLobbyData(entered, "game") != LOBBY_GAME:
+		leave()
+		join_failed.emit("Це лобі належить іншій грі.")
+		return
+	if Steam.getLobbyData(entered, "protocol") != str(PROTOCOL_VERSION):
+		leave()
+		join_failed.emit(CONTENT_MISMATCH)
+		return
+	var peer: SteamMultiplayerPeer = SteamMultiplayerPeer.new()
+	var error: Error = peer.connect_to_lobby(entered) as Error
+	if error != OK:
+		leave()
+		join_failed.emit("Не вдалося підключитися до хоста (%s)." % error_string(error))
+		return
+	attach(peer, false)
+
+## Uses `peer` as the session transport. A host registers itself as player 1.
+func attach(peer: MultiplayerPeer, as_host: bool) -> void:
+	multiplayer.multiplayer_peer = peer
+	if as_host:
+		players = {1: Profile.info()}
+		players_changed.emit()
 
 func leave() -> void:
-	if multiplayer.multiplayer_peer:
+	if online():
 		multiplayer.multiplayer_peer.close()
 	_reset()
 
 func _reset() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	players.clear()
+	_creating_lobby = false
+	_joining_lobby = 0
+	if lobby_id != 0 and steam_ready:
+		Steam.leaveLobby(lobby_id)
+	lobby_id = 0
 
 func online() -> bool:
 	return multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
@@ -61,6 +179,10 @@ func pname(peer: int) -> String:
 func _on_connected() -> void:
 	_register.rpc_id(1, Profile.info(), Content.fingerprint(), PROTOCOL_VERSION)
 
+func _on_connection_failed() -> void:
+	_reset()
+	join_failed.emit("Не вдалося підключитися до хоста.")
+
 func _on_peer_disconnected(id: int) -> void:
 	if not is_server():
 		return
@@ -72,7 +194,7 @@ func _on_peer_disconnected(id: int) -> void:
 func _register(info: Dictionary, fingerprint: String, protocol: int) -> void:
 	if not is_server():
 		return
-	var id := multiplayer.get_remote_sender_id()
+	var id: int = multiplayer.get_remote_sender_id()
 	if players.has(id):
 		return
 	if protocol != PROTOCOL_VERSION or fingerprint != Content.fingerprint():
@@ -119,7 +241,7 @@ func _registration_accepted() -> void:
 func _registration_rejected() -> void:
 	push_warning("Host uses a different content catalog or schema")
 	leave()
-	join_failed.emit(true)
+	join_failed.emit(CONTENT_MISMATCH)
 
 func _clean_look(value: Variant) -> Dictionary:
 	return CosmeticDB.sanitize(value if value is Dictionary else {})
