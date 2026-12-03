@@ -5,6 +5,8 @@ const WALKER_LAYER: int = 64
 const CARRY_COLLISION_MASK: int = 63 | WALKER_LAYER
 const HELD_CLEARANCE_MASK: int = 1 | RouteVehicle.BED_LAYER | WALKER_LAYER
 const WALKER_WEIGHT: float = 640.0
+## How far in front of the middle of the head the first-person camera sits, toward the eyes.
+const FIRST_PERSON_FORWARD: float = 0.18
 const TEST_COMPANION: int = -1
 const ALLY_TARGET: String = "ally/"
 const MIN_CARRY_REACH: float = -0.22
@@ -3492,8 +3494,10 @@ func _update_view(delta: float) -> void:
 		var recovery: Array = _prop_actions.get(me, [])
 		if not recovery.is_empty() and recovery[0] == "get_up":
 			eye_height = lerpf(0.51, eye_height, smoothstep(0.0, BODY_GET_UP_TIME, float(recovery[1])))
-		eye = local.position + Vector3.UP * eye_height
-		focus = eye - Vector3.UP * 0.20
+		focus = local.position + Vector3.UP * (eye_height - 0.20)
+		# The eye point is the middle of the big toy head; first person looks from nearer the
+		# eyes at its front, so the folded neck stays behind the camera.
+		eye = local.position + Vector3.UP * eye_height + Basis(Vector3.UP, _yaw) * Vector3.FORWARD * FIRST_PERSON_FORWARD
 		orientation = _yaw
 		distance = 3.65
 		if _field_rescues.has(me):
