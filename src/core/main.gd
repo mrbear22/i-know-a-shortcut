@@ -135,6 +135,11 @@ func open_panel(next: Control) -> void:
 	panel = next
 	ui_layer.add_child(panel)
 
+## The Steam overlay's invite dialog when Steam launched the game, otherwise the in-game picker.
+func invite_friends() -> void:
+	if not Net.open_invite_overlay():
+		open_panel(preload("res://src/ui/invite_panel.gd").new())
+
 func close_panel() -> void:
 	var had := is_instance_valid(panel)
 	if had:

@@ -113,7 +113,7 @@ func _footer() -> Control:
 	row.add_child(UIK.button("Гардероб", func() -> void: main.open_panel(preload("res://src/ui/wardrobe.gd").new()), 170))
 	row.add_child(UIK.button("Налаштування", func() -> void: main.open_panel(preload("res://src/ui/settings_panel.gd").new()), 190))
 	if Net.can_invite():
-		row.add_child(UIK.button("Запросити друзів", Net.invite_friends, 220))
+		row.add_child(UIK.button("Запросити друзів", Callable(main, "invite_friends"), 220))
 	_status = UIK.label("", 17, UIK.MUTED)
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

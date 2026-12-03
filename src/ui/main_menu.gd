@@ -72,6 +72,7 @@ func _ready() -> void:
 	name_e.text_submitted.connect(func(_t: String) -> void: _primary())
 	Net.join_failed.connect(set_status)
 	Net.host_failed.connect(set_status)
+	Net.invite_received.connect(_on_invite)
 	_show("menu")
 
 func _exit_tree() -> void:
@@ -99,7 +100,7 @@ func _show(page: String) -> void:
 		"join":
 			_title("Приєднатися")
 			_field("Ваше ім'я", name_e)
-			_note("Ігри друзів у Steam. Також можна прийняти запрошення або натиснути «Приєднатися до гри» у списку друзів Steam.")
+			_note("Ігри друзів у Steam і запрошення, які ви отримали. Також можна натиснути «Приєднатися до гри» у списку друзів Steam.")
 			var list := UIK.vbox(8)
 			card_body.add_child(list)
 			_fill_friend_lobbies(list)
@@ -273,6 +274,11 @@ func _host() -> void:
 		set_status("Не вдалося створити лобі (%s)." % error_string(err))
 	else:
 		set_status("Створення лобі…")
+
+func _on_invite(inviter: String) -> void:
+	if _page == "menu" or _page == "join":
+		_show("join")
+	set_status("%s запрошує вас у гру: відкрийте «Приєднатися»." % inviter)
 
 func _join(lobby: int) -> void:
 	_save_name()

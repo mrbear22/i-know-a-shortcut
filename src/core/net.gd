@@ -1,7 +1,8 @@
 extends Node
 ## Session membership over Steam lobbies, protocol compatibility and profile snapshots.
-## The host creates a friends-only lobby; friends enter it from an invite, the Steam
-## friends list or the in-game list of friends' lobbies. Any MultiplayerPeer can be
+## The host creates a friends-only lobby; friends enter it from an invite (the Steam
+## overlay or the in-game friend picker), the Steam friends list or the in-game list of
+## friends' lobbies. Any MultiplayerPeer can be
 ## attached directly (the foundational session test uses a loopback peer).
 
 signal peer_registered(peer: int)
@@ -11,6 +12,7 @@ signal host_failed(message: String)
 signal joined
 signal join_failed(message: String)
 signal disconnected
+signal invite_received(name: String)
 
 const MAX_PLAYERS: int = 6
 const PROTOCOL_VERSION: int = 35
@@ -24,6 +26,7 @@ var steam_error: String = ""
 var lobby_id: int = 0
 var _creating_lobby: bool = false
 var _joining_lobby: int = 0
+var _invites: Dictionary = {}   # lobby -> inviter name, from invites received in game
 
 func _ready() -> void:
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
@@ -46,6 +49,7 @@ func _start_steam() -> void:
 	Steam.lobby_created.connect(_on_lobby_created)
 	Steam.lobby_joined.connect(_on_lobby_joined)
 	Steam.join_requested.connect(func(requested: int, _friend: int) -> void: join_lobby(requested))
+	Steam.lobby_invite.connect(_on_lobby_invite)
 	_join_from_launch_arguments.call_deferred()
 
 ## Steam starts the game with "+connect_lobby <id>" when a friend joins while it is closed.
@@ -74,29 +78,71 @@ func join_lobby(id: int) -> Error:
 	if online():
 		leave()
 	_joining_lobby = id
+	_invites.erase(id)
 	Steam.joinLobby(id)
 	return OK
 
-## Lobbies of Steam friends who are playing this game: [{lobby, name}].
+## Lobbies of Steam friends who are playing this game, then lobbies this player was
+## invited to in game: [{lobby, name}].
 func friend_lobbies() -> Array[Dictionary]:
 	var lobbies: Array[Dictionary] = []
 	if not steam_ready:
 		return lobbies
 	var app_id: int = Steam.getAppID()
+	var listed: Dictionary = {}
 	for index: int in Steam.getFriendCount(Steam.FRIEND_FLAG_IMMEDIATE):
 		var friend: int = Steam.getFriendByIndex(index, Steam.FRIEND_FLAG_IMMEDIATE)
 		var game: Dictionary = Steam.getFriendGamePlayed(friend)
 		var lobby: int = int(game.get("lobby", 0))
 		if lobby != 0 and int(game.get("id", 0)) == app_id:
 			lobbies.append({"lobby": lobby, "name": Steam.getFriendPersonaName(friend)})
+			listed[lobby] = true
+	for lobby: int in _invites:
+		if not listed.has(lobby):
+			lobbies.append({"lobby": lobby, "name": str(_invites[lobby])})
 	return lobbies
 
 func can_invite() -> bool:
 	return steam_ready and lobby_id != 0
 
-func invite_friends() -> void:
-	if can_invite():
-		Steam.activateGameOverlayInviteDialog(lobby_id)
+## Opens the Steam overlay's invite dialog. The overlay exists only when Steam launched
+## the game, so a game started outside Steam gets false and offers its own friend picker.
+func open_invite_overlay() -> bool:
+	if not can_invite() or not Steam.isOverlayEnabled():
+		return false
+	Steam.activateGameOverlayInviteDialog(lobby_id)
+	return true
+
+## Steam friends who are online: [{id, name, playing, member}], players of this game first.
+func online_friends() -> Array[Dictionary]:
+	var friends: Array[Dictionary] = []
+	if not steam_ready:
+		return friends
+	var members: Dictionary = {}
+	if lobby_id != 0:
+		for index: int in Steam.getNumLobbyMembers(lobby_id):
+			members[Steam.getLobbyMemberByIndex(lobby_id, index)] = true
+	var app_id: int = Steam.getAppID()
+	for index: int in Steam.getFriendCount(Steam.FRIEND_FLAG_IMMEDIATE):
+		var friend: int = Steam.getFriendByIndex(index, Steam.FRIEND_FLAG_IMMEDIATE)
+		if Steam.getFriendPersonaState(friend) == Steam.PERSONA_STATE_OFFLINE:
+			continue
+		var game: Dictionary = Steam.getFriendGamePlayed(friend)
+		friends.append({"id": friend, "name": Steam.getFriendPersonaName(friend), "playing": int(game.get("id", 0)) == app_id, "member": members.has(friend)})
+	friends.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["playing"] if a["playing"] != b["playing"] else str(a["name"]).naturalnocasecmp_to(str(b["name"])) < 0)
+	return friends
+
+## Sends a Steam lobby invite; it reaches the friend's Steam chat and, if the game is
+## running, the friend's «Приєднатися» page.
+func invite_friend(friend: int) -> bool:
+	return can_invite() and Steam.inviteUserToLobby(lobby_id, friend)
+
+func _on_lobby_invite(inviter: int, lobby: int, game: int) -> void:
+	if game != Steam.getAppID() or lobby == 0 or lobby == lobby_id:
+		return
+	var name: String = Steam.getFriendPersonaName(inviter)
+	_invites[lobby] = name
+	invite_received.emit(name)
 
 func _on_lobby_created(result: int, created: int) -> void:
 	if not _creating_lobby:

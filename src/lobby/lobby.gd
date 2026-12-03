@@ -526,7 +526,7 @@ func _build_menu(root: Control) -> void:
 	v.add_child(UIK.button("Продовжити", func(): _toggle_menu(false), 340))
 	v.add_child(UIK.button("Налаштування", func(): main.open_panel(preload("res://src/ui/settings_panel.gd").new()), 340))
 	if Net.can_invite():
-		v.add_child(UIK.button("Запросити друзів у Steam", Net.invite_friends, 340))
+		v.add_child(UIK.button("Запросити друзів", Callable(main, "invite_friends"), 340))
 	var leave :=UIK.button("Закрити табір (усі вийдуть)" if Net.is_server() else "Вийти в головне меню", func(): main.quit_to_menu(), 340)
 	v.add_child(leave)
 
