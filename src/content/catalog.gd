@@ -256,7 +256,7 @@ func _load_model(path: String, staged_models: Dictionary) -> Dictionary:
 	var asset: Dictionary
 	if path.begins_with("res://"):
 		var scene: PackedScene = load(path) as PackedScene if ResourceLoader.exists(path, "PackedScene") else null
-		asset = {"scene": scene, "digest": FileAccess.get_sha256(path)} if scene else {}
+		asset = {"scene": scene, "digest": _file_digest(path)} if scene else {}
 	else:
 		asset = ContentModel.read(path)
 	if not asset.is_empty():
@@ -275,7 +275,7 @@ func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, 
 		if scene.is_empty() or not ResourceLoader.exists(scene, "PackedScene"):
 			return "Missing level scene"
 		data["scene"] = scene
-		data["sha256"] = FileAccess.get_sha256(scene)
+		data["sha256"] = _file_digest(scene)
 		return ""
 	if kind == "rig":
 		if data.has("partner_motion"):
@@ -283,7 +283,7 @@ func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, 
 			if not library.begins_with("res://") or not ResourceLoader.exists(library, "AnimationLibrary"):
 				return "Partner motion must be a bundled animation library"
 			data["partner_motion"] = library
-			data["partner_sha256"] = FileAccess.get_sha256(library)
+			data["partner_sha256"] = _file_digest(library)
 		var path: String = _asset_path(folder, data.get("motion"), ["json"])
 		var source: Variant = _read_json(path, CharacterRig.MAX_MOTION_BYTES) if not path.is_empty() else null
 		if source == null and path.begins_with("res://") and ResourceLoader.exists(path, "JSON"):
@@ -422,11 +422,18 @@ func _validate_sound(data: Dictionary, folder: String) -> String:
 			_set_loop(stream)
 		streams.append(stream)
 		paths.append(path)
-		digests.append(FileAccess.get_sha256(path))
+		digests.append(_file_digest(path))
 	data["files"] = paths
 	data["sha256"] = digests
 	data["_streams"] = streams
 	return ""
+
+## Text resources are hashed without carriage returns, so a checkout with CRLF line endings
+## (Git's core.autocrlf on Windows) has the same fingerprint as one with LF.
+static func _file_digest(path: String) -> String:
+	if path.get_extension() in ["tscn", "tres"]:
+		return FileAccess.get_file_as_string(path).replace("", "").sha256_text()
+	return FileAccess.get_sha256(path)
 
 static func _load_sound(path: String) -> AudioStream:
 	if path.is_empty():
