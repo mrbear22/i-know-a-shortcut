@@ -32,17 +32,29 @@ var _holds := {}
 var _rest_finger_curl := 0.0
 var _headless: bool = false
 
-## Collapses the head (and the hat on it) for a camera that sits at the eyes.
+## Collapses the head (and the hat on it) for a camera that sits at the eyes. The head and
+## whatever hangs beside it from the same parent at its height (a face mask) shrink to a point
+## sunk into the chest, so the neck folds down into the collar instead of pinching into a
+## spike under the camera.
 func set_headless(active: bool) -> void:
 	if _headless == active:
 		return
 	_headless = active
 	var head_index: int = rig_bone("head")
-	if head_index >= 0:
-		var rest_scale: Vector3 = _skel.get_bone_rest(head_index).basis.get_scale()
-		_skel.set_bone_pose_scale(head_index, rest_scale * (0.025 if active else 1.0))
-	elif head:
-		head.visible = not active
+	if head_index < 0:
+		if head:
+			head.visible = not active
+		return
+	var parent: int = _skel.get_bone_parent(head_index)
+	var neck: float = _skel.get_bone_rest(head_index).origin.length()
+	for index: int in _skel.get_bone_count():
+		if index != head_index and (_skel.get_bone_parent(index) != parent or _skel.get_bone_rest(index).origin.y < _skel.get_bone_rest(head_index).origin.y - 0.01):
+			continue
+		var rest: Transform3D = _skel.get_bone_rest(index)
+		_skel.set_bone_pose_scale(index, rest.basis.get_scale() * (0.025 if active else 1.0))
+		_skel.set_bone_pose_position(index, rest.origin * 0.3 + Vector3.BACK * -neck * 0.9 if active else rest.origin)
+		if neck <= 0.0:
+			break
 
 func _init(p_look := {}) -> void:
 	look = CosmeticDB.sanitize(p_look)
