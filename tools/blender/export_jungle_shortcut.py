@@ -14,7 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "jungle_shortcut"
 WATER = 2.29
 START = (0.1, 11.8)
-FINISH = (0.6, -15.8)
+FINISH = (0.4, -38.6)
+# The second half: a dry gorge across the path and a rock step up to the finish.
+GORGE = -23.6
+GORGE_FLOOR = -1.0
+STEP = -31.5
+STEP_RISE = 1.8
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.context.preferences.filepaths.save_version = 0
 
@@ -56,8 +61,19 @@ def ground(x, z):
     land = tier + ridge + rough
     bottom = 0.32 + 0.08 * sin(x + z * 0.63) + ridge
     back = smooth(14.3, 17.9, z) * (2.7 + 0.40 * sin(x))
-    rim = (1.0 - smooth(-21.5, -18.4, z)) * (3.9 + sin(x * 0.61))
-    return land * (1.0 - wet) + bottom * wet + back + rim
+    rim = (1.0 - smooth(-44.0, -40.8, z)) * (3.9 + sin(x * 0.61))
+    return land * (1.0 - wet) + bottom * wet + back + rim + gorge(x, z, room) + STEP_RISE * smooth(STEP + 0.25, STEP - 0.25, z)
+
+
+def gorge(x, z, room):
+    # A steep dry cut across the whole path. Its walls fade only into the high banks,
+    # so the plank is the way across; the west end of the near side ramps back up for
+    # anyone who falls in.
+    across = abs(z - GORGE) - 0.35 * sin(x * 0.9)
+    cut = (1.0 - smooth(1.45, 1.95, across)) * (1.0 - smooth(8.2, 10.0, room))
+    depth = 2.54 - GORGE_FLOOR + 0.25 * sin(x * 1.3)
+    ramp = smooth(-2.5, -6.8, x) * smooth(GORGE - 0.2, GORGE + 0.9, z)
+    return -depth * cut * (1.0 - ramp)
 
 
 def material(name, rgb):
@@ -107,7 +123,7 @@ def clip_water(triangle):
 
 def terrain():
     xs = [i * 0.5 for i in range(-44, 45)]
-    zs = [i * 0.25 for i in range(-114, 93)]
+    zs = [i * 0.25 for i in range(-204, 93)]
     points = [(x, ground(x, z), z) for z in zs for x in xs]
     faces, water, water_faces = [], [], []
     width = len(xs)
@@ -273,12 +289,15 @@ size = Vector3(6.3, 3.8, 4.0)
     add("Volume", "CollisionShape3D", "Finish", ("position = Vector3(0, 1.2, 0)", 'shape = SubResource("FinishVolume")'))
     add("Sign", "Label3D", "Finish", ("position = Vector3(0, 1.8, 0)", "billboard = 1",
         'text = "ФІНІШ"', "font_size = 56", "pixel_size = 0.0055", "outline_size = 10"))
+    add("GorgeSign", "Label3D", fields=(f"position = Vector3(-1.2, {ground(-1.2, GORGE + 2.9) + 1.7:.3f}, {GORGE + 2.9})",
+        "billboard = 1", 'text = "ОБЕРЕЖНО: УЩЕЛИНА"', "font_size = 44", "pixel_size = 0.0048",
+        "outline_size = 10", "modulate = Color(1, 0.78, 0.4, 1)"))
     add("WetGround")
     marker("Marsh", 0.0, -7.54, "WetGround", WATER, ("metadata/half_extents = Vector2(12.6, 3.43)",
            "metadata/footing = 0.10", "metadata/wading_depth = 0.21", "metadata/viscous_depth = 0.98",
            "metadata/breath_seconds = 2.8", "metadata/mud_depth = 0.44"))
     add("Checkpoints")
-    for name, x, z in (("NearBank", 2.15, -1.4), ("FarBank", -2.10, -12.83)):
+    for name, x, z in (("NearBank", 2.15, -1.4), ("FarBank", -2.10, -12.83), ("GorgeCamp", 2.4, -28.2)):
         marker(name, x, z, "Checkpoints", fields=("metadata/radius = 1.9",))
         add("Marker", "Label3D", f"Checkpoints/{name}", ("position = Vector3(0, 1.0, 0)", "billboard = 1",
             'text = "МІСЦЕ ЗБОРУ"', "font_size = 36", "pixel_size = 0.0044", "outline_size = 8",
@@ -306,22 +325,24 @@ size = Vector3(6.3, 3.8, 4.0)
         ("BankWillow", "Willow_2", -6.65, -2.95, 1.15, -0.66),
     ):
         plant(name, model, x, z, size, yaw, collision="trunk")
-    for i, (gx, gz) in enumerate((x, z) for x in range(-20, 22, 3) for z in range(-26, 20, 3)):
+    for i, (gx, gz) in enumerate((x, z) for x in range(-20, 22, 3) for z in range(-50, 20, 3)):
         rng = Random(6113 + i * 3659)
         x, z = gx + rng.uniform(-0.9, 0.9), gz + rng.uniform(-0.9, 0.9)
-        if abs(x) >= (10.25 if -11.0 < z < -3.8 else 7.45) or z < -19.4 or z > 16.8:
+        if abs(x) >= (10.25 if -11.0 < z < -3.8 else 8.6 if z < -19.0 else 7.45) or z < -42.6 or z > 16.8:
             plant(f"Canopy{i}", rng.choice(trees), x, z, round(rng.uniform(0.86, 1.48), 3),
                   rng.uniform(-pi, pi), collision="trunk")
         if abs(x) >= 5.0 and ground(x, z) >= (WATER - 0.18 if -11.2 < z < -3.65 else -100.0) and rng.random() < 0.93:
             plant(f"Understory{i}", rng.choice(shrubs), x - 0.35, z + 0.35, round(rng.uniform(0.66, 1.21), 3), rng.uniform(-pi, pi))
     for i, (x, z) in enumerate(((-3.6,-6.1), (3.5,-6.7), (3.9,-8.9), (-3.7,-9.55), (3.28,-10.15), (-3.0,-7.85))):
         plant(f"WaterLeaves{i}", "Lilypad", x, z, 0.92, i * 0.64, y=WATER + 0.021)
-    for i, (x, z) in enumerate(((-4.0,8.5), (4.6,6.9), (-4.0,3.6), (3.65,0.1), (-3.7,-3.4), (3.7,-11.85), (-3.65,-14.9))):
+    for i, (x, z) in enumerate(((-4.0,8.5), (4.6,6.9), (-4.0,3.6), (3.65,0.1), (-3.7,-3.4), (3.7,-11.85), (-3.65,-14.9),
+                                (5.3,-19.6), (-5.6,-27.2), (5.9,-30.4), (-5.4,-35.6), (5.6,-40.1))):
         plant(f"EdgeFern{i}", "Fern", x, z, 1.09, i * 0.8)
     # Low groups end at different depths. Each group leaves open ground beside it
     # and leads the eye toward the next bank without making a continuous wall.
     for i, (x, z, yaw) in enumerate(((-5.5, 6.8, 0.8), (5.9, 3.45, -0.7), (-5.9, -3.05, 0.6),
-                                      (7.6, -4.1, 1.2), (-7.2, -12.75, -0.4), (5.1, -15.3, 1.1))):
+                                      (7.6, -4.1, 1.2), (-7.2, -12.75, -0.4), (5.1, -15.3, 1.1),
+                                      (-7.3, -19.2, 0.3), (7.4, -26.9, -0.9), (-7.5, -34.2, 1.4), (7.2, -39.4, 0.2))):
         plant(f"MossCluster{i}", "Rock_Moss_4", x, z, 0.72, yaw, collision="solid")
         plant(f"ClusterFern{i}", "Fern", x + 0.52 * cos(yaw), z + 0.64, 1.15, yaw + 0.7)
         plant(f"ClusterLeaves{i}", "Plant_4", x - 0.71 * cos(yaw), z - 0.33, 0.83, yaw - 0.5)
@@ -336,12 +357,20 @@ size = Vector3(6.3, 3.8, 4.0)
     add("Supplies")
     add("Slope", parent="Supplies")
     add("Bank", parent="Supplies")
+    add("Gorge", parent="Supplies")
+    add("Terrace", parent="Supplies")
     props = {
         "Slope": (("RockA", "stone", -0.45, 7.21, 0.12), ("RockB", "stone", 1.55, 7.6, 0.38),
                   ("RockC", "stone", -1.85, 9.88, -0.16), ("RockD", "stone", 2.9, 6.27, 0.18),
                   ("RockE", "stone", -3.55, 8.42, 0.47), ("Timber", "log", 2.5, 9.2, 1.31)),
         "Bank": (("BoardA", "plank", -3.15, 0.15, 0.047), ("BoardB", "plank", -1.90, 0.05, -0.045),
                  ("Timber", "log", 3.18, 0.10, -0.14), ("Rock", "stone", 2.25, 2.25, 0.31)),
+        # Long enough to bridge the gorge when carried to its edge and laid across.
+        "Gorge": (("BoardA", "plank", 3.05, -16.9, 0.035), ("BoardB", "plank", -3.35, -17.3, -0.04),
+                  ("Timber", "log", 4.7, -20.3, 1.42)),
+        # Stones and a log to stack against the rock step, or a friend to boost you.
+        "Terrace": (("RockA", "stone", -2.1, -28.7, 0.21), ("RockB", "stone", 1.5, -29.5, -0.33),
+                    ("RockC", "stone", 3.6, -27.4, 0.52), ("Timber", "log", -4.2, -29.4, 0.95)),
     }
     for group, objects in props.items():
         for i, shift in enumerate((0.0, 0.13)):
@@ -374,8 +403,16 @@ for i, formation in enumerate((
     (-9.4, -2.8, 2.6, 2.2, 3.8, 0.91, 1.36), (12.4, -7.65, 3.7, 3.0, 4.5, 0.49, 1.38),
     (-10.85, -7.9, 2.7, 2.32, 3.6, 0.24, 1.75), (-9.2, -10.7, 2.35, 1.85, 4.3, 0.61, 1.85),
     (9.0, -12.1, 2.66, 1.88, 4.45, 0.76, 2.10), (-9.25, -15.3, 2.8, 2.0, 4.4, 0.68, 1.72),
-    (7.8, -18.9, 4.5, 3.9, 7.9, 0.29, 2.32), (-11.5, -22.1, 7.4, 4.15, 8.7, 0.54, 2.64),
-    (16.1, -22.0, 5.8, 4.1, 10.9, 0.68, 3.7), (-18.0, -17.1, 4.55, 5.3, 9.3, 0.36, 2.67),
+    (7.8, -46.2, 4.5, 3.9, 7.9, 0.29, 2.32), (-11.5, -47.6, 7.4, 4.15, 8.7, 0.54, 2.64),
+    (16.1, -45.0, 5.8, 4.1, 10.9, 0.68, 3.7), (-18.0, -17.1, 4.55, 5.3, 9.3, 0.36, 2.67),
+    # Walls of the gorge, the camp and the finish clearing.
+    (-10.6, -20.4, 2.5, 2.0, 4.0, 0.52, 1.7), (10.9, -23.9, 2.7, 2.1, 4.3, 0.13, 1.8),
+    (-11.0, -26.7, 2.4, 2.2, 3.9, 0.87, 1.6), (10.7, -29.6, 2.8, 2.2, 4.2, 0.71, 1.8),
+    (-10.5, -33.6, 3.0, 2.4, 4.6, 0.41, 1.9), (11.0, -36.9, 2.6, 2.0, 4.4, 0.83, 1.6),
+    (-10.9, -40.2, 2.9, 2.3, 4.5, 0.27, 1.8),
+    # Boulders lying on the gorge floor.
+    (1.9, GORGE - 0.2, 0.85, 0.7, 0.8, 0.35, 0.25), (-2.6, GORGE + 0.4, 0.7, 0.6, 0.65, 1.1, 0.2),
+    (5.2, GORGE - 0.5, 0.75, 0.55, 0.7, 0.6, 0.2),
 )):
     crag(f"Limestone{i:02d}", *formation)
 
