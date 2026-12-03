@@ -1546,6 +1546,8 @@ func _pose_digits(suffix: String, curl: float, wrap: float = 0.0) -> void:
 ## crosses the palm on a slant, from the root of the index finger down to the heel of the
 ## hand, and rests on the palm skin; so a knife in a fist points almost along the forearm.
 const FIST_SLANT: float = 0.62
+## The palm skin's depth below the hand bone and the digits' radii, used only when the hand
+## mesh cannot be measured (_hand_skin).
 const PALM_SKIN: float = 0.17
 const FINGER_RADIUS: float = 0.115
 const THUMB_RADIUS: float = 0.13
@@ -1554,6 +1556,8 @@ const FINGER_REACH: Array[float] = [1.55, 1.7, 1.25]
 const THUMB_CURL: float = 0.95
 
 var _fists := {}
+## Hand skins measured per character scene and side: see _hand_skin.
+static var _hand_skins: Dictionary = {}
 
 ## One hand's fist in its bone space (skeleton units): the palm length, the palm point a
 ## handle rests on and the frame of a handle through the fist (x toward the thumb, z out of
@@ -1577,6 +1581,7 @@ func _fist(suffix: String) -> Dictionary:
 			var knuckle: int = rig_bone("%s.01.%s" % [digit, suffix])
 			if knuckle >= 0 and _skel.get_bone_rest(knuckle).origin.length() >= length * 0.5:
 				knuckles.append(_skel.get_bone_rest(knuckle).origin)
+		var skin: Dictionary = _hand_skin(suffix, hand, middle_root, length)
 		fist = {
 			"knuckles": knuckles,
 			"length": length,
@@ -1584,9 +1589,84 @@ func _fist(suffix: String) -> Dictionary:
 			"middle": middle_root,
 			"along": along,
 			"frame": Basis(along, Vector3.BACK.cross(along), Vector3.BACK),
+			"palm": skin.get("palm", length * PALM_SKIN),
+			"radii": skin.get("radii", {}),
 		}
 	_fists[suffix] = fist
 	return fist
+
+## The real hand of the character mesh, in skeleton units: how deep the palm skin lies below
+## the hand bone (the most raised skin under the middle of the palm), and the radius of each
+## digit bone (the median distance of its skin from the bone's axis). A held item is laid on
+## that skin and the fingers stop where their own skin meets it, so a chunky toy hand does
+## not swallow what it holds. Measured once per character scene and side.
+func _hand_skin(suffix: String, hand: int, middle_root: Vector3, length: float) -> Dictionary:
+	var key: String = "%s:%s" % [_glb.scene_file_path if _glb else "", suffix]
+	if _hand_skins.has(key):
+		return _hand_skins[key]
+	var digits: Dictionary = {}
+	for digit: String in ["index", "middle", "ring", "pinky", "thumb"]:
+		for segment: int in range(1, 4):
+			var bone: int = rig_bone("%s.%02d.%s" % [digit, segment, suffix])
+			if bone >= 0:
+				digits[bone] = PackedFloat32Array()
+	var palm: float = -1.0
+	for node: Node in _skel.find_children("*", "MeshInstance3D", true, false):
+		var shown: MeshInstance3D = node as MeshInstance3D
+		if not shown.skin or not shown.mesh:
+			continue
+		var binds: Dictionary = {}
+		for bind: int in shown.skin.get_bind_count():
+			var bone: int = shown.skin.get_bind_bone(bind)
+			binds[bind] = bone if bone >= 0 else _skel.find_bone(shown.skin.get_bind_name(bind))
+		for surface: int in shown.mesh.get_surface_count():
+			var arrays: Array = shown.mesh.surface_get_arrays(surface)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			if bones.is_empty() or points.is_empty():
+				continue
+			var per: int = bones.size() / points.size()
+			for vertex: int in points.size():
+				# The bone that carries most of the vertex, when it carries most of it.
+				var bind: int = -1
+				var weight: float = 0.6
+				for k: int in per:
+					if weights[vertex * per + k] > weight:
+						weight = weights[vertex * per + k]
+						bind = bones[vertex * per + k]
+				var bone: int = binds.get(bind, -1)
+				if bone != hand and not digits.has(bone):
+					continue
+				var local: Vector3 = shown.skin.get_bind_pose(bind) * points[vertex]
+				if bone == hand:
+					if absf(local.x - middle_root.x) < length * 0.3 and local.y > length * 0.35 and local.y < length * 0.85:
+						palm = maxf(palm, -local.z)
+				else:
+					(digits[bone] as PackedFloat32Array).append(Vector2(local.x, local.z).length())
+	var radii: Dictionary = {}
+	for bone: int in digits:
+		var spread: PackedFloat32Array = digits[bone]
+		if spread.size() >= 8:
+			spread.sort()
+			radii[bone] = spread[spread.size() / 2]
+	var measured: Dictionary = {"radii": radii}
+	if palm > 0.0:
+		measured["palm"] = palm
+	_hand_skins[key] = measured
+	return measured
+
+## The radius of a digit in world units: its bones' measured skin, or `fallback` palm lengths.
+func _digit_radius(fist: Dictionary, chain: Array, fallback: float) -> float:
+	var radii: Dictionary = fist["radii"]
+	var sum: float = 0.0
+	var count: int = 0
+	for joint: Dictionary in chain:
+		if radii.has(joint["bone"]):
+			sum += float(radii[joint["bone"]])
+			count += 1
+	var radius: float = sum / count if count > 0 else fallback * float(fist["length"])
+	return radius * _skel.global_basis.get_scale().x
 
 ## The point of the palm laid on the held part, in hand space: on the line the part runs along
 ## through the fist, under the middle finger, `hold.seat` palm lengths from the wrist.
@@ -1594,7 +1674,7 @@ static func _fist_palm(fist: Dictionary, hold: HandHold) -> Vector3:
 	var length: float = fist["length"]
 	var index_root: Vector3 = fist["index"]
 	var along: Vector3 = fist["along"]
-	var root: Vector3 = Vector3(index_root.x, length * hold.seat, -length * PALM_SKIN)
+	var root: Vector3 = Vector3(index_root.x, length * hold.seat, -float(fist["palm"]))
 	return root - along * ((index_root.x - (fist["middle"] as Vector3).x) / along.x)
 
 ## Hold one hand on an item: slide it where the arm reaches, lay the fist on the hold, then
@@ -1799,21 +1879,22 @@ func _close_hand(suffix: String, hold: HandHold, weight: float, obstacles: Array
 		# A stub that never left the palm (the hands have four digits) holds nothing.
 		if chain.is_empty() or (chain[0]["origin"] as Vector3).length() < length * 0.5:
 			continue
-		var radius: float = FINGER_RADIUS * length * scale
+		var radius: float = _digit_radius(fist, chain, FINGER_RADIUS)
 		var rotations: Array = _curled(chain, _close_finger(palm, chain, hold, obstacles, radius))
 		capsules.append_array(_digit_segments(palm, chain, rotations, radius))
 		_apply_digit(chain, rotations, weight)
 	var thumb: Array = _digit_chain("thumb", suffix, 2)
 	if thumb.size() < 2:
 		return capsules
-	var radius: float = THUMB_RADIUS * length * scale
+	var radius: float = _digit_radius(fist, thumb, THUMB_RADIUS)
+	var finger: float = capsules[0][2] if not capsules.is_empty() else FINGER_RADIUS * length * scale
 	var frame: Basis = hold.frame()
 	var palm_at: Vector3 = palm * _fist_palm(fist, hold)
 	# Across the item from the palm, laid over the fingers toward the index side.
 	var through: float = 0.004
 	while through < 0.16 and hold.gap(palm_at - frame.z * through) <= 0.0:
 		through += 0.003
-	var target: Vector3 = palm_at - frame.z * (through + FINGER_RADIUS * length * scale * 2.0) + frame.x * length * scale * 0.3
+	var target: Vector3 = palm_at - frame.z * (through + finger * 2.0) + frame.x * length * scale * 0.3
 	# Over the middle joints of the first two closed fingers, as a fist locks round a handle.
 	if capsules.size() >= 5:
 		target = ((capsules[1][0] as Vector3) + (capsules[1][1] as Vector3) + (capsules[4][0] as Vector3) + (capsules[4][1] as Vector3)) * 0.25
