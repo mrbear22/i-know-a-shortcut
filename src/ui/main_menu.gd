@@ -4,7 +4,6 @@ extends Control
 
 const CARD_WIDTH := 460.0
 
-var name_e: LineEdit
 var status_l: Label
 var card_body: VBoxContainer
 var _page := ""
@@ -65,25 +64,13 @@ func _ready() -> void:
 	version.offset_bottom = -16
 	add_child(version)
 
-	name_e = LineEdit.new()
-	name_e.text = Profile.player_name
-	name_e.max_length = 20
-	name_e.custom_minimum_size.y = 44
-	name_e.text_submitted.connect(func(_t: String) -> void: _primary())
 	Net.join_failed.connect(set_status)
 	Net.host_failed.connect(set_status)
 	Net.invite_received.connect(_on_invite)
 	_show("menu")
 
-func _exit_tree() -> void:
-	if is_instance_valid(name_e) and not name_e.is_inside_tree():
-		name_e.queue_free()
-
 func _show(page: String) -> void:
 	_page = page
-	# the name field survives page switches so typed text is kept
-	if name_e.get_parent():
-		name_e.get_parent().remove_child(name_e)
 	for c in card_body.get_children():
 		card_body.remove_child(c)
 		c.queue_free()
@@ -91,15 +78,12 @@ func _show(page: String) -> void:
 	match page:
 		"host":
 			_title("Створити гру")
-			_field("Ваше ім'я", name_e)
 			card_body.add_child(UIK.label("Кампанія", 16, UIK.MUTED, true))
 			_fill_campaigns()
 			_actions("", Callable())
-			name_e.grab_focus.call_deferred()
 			_show_steam_problem()
 		"join":
 			_title("Приєднатися")
-			_field("Ваше ім'я", name_e)
 			_note("Ігри друзів у Steam і запрошення, які ви отримали. Також можна натиснути «Приєднатися до гри» у списку друзів Steam.")
 			var list := UIK.vbox(8)
 			card_body.add_child(list)
@@ -145,12 +129,6 @@ func _title(text: String) -> void:
 	t.add_theme_font_override("font", UIK.display())
 	card_body.add_child(t)
 
-func _field(caption: String, control: Control) -> void:
-	card_body.add_child(UIK.label(caption, 16, UIK.MUTED, true))
-	if control.get_parent():
-		control.get_parent().remove_child(control)
-	card_body.add_child(control)
-
 func _note(text: String) -> void:
 	var l := UIK.label(text, 16, UIK.MUTED)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -177,16 +155,6 @@ func set_status(t: String) -> void:
 	if status_l:
 		status_l.text = t
 		status_l.visible = not t.is_empty()
-
-func _primary() -> void:
-	if _page == "host":
-		_host()
-
-func _save_name() -> void:
-	var n := name_e.text.strip_edges()
-	if n != "":
-		Profile.player_name = n
-		Profile.save()
 
 func _show_steam_problem() -> void:
 	if not Net.steam_ready:
@@ -264,7 +232,6 @@ func _host_new(debug: bool) -> void:
 	_host()
 
 func _host() -> void:
-	_save_name()
 	var err: Error = get_node("/root/Main").host_game()
 	if err == ERR_FILE_NOT_FOUND:
 		set_status("У цій збірці немає ігрової мапи.")
@@ -281,7 +248,6 @@ func _on_invite(inviter: String) -> void:
 	set_status("%s запрошує вас у гру: відкрийте «Приєднатися»." % inviter)
 
 func _join(lobby: int) -> void:
-	_save_name()
 	var err: Error = Net.join_lobby(lobby)
 	if err == ERR_UNAVAILABLE:
 		set_status(Net.steam_error)

@@ -46,6 +46,7 @@ func _start_steam() -> void:
 		steam_error = "Steam не запущено. Відкрийте Steam і перезапустіть гру."
 		push_warning("Steam initialization failed: %s" % str(result.get("verbal", result)))
 		return
+	Profile.use_platform_name(Steam.getPersonaName())
 	Steam.lobby_created.connect(_on_lobby_created)
 	Steam.lobby_joined.connect(_on_lobby_joined)
 	Steam.join_requested.connect(func(requested: int, _friend: int) -> void: join_lobby(requested))

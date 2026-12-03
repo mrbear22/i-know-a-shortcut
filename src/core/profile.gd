@@ -1,10 +1,12 @@
 extends Node
-## Local player profile: name + cosmetic look. Stored on this machine only.
+## Local player profile: name + cosmetic look. Stored on this machine only. The name is
+## the Steam persona name once Net starts Steam; `--name=` overrides it for local testing.
 
 signal changed
 
 const PATH := "user://profile.json"
 var player_name := ""
+var _name_from_args: bool = false
 var look := CosmeticDB.DEFAULT_LOOK.duplicate()
 
 func _ready() -> void:
@@ -17,12 +19,17 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--name="):
 			player_name = a.substr(7)
+			_name_from_args = true
 	if not FileAccess.file_exists(PATH):
 		var bodies: Array = CosmeticDB.ids("body")
 		if not bodies.is_empty():
 			look["body"] = bodies.pick_random()
 	if player_name.strip_edges() == "":
 		player_name = "Оператор %d" % (randi() % 90 + 10)
+
+func use_platform_name(platform_name: String) -> void:
+	if not _name_from_args and not platform_name.strip_edges().is_empty():
+		player_name = platform_name.strip_edges()
 
 func save() -> void:
 	var error := JsonStore.write(PATH, info())
