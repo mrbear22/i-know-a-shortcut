@@ -1417,7 +1417,7 @@ func _place_free(peer: int, item: RigidBody3D, aimed: Variant) -> void:
 		var angles: Vector3 = Vector3(float(pose[0]), float(pose[1]), float(pose[2])).clamp(-Vector3.ONE * PI, Vector3.ONE * PI)
 		var reach: float = clampf(float(pose[3]), MIN_CARRY_REACH, MAX_CARRY_REACH)
 		var facing: Transform3D = Transform3D(Basis(Vector3.UP, wrapf(float(pose[4]), -PI, PI)), _peers[peer].global_position)
-		target = ExpeditionGrip.constrain_carry(item, ExpeditionGrip.carry_pose(facing, item, angles, reach), _peers[peer], HELD_CLEARANCE_MASK)
+		target = ExpeditionGrip.constrain_carry(item, ExpeditionGrip.carry_pose(facing, item, angles, reach, _eye_height(peer)), _peers[peer], HELD_CLEARANCE_MASK)
 	var shapes: Array[CollisionShape3D] = ExpeditionGrip.colliders(item)
 	if shapes.is_empty():
 		return
@@ -2841,7 +2841,7 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 				var placement: Transform3D = ExpeditionGrip.placement_pose(facing, item, angles, reach, _eye_height(peer), pitch, _carry_anchors.get(held[peer]))
 				item.global_transform = ExpeditionGrip.constrain_carry(item, _prop_action_transform(peer, placement, body), body, HELD_CLEARANCE_MASK)
 				return
-			var pose := _weapon_pose(peer, body, item, delta) if RouteWeapons.handled(item) else ExpeditionGrip.carry_pose(facing,item,angles,reach)
+			var pose := _weapon_pose(peer, body, item, delta) if RouteWeapons.handled(item) else ExpeditionGrip.carry_pose(facing, item, angles, reach, _eye_height(peer))
 			if turnable:
 				pose = ExpeditionGrip.constrain_carry(item, pose, body, HELD_CLEARANCE_MASK)
 			var target := _prop_action_transform(peer, pose, body)
@@ -3283,7 +3283,7 @@ func _interpolate_network(delta: float) -> void:
 				item.global_transform = RouteWeapons.held_pose(player.global_transform, item, _eye_height(me), Vector2(_yaw, _pitch), _swing, _raise)
 			elif RouteWeapons.can_rotate(item, id):
 				var facing := Transform3D(Basis(Vector3.UP, _yaw), player.global_position)
-				item.global_transform = ExpeditionGrip.constrain_carry(item, ExpeditionGrip.carry_pose(facing, item, _carry_angles, _carry_reach), player, HELD_CLEARANCE_MASK)
+				item.global_transform = ExpeditionGrip.constrain_carry(item, ExpeditionGrip.carry_pose(facing, item, _carry_angles, _carry_reach, _eye_height(me)), player, HELD_CLEARANCE_MASK)
 			else:
 				item.global_transform = ExpeditionGrip.carry_pose(player.global_transform, item)
 			item.collision_layer = 0
@@ -3777,7 +3777,8 @@ func _update_view(delta: float) -> void:
 		var item_grip: bool = item != null and not in_cabin and not _slaps.has(peer)
 		var fitted_grip: bool = false
 		if item_grip and visual:
-			if (prop_action.is_empty() or prop_throw) and not ExpeditionGrip.placeable(item):
+			# A load lifted overhead stays over the head: the hands reach up for it instead.
+			if (prop_action.is_empty() or prop_throw) and not ExpeditionGrip.placeable(item) and not ExpeditionGrip.held_high(item, body.global_transform):
 				var front_margin: float = -1.0
 				if melee_item or weapon_mode == RouteWeapons.Mode.NONE:
 					front_margin = 0.10

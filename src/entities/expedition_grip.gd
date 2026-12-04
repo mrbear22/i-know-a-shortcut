@@ -58,19 +58,35 @@ static func placement_pose(facing: Transform3D, item: RigidBody3D, rotation: Vec
 	if pickup is Transform3D:
 		center = facing.origin + forward * 0.61 + Vector3.UP * hand_height - basis * pickup.origin
 	var pose := Transform3D(basis, center + slide * placement_reach(item, reach))
-	# However it is turned, the part of the load in front of the chest and belly stays clear
-	# of them; ends reaching out past the shoulders do not count, so a log carried across
-	# the body is still held close enough for the hands.
-	var near: float = near_side(pose, size, String(item.get_meta("grip_surface", "box")), facing)
-	if near < BODY_CLEAR:
-		pose.origin += forward * (BODY_CLEAR - near)
-	return pose
+	return clear_of_body(pose, size, String(item.get_meta("grip_surface", "box")), facing, eye_height)
+
+## However it is turned, a load stays clear of the chest and belly. Grazing them, it is held
+## a little further out; turned further into the body, it is lifted over the head, so every
+## turn stays possible. Ends reaching out past the shoulders do not count, so a log carried
+## across the body is still held close enough for the hands.
+static func clear_of_body(pose: Transform3D, size: Vector3, surface: String, facing: Transform3D, eye_height: float) -> Transform3D:
+	var near: float = near_side(pose, size, surface, facing)
+	if near >= BODY_CLEAR:
+		return pose
+	var forward: Vector3 = -facing.basis.z.normalized()
+	var pushed: Transform3D = pose.translated(forward * (BODY_CLEAR - near))
+	var rise: float = (pose.basis.orthonormalized().transposed() * Vector3.UP).abs().dot(size) * 0.5
+	var overhead := Transform3D(pose.basis, facing.origin + forward * OVERHEAD_FORWARD + Vector3.UP * (eye_height + HEAD_CLEAR + rise))
+	return pushed.interpolate_with(overhead, smoothstep(0.0, LIFT_DEPTH, BODY_CLEAR - near))
 
 ## How far in front of the holder's centre a carried load's near side stays: just outside
 ## the round toy belly so it neither touches nor sinks into it.
 const BODY_CLEAR := 0.47
 ## Half the width of the toy body seen from the front, shoulders and belly.
 const BODY_HALF_WIDTH := 0.46
+## A load lifted overhead: its underside this far above the eyes, just over the toy head,
+## and its centre this far in front of the holder, where both hands reach up under it.
+const HEAD_CLEAR := 0.24
+const OVERHEAD_FORWARD := 0.16
+## How deep a load would sink into the body before it is fully lifted overhead.
+const LIFT_DEPTH := 0.14
+## A load whose underside is this high above the feet is held from below.
+const HIGH_HOLD := 1.25
 
 ## The smallest distance in front of the holder of any surface point of the item that lies
 ## in front of the body (within its width, between the knees and the top of the head).
@@ -115,11 +131,40 @@ static func _surface_point(item: RigidBody3D, probe: Vector3) -> Array:
 	at[side] = normal[side] * half[side]
 	return [at, normal]
 
+## Where a palm rests on the load, in item space: [point, outward normal]. Seen from the
+## holder, each hand reaches out to its side, down and back toward the body, and rests where
+## that direction leaves the load: on the side of a narrow crate, under a broad plank. A
+## load held high or overhead is held from underneath.
+static func palm_spot(item: RigidBody3D, player: Transform3D, side: int, high: bool) -> Array:
+	var half: Vector3 = (dimensions(item) * 0.5).max(Vector3.ONE * 0.01)
+	var toward: Vector3 = player.basis.x.normalized() * side * (0.45 if high else 1.0) \
+		+ Vector3.DOWN * (1.0 if high else 0.55) + player.basis.z.normalized() * (0.15 if high else 0.35)
+	var direction: Vector3 = item.global_basis.orthonormalized().inverse() * toward
+	if item.get_meta("grip_surface", "box") == "ellipsoid":
+		var at: Vector3 = direction / (direction / half).length()
+		return [at, (at / (half * half)).normalized()]
+	var axis: int = (direction.abs() / half).max_axis_index()
+	var normal: Vector3 = _axis(axis) * signf(direction[axis])
+	return [direction * (half[axis] / absf(direction[axis])), normal]
+
+## Whether a load is held from below: carried high or lifted overhead. An authored hold,
+## such as a phone raised to film, keeps its own hand placement.
+static func held_high(item: RigidBody3D, player: Transform3D) -> bool:
+	if Content.item_value(String(item.get_meta("kind", "")), "hold_position") is Array:
+		return false
+	var rise: float = (item.global_basis.orthonormalized().transposed() * Vector3.UP).abs().dot(dimensions(item)) * 0.5
+	return item.global_position.y - rise - player.origin.y > HIGH_HOLD
+
+## The thumb of a palm resting on a load, in item space: outward along the load and away
+## from the body, never into the surface.
+static func _thumb(item: RigidBody3D, player: Transform3D, side: int, normal: Vector3) -> Vector3:
+	var basis: Basis = item.global_basis.orthonormalized().inverse() * player.basis.orthonormalized()
+	var thumb: Vector3 = (basis.x * side + -basis.z * 0.5).slide(normal).normalized()
+	return thumb if not thumb.is_zero_approx() else (-basis.z).slide(normal).normalized()
+
 ## Both hands on a carried plank, log, stone, crate or barrel as HandHolds, so the fingers
-## close on the material's real shape. Each palm lies on the part of the load nearest to it,
-## a shoulder width apart; the thumbs point outward along the load and the fingers curl
-## round it. Empty without a model.
-static func _shaped_holds(item: RigidBody3D, player: Transform3D, across: Vector3) -> Dictionary:
+## close on the material's real shape. Empty without a model.
+static func _shaped_holds(item: RigidBody3D, player: Transform3D, high: bool) -> Dictionary:
 	var visual: Node3D = item.get_node_or_null("Visual") as Node3D
 	if not visual:
 		visual = item
@@ -130,13 +175,10 @@ static func _shaped_holds(item: RigidBody3D, player: Transform3D, across: Vector
 	var to_visual: Transform3D = visual.global_transform.affine_inverse() * item.global_transform
 	var holds: Dictionary = {}
 	for side: int in [1, -1]:
-		# The point of the load nearest to where a palm rests naturally in front of the belly,
-		# so the hand always reaches it: under a load carried high, at its near side otherwise.
-		var rest: Vector3 = item.to_local(player * Vector3(side * 0.24, 0.80, -0.50))
-		var palm: Array = _surface_point(item, rest)
+		var palm: Array = palm_spot(item, player, side, high)
 		var at: Vector3 = palm[0]
 		var normal: Vector3 = palm[1]
-		var thumb: Vector3 = (across * side).slide(normal).normalized()
+		var thumb: Vector3 = _thumb(item, player, side, normal)
 		if thumb.is_zero_approx():
 			return {}
 		# Just inside the surface: the line the fingers close around.
@@ -253,7 +295,7 @@ static func _available_grip(space: PhysicsDirectSpaceState3D, shapes: Array[Coll
 	ray.to = pose.origin
 	return space.intersect_ray(ray).is_empty() and fits(space, shapes, query, pose)
 
-static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vector3.ZERO, reach: float = 0.0) -> Transform3D:
+static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vector3.ZERO, reach: float = 0.0, eye_height: float = 1.45) -> Transform3D:
 	if RouteWeapons.handled(item):
 		var forward := -player.basis.z
 		return RouteWeapons.held_pose(player, item, 1.45, Vector2(atan2(-forward.x, -forward.z), 0.0), RouteWeapons.SWING_REST, 0.0)
@@ -291,11 +333,7 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 		return player * Transform3D(basis, pivot + blade_dir * grip_center)
 	position.z -= reach
 	var pose: Transform3D = player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.UP, yaw), position)
-	# Turned in the hands, a wheel or crate keeps its near side in front of the body.
-	var near: float = near_side(pose, size, String(item.get_meta("grip_surface", "box")), player)
-	if near < BODY_CLEAR:
-		pose.origin += -player.basis.z.normalized() * (BODY_CLEAR - near)
-	return pose
+	return clear_of_body(pose, size, String(item.get_meta("grip_surface", "box")), player, eye_height)
 
 static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = null) -> Dictionary:
 	var markers: Dictionary = item.get_meta("grip_markers", {})
@@ -321,22 +359,18 @@ static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = n
 	var aperture := clampf(minf(half.x, minf(half.y, half.z)) * 2.0, 0.06, 0.45)
 	var curl := lerpf(0.91, 0.32, inverse_lerp(0.06, 0.45, aperture))
 	var result := {}
-	if pickup is Transform3D:
-		# The hands hold the side of the load facing the chest, wherever the load is turned:
-		# a grip that stayed where it was picked up ends up on the far side, out of reach.
-		var near: Vector3 = _surface_point(item, item.to_local(player * Vector3(0.0, 0.9, 0.0)))[0]
-		var face: Array = _surface_point(item, near)
-		var normal: Vector3 = face[1]
-		var across: Vector3 = local_right.slide(normal).normalized()
-		if across.is_zero_approx():
-			across = local_forward.slide(normal).normalized()
-		var holds: Dictionary = _shaped_holds(item, player, across)
+	var high: bool = held_high(item, player)
+	if pickup is Transform3D or high:
+		# Wherever the load is turned, the hands hold it from its sides or from below rather
+		# than pressing on the face toward the chest.
+		var holds: Dictionary = _shaped_holds(item, player, high)
 		if not holds.is_empty():
 			return holds
 		for side: int in [1, -1]:
-			var palm: Array = _surface_point(item, near + across * side * 0.2)
-			var palm_normal: Vector3 = item.global_basis * palm[1]
-			result[side] = [item.to_global(palm[0]), palm_normal, 0.78, 0.017, false, -player.basis.z]
+			var palm: Array = palm_spot(item, player, side, high)
+			var palm_normal: Vector3 = (item.global_basis * palm[1]).normalized()
+			var fingers: Vector3 = (-player.basis.z).slide(palm_normal).normalized()
+			result[side] = [item.to_global(palm[0]), palm_normal, 0.78, 0.017, false, fingers if not fingers.is_zero_approx() else Vector3.DOWN]
 		return result
 	var grip_down := item.global_basis.inverse()*Vector3.DOWN
 	var radial := Vector3(grip_down.x,grip_down.y,0.0).normalized()
