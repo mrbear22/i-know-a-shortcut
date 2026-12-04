@@ -4,6 +4,8 @@ Run `setup.cmd` to install the Godot binary in `tools/godot/` and import assets.
 
 The first level uses `art/route/jungle_shortcut.blend`. Run `blender -b --python-exit-code 1 -P tools/blender/export_jungle_shortcut.py` to rebuild the Blender source, terrain GLB, and Godot scene. Reimport in Godot before running the game.
 
+The desert canyon level uses `art/route/desert_shortcut.blend`. Run `blender -b --python-exit-code 1 -P tools/blender/export_desert_shortcut.py` to rebuild it the same way.
+
 Run `blender -b --python-exit-code 1 -P tools/blender/export_phone.py` to rebuild the phone source in `art/items/` and export its GLB and its right-hand socket for filming upright.
 
 Put recorded sound sources in `assets/sounds/guns/` and `assets/sounds/objects/`. Then run `python tools/audio/cut_sounds.py` (requires ffmpeg) to cut them into normalised clips in `assets/sounds/gameplay/`. Register each clip as a `sound` entry in the pack manifest and reimport in Godot.

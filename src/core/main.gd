@@ -232,7 +232,7 @@ func _sync_journey(peer: int) -> void:
 
 @rpc("authority", "reliable")
 func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> void:
-	var course: PackedScene = _level_scene(level_number)
+	var course: PackedScene = _level_scene(level_number, run_seed)
 	if course == null:
 		quit_to_menu()
 		screen.set_status("У цій збірці немає ігрової мапи.")
@@ -248,9 +248,9 @@ func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> v
 	journey.setup(course.instantiate() as Node3D, run_seed, loadout, level_number)
 	Sfx.music("journey")
 
-## The scene of the level registered for a campaign stage, or null when no pack provides one.
-func _level_scene(number: int) -> PackedScene:
-	var level: Dictionary = Content.level_for(number)
+## The scene of the level the run seed picks for a campaign stage, or null when no pack provides one.
+func _level_scene(number: int, run_seed: int = 0) -> PackedScene:
+	var level: Dictionary = Content.level_for(number, run_seed)
 	return load(level["scene"]) as PackedScene if not level.is_empty() else null
 
 ## Host: everyone returns to camp and the route is settled. A client asks the host, which

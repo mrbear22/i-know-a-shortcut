@@ -8,6 +8,8 @@
 
 The [first level](../../src/route/jungle_shortcut.tscn) supplies the solid terrain, checkpoint positions, water bounds, and seeded loose-object arrangements. The host simulates loose objects and water forces. Water markers specify the surface height, breath limit, and mud depth. Floating objects declare their maximum displacement in kilograms. Stones with authored mud bearing settle into the mud. Checkpoint supply markers reference the medkit item definition. The host consumes a kit when the existing rescue sequence completes.
 
+The [desert level](../../src/route/desert_shortcut.tscn) shares the first stage with the jungle; each run picks one of them. It reuses the same contract. Its quicksand basin is a wet-ground marker with a deep bowl under an opaque surface: walkers lose footing and sink until their breath runs out, stones settle at the mud depth, and planks float.
+
 ## Character rigs and clips
 
 A `body` entry references a rig and a model, and supplies `scale`, `yaw` in degrees, `capsule_height` in metres and a `clavicle` flag. The model must contain one skeleton, a skinned mesh and the core joints listed in [CharacterRig](../../src/content/character_rig.gd). A rig can supply `bones` to map logical joint names to Blender bone names. Existing wardrobe meshes keep their current naming convention.
