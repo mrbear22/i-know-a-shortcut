@@ -1374,7 +1374,8 @@ func pose_carried_grip(contacts: Dictionary, delta: float) -> void:
 		var shoulder_at: Vector3 = _skel.to_global(_skel.get_bone_global_pose(arm).origin)
 		var elbow_at: Vector3 = _skel.to_global(_skel.get_bone_global_pose(forearm).origin)
 		var hand_at: Vector3 = _skel.to_global(_skel.get_bone_global_pose(hand).origin)
-		var target: Vector3 = contacts[side][0]
+		var entry: Variant = contacts[side]
+		var target: Vector3 = (entry as HandHold).palm_point() if entry is HandHold else (entry as Array)[0]
 		var reach: float = shoulder_at.distance_to(elbow_at) + elbow_at.distance_to(hand_at)
 		if to_local(target).z > -0.06 or shoulder_at.distance_to(target) > reach * 1.18:
 			contacts.erase(side)

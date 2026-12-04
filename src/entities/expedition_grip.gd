@@ -115,6 +115,42 @@ static func _surface_point(item: RigidBody3D, probe: Vector3) -> Array:
 	at[side] = normal[side] * half[side]
 	return [at, normal]
 
+## Both hands on a carried plank, log, stone, crate or barrel as HandHolds, so the fingers
+## close on the material's real shape. Each palm lies on the part of the load nearest to it,
+## a shoulder width apart; the thumbs point outward along the load and the fingers curl
+## round it. Empty without a model.
+static func _shaped_holds(item: RigidBody3D, player: Transform3D, across: Vector3) -> Dictionary:
+	var visual: Node3D = item.get_node_or_null("Visual") as Node3D
+	if not visual:
+		visual = item
+	var size: Vector3 = dimensions(item)
+	var shape: GripField = GripField.of(visual, "%s %.2f %.2f %.2f" % [String(item.get_meta("kind", "")), size.x, size.y, size.z])
+	if not shape:
+		return {}
+	var to_visual: Transform3D = visual.global_transform.affine_inverse() * item.global_transform
+	var holds: Dictionary = {}
+	for side: int in [1, -1]:
+		# The point of the load nearest to where a palm rests naturally in front of the belly,
+		# so the hand always reaches it: under a load carried high, at its near side otherwise.
+		var rest: Vector3 = item.to_local(player * Vector3(side * 0.24, 0.80, -0.50))
+		var palm: Array = _surface_point(item, rest)
+		var at: Vector3 = palm[0]
+		var normal: Vector3 = palm[1]
+		var thumb: Vector3 = (across * side).slide(normal).normalized()
+		if thumb.is_zero_approx():
+			return {}
+		# Just inside the surface: the line the fingers close around.
+		var hold: HandHold = HandHold.around(visual.global_transform, shape, to_visual * (at - normal * 0.03), to_visual.basis * thumb, to_visual.basis * normal)
+		hold.seat = 0.5
+		hold.closure = 0.8
+		holds[side] = hold
+	return holds
+
+static func _axis(index: int) -> Vector3:
+	var unit := Vector3.ZERO
+	unit[index] = 1.0
+	return unit
+
 static func colliders(item: RigidBody3D) -> Array[CollisionShape3D]:
 	var shapes: Array[CollisionShape3D] = []
 	for child: Node in item.get_children():
@@ -293,6 +329,9 @@ static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = n
 		var across: Vector3 = local_right.slide(normal).normalized()
 		if across.is_zero_approx():
 			across = local_forward.slide(normal).normalized()
+		var holds: Dictionary = _shaped_holds(item, player, across)
+		if not holds.is_empty():
+			return holds
 		for side: int in [1, -1]:
 			var palm: Array = _surface_point(item, near + across * side * 0.2)
 			var palm_normal: Vector3 = item.global_basis * palm[1]
