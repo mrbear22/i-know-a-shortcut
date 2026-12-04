@@ -31,6 +31,7 @@ var _models: Dictionary = {}
 var _motions: Dictionary = {}
 var _sounds: Dictionary = {}
 var _fingerprint: String = ""
+var _packs: Dictionary = {}
 
 func _ready() -> void:
 	rebuild(_discover(MOD_ROOT))
@@ -110,6 +111,17 @@ func level_for(number: int, run_seed: int = 0) -> Dictionary:
 func fingerprint() -> String:
 	return _fingerprint
 
+## A short digest of every accepted pack and definition, keyed "pack/id" and "kind/id", so
+## two players with different fingerprints can see which entries differ.
+func entry_digests() -> Dictionary:
+	var digests: Dictionary = {}
+	for id: String in _packs:
+		digests["pack/" + id] = _packs[id]
+	for kind: String in _definitions:
+		for id: String in _definitions[kind]:
+			digests["%s/%s" % [kind, id]] = JSON.stringify(_definitions[kind][id]).sha256_text().left(12)
+	return digests
+
 ## Packs are installed atomically, in dependency order. Returns rejected pack IDs and reasons.
 func rebuild(packs: Dictionary) -> Dictionary:
 	_definitions.clear()
@@ -169,6 +181,7 @@ func rebuild(packs: Dictionary) -> Dictionary:
 	for id in rejected:
 		push_warning("Content pack %s: %s" % [id, rejected[id]])
 	_fingerprint = JSON.stringify([SCHEMA, API, accepted, _definitions]).sha256_text()
+	_packs = accepted
 	return rejected
 
 func _install(pack_id: String, folder: String, entries: Array, requires: Dictionary, pattern: RegEx) -> String:

@@ -15,7 +15,7 @@ signal disconnected
 signal invite_received(name: String)
 
 const MAX_PLAYERS: int = 6
-const PROTOCOL_VERSION: int = 35
+const PROTOCOL_VERSION: int = 36
 const APP_ID_SETTING: String = "steam/initialization/app_data/app_id"
 const LOBBY_GAME: String = "i_know_a_shortcut"
 const CONTENT_MISMATCH: String = "Хост має іншу версію гри або інші моди."
@@ -178,9 +178,10 @@ func _on_lobby_joined(entered: int, _permissions: int, _locked: bool, response: 
 		leave()
 		join_failed.emit("Це лобі належить іншій грі.")
 		return
-	if Steam.getLobbyData(entered, "protocol") != str(PROTOCOL_VERSION):
+	var host_protocol: String = Steam.getLobbyData(entered, "protocol")
+	if host_protocol != str(PROTOCOL_VERSION):
 		leave()
-		join_failed.emit(CONTENT_MISMATCH)
+		join_failed.emit("Хост має іншу версію гри: протокол %s, у вас %d." % [host_protocol.left(8), PROTOCOL_VERSION])
 		return
 	var peer: SteamMultiplayerPeer = SteamMultiplayerPeer.new()
 	var error: Error = peer.connect_to_lobby(entered) as Error
@@ -224,7 +225,7 @@ func pname(peer: int) -> String:
 	return str(players.get(peer, {}).get("name", "Хтось"))
 
 func _on_connected() -> void:
-	_register.rpc_id(1, Profile.info(), Content.fingerprint(), PROTOCOL_VERSION)
+	_register.rpc_id(1, Profile.info(), Content.fingerprint(), PROTOCOL_VERSION, Content.entry_digests())
 
 func _on_connection_failed() -> void:
 	_reset()
@@ -238,14 +239,16 @@ func _on_peer_disconnected(id: int) -> void:
 	players_changed.emit()
 
 @rpc("any_peer", "reliable")
-func _register(info: Dictionary, fingerprint: String, protocol: int) -> void:
+func _register(info: Dictionary, fingerprint: String, protocol: int, digests: Dictionary) -> void:
 	if not is_server():
 		return
 	var id: int = multiplayer.get_remote_sender_id()
 	if players.has(id):
 		return
 	if protocol != PROTOCOL_VERSION or fingerprint != Content.fingerprint():
-		_registration_rejected.rpc_id(id)
+		var difference: String = "протокол %d, у хоста %d" % [protocol, PROTOCOL_VERSION] if protocol != PROTOCOL_VERSION else _content_difference(digests)
+		push_warning("Refused peer %d, content differs: %s" % [id, difference])
+		_registration_rejected.rpc_id(id, difference)
 		return
 	players[id] = {"name": str(info.get("name", "?")).left(24), "look": _clean_look(info.get("look", {}))}
 	_sync_players.rpc(players)
@@ -284,11 +287,30 @@ func _update_info_server(id: int, info: Dictionary) -> void:
 func _registration_accepted() -> void:
 	joined.emit()
 
+## The entries whose definitions differ between the host and a joining player, named so
+## both can tell an outdated checkout, a local edit or a mod apart.
+static func _content_difference(theirs: Dictionary) -> String:
+	var mine: Dictionary = Content.entry_digests()
+	var differing: Array[String] = []
+	for key: Variant in theirs:
+		if mine.get(key) != theirs[key]:
+			differing.append(str(key).left(64) + ("" if mine.has(key) else " (лише у гравця)"))
+		if differing.size() > 40:
+			break
+	for key: String in mine:
+		if not theirs.has(key):
+			differing.append(key + " (лише у хоста)")
+	if differing.is_empty():
+		return "схема або API контенту"
+	differing.sort()
+	var shown: Array[String] = differing.slice(0, 6)
+	return ", ".join(shown) + (" і ще %d" % (differing.size() - shown.size()) if differing.size() > shown.size() else "")
+
 @rpc("authority", "reliable")
-func _registration_rejected() -> void:
-	push_warning("Host uses a different content catalog or schema")
+func _registration_rejected(difference: String) -> void:
+	push_warning("Host uses a different content catalog or schema: " + difference)
 	leave()
-	join_failed.emit(CONTENT_MISMATCH)
+	join_failed.emit(CONTENT_MISMATCH + " Відрізняється: " + difference.left(400))
 
 func _clean_look(value: Variant) -> Dictionary:
 	return CosmeticDB.sanitize(value if value is Dictionary else {})
