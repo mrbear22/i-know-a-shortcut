@@ -460,8 +460,7 @@ func _validate_sound(data: Dictionary, folder: String) -> String:
 ## (Git's core.autocrlf on Windows) has the same fingerprint as one with LF.
 static func _file_digest(path: String) -> String:
 	if path.get_extension() in ["tscn", "tres"]:
-		return FileAccess.get_file_as_string(path).replace("
-", "").sha256_text()
+		return FileAccess.get_file_as_string(path).replace("\r", "").sha256_text()
 	return FileAccess.get_sha256(path)
 
 static func _load_sound(path: String) -> AudioStream:
