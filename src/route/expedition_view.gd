@@ -1,6 +1,9 @@
 class_name ExpeditionView extends Camera3D
 ## One camera for the walking orbit, narrow passages and cabin viewpoints.
 
+enum ViewMode { COMBINED, FIRST_PERSON, THIRD_PERSON, FRONT }
+
+var view_mode: ViewMode = ViewMode.COMBINED
 var first_person := false
 var carry_view: bool = false
 var camera_aim := false
@@ -23,6 +26,13 @@ var _impact := 0.0
 var _impact_time := 0.0
 var _ride_time := 0.0
 var _ride_strength := 0.0
+
+func cycle_view() -> ViewMode:
+	view_mode = ((view_mode + 1) % ViewMode.size()) as ViewMode
+	return view_mode
+
+func uses_external_view() -> bool:
+	return view_mode in [ViewMode.THIRD_PERSON, ViewMode.FRONT]
 
 func impact(strength: float) -> void:
 	_impact = clampf(_impact + strength, 0.0, 1.0)
@@ -49,10 +59,15 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 		_orbit_yaw = lerp_angle(_orbit_yaw,yaw,turn)
 		_orbit_pitch = lerpf(_orbit_pitch,pitch,turn)
 	var angles := Basis.from_euler(Vector3(_orbit_pitch,_orbit_yaw,0.0))
-	var orbit := focus + angles * Vector3(0.92,0.43,distance)
+	var front: bool = view_mode == ViewMode.FRONT
+	var orbit := focus + angles * (Vector3(0.0, 0.28, -distance) if front else Vector3(0.92, 0.43, distance))
 	var open := _clear_position(focus, orbit)
 	var clearance := open.distance_to(focus)
-	if seated or camera_aim or carry_view:
+	if view_mode == ViewMode.FIRST_PERSON:
+		first_person = true
+	elif uses_external_view():
+		first_person = false
+	elif seated or camera_aim or carry_view:
 		first_person = true
 	else:
 		var blocked := clearance < (1.65 if first_person else 1.05)
@@ -77,6 +92,9 @@ func follow(focus: Vector3, eye: Vector3, yaw: float, pitch: float, distance: fl
 		position = clear if position.distance_to(clear) > 8.0 else position.lerp(clear,1.0-exp(-delta*12.0))
 		if position.distance_squared_to(anchor) > 0.008:
 			look_at(anchor)
+	elif front:
+		if position.distance_squared_to(focus) > 0.008:
+			look_at(focus)
 	else:
 		look_at(global_position + forward)
 	# Original Expedition footstep timing, dip, sway and roll.
@@ -104,7 +122,7 @@ static func lens_fov(zoom: float) -> float:
 	return rad_to_deg(2.0 * atan(tan(deg_to_rad(50.0)*0.5)/maxf(1.0,zoom)))
 
 func hides_walker(eye: Vector3) -> bool:
-	return (first_person and not carry_view) or position.distance_squared_to(eye) < 0.30
+	return not uses_external_view() and ((first_person and not carry_view) or position.distance_squared_to(eye) < 0.30)
 
 func _clear_position(origin: Vector3, desired: Vector3) -> Vector3:
 	if origin.is_equal_approx(desired):

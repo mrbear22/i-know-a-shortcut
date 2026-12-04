@@ -1,5 +1,7 @@
 class_name RouteRagdoll extends Node3D
 ## Jointed physical proxy for an existing PlayerModel. The root remains the rescue/cargo handle.
+## Only the root travels over the network: every peer simulates the limbs on its own, so a
+## client's limbs hang from the host's torso without per-segment snapshots.
 
 const LINKS := [
 	["chest", "hips", "head", 0.23, 10.0, 0.34],
@@ -28,8 +30,6 @@ var _segments := {}
 var _bindings: Array = []
 var limb_reactions: Dictionary = {}
 var torso_press: float = 0.0
-var _targets: Array = []
-var _authority := true
 var _front_in_chest := Vector3.FORWARD
 
 static func _slide_material() -> PhysicsMaterial:
@@ -37,11 +37,10 @@ static func _slide_material() -> PhysicsMaterial:
 	material.friction = 0.45
 	return material
 
-func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
+func build(root_body: RigidBody3D, model: PlayerModel) -> void:
 	_root = root_body
 	_model = model
 	_skeleton = model._skel
-	_authority = authority
 	if not _skeleton:
 		return
 	_skeleton.force_update_all_bone_transforms()
@@ -74,7 +73,6 @@ func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 		# The trunk settles; loose limbs keep flopping a little longer.
 		part.angular_damp = 1.25 if spec[0] in ["chest", "head"] else 0.7
 		part.physics_material_override = SLIDE
-		part.freeze = not authority
 		var shape := CollisionShape3D.new()
 		var capsule := CapsuleShape3D.new()
 		capsule.radius = float(spec[3])
@@ -96,31 +94,29 @@ func build(root_body: RigidBody3D, model: PlayerModel, authority: bool) -> void:
 		_bindings.append([bone, part, part.global_transform.affine_inverse() * start, parent_bone,
 			parent_pose.affine_inverse() * start.origin,
 			parent_pose.basis.get_rotation_quaternion().inverse() * start.basis.get_rotation_quaternion(), float(spec[5]), twist])
-		if authority:
-			var joint := ConeTwistJoint3D.new()
-			joint.top_level = true
-			joint.exclude_nodes_from_collision = true
-			add_child(joint)
-			joint.global_transform = Transform3D(Basis(direction, -right, basis.z), start.origin)
-			joint.node_a = joint.get_path_to(parent)
-			joint.node_b = joint.get_path_to(part)
-			joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, float(spec[5]))
-			joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, twist)
+		var joint := ConeTwistJoint3D.new()
+		joint.top_level = true
+		joint.exclude_nodes_from_collision = true
+		add_child(joint)
+		joint.global_transform = Transform3D(Basis(direction, -right, basis.z), start.origin)
+		joint.node_a = joint.get_path_to(parent)
+		joint.node_b = joint.get_path_to(part)
+		joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, float(spec[5]))
+		joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, twist)
 	if DisplayServer.get_name() == "headless":
 		_model.hide()
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if not _skeleton:
 		return
-	var to_skeleton := _skeleton.global_transform.affine_inverse()
+	# Bones follow the segments as drawn between physics ticks, so the body moves as
+	# smoothly as the segments and never lags or leads the skeleton it hangs from.
+	var to_skeleton := _skeleton.get_global_transform_interpolated().affine_inverse()
 	var world_poses: Dictionary = {}
 	for i in _bindings.size():
 		var binding: Array = _bindings[i]
 		var part: RigidBody3D = binding[1]
-		if not _authority and i > 0 and i - 1 < _targets.size() and _received.size() < 2:
-			var target: Transform3D = _targets[i - 1]
-			part.global_transform = target if part.global_position.distance_to(target.origin) > 3.0 else part.global_transform.interpolate_with(target, 1.0 - exp(-delta * 18.0))
-		var pose: Transform3D = part.global_transform * binding[2]
+		var pose: Transform3D = part.get_global_transform_interpolated() * binding[2]
 		if world_poses.has(binding[3]):
 			var parent_pose: Transform3D = world_poses[binding[3]]
 			pose.origin = parent_pose * (binding[4] as Vector3)
@@ -284,44 +280,3 @@ func turn_at_collar(pivot: Vector3, yaw: float) -> void:
 		pivot + turn * (before.origin - pivot))
 	_root.global_transform = after
 	move_with_root(before, after)
-
-func poses() -> Array:
-	var data := []
-	for i in range(1, _bindings.size()):
-		data.append(_bindings[i][1].global_transform)
-	return data
-
-## Received segment poses with the host time they were taken at, oldest first.
-var _received: Array = []
-
-func receive(data: Array, at := -1.0) -> void:
-	_targets = data
-	if at < 0.0:
-		return
-	if not _received.is_empty() and at <= float(_received[-1][0]):
-		return
-	_received.append([at, data])
-	if _received.size() > 6:
-		_received.pop_front()
-
-## Clients: place the segments at host time `at`, between two received snapshots.
-func render_at(at: float, delta: float) -> void:
-	if _authority or _received.size() < 2:
-		return
-	var earlier: Array = _received[-2]
-	var later: Array = _received[-1]
-	for index in range(_received.size() - 1, 0, -1):
-		if float(_received[index - 1][0]) <= at:
-			earlier = _received[index - 1]
-			later = _received[index]
-			break
-	var span := maxf(float(later[0]) - float(earlier[0]), 0.001)
-	var weight := clampf((at - float(earlier[0])) / span, 0.0, 1.0)
-	var a: Array = earlier[1]
-	var b: Array = later[1]
-	for i in range(1, _bindings.size()):
-		if i - 1 >= a.size() or i - 1 >= b.size():
-			break
-		var part: RigidBody3D = _bindings[i][1]
-		var target: Transform3D = (a[i - 1] as Transform3D).interpolate_with(b[i - 1], weight)
-		part.global_transform = target if part.global_position.distance_to(target.origin) > 3.0 else part.global_transform.interpolate_with(target, 1.0 - exp(-delta * 40.0))

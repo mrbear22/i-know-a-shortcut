@@ -239,7 +239,11 @@ func make_loose_part(id: String, authority: bool) -> RigidBody3D:
 	var visual := source.duplicate(0) as Node3D
 	visual.visible = true
 	visual.transform = Transform3D(Basis.IDENTITY,-(data[3] as Vector3))
-	body.add_child(visual)
+	var visual_root := Node3D.new()
+	visual_root.name = "Visual"
+	visual_root.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	body.add_child(visual_root)
+	visual_root.add_child(visual)
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = data[1]

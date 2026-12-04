@@ -24,11 +24,15 @@ var _tumble := 0.0
 var _land := 0.0
 var _prev_anim := 0
 var _lie := 0.0
-var _squash := 0.0
+var _air_fall := 0.0
 var _grip_blend := {}
 var _grip_points := {}
 var _hold_blend := {}
+var _elbow_axes: Dictionary = {}
+var _forearm_rolls: Dictionary = {}
+var _handle_palm_axes: Dictionary = {}
 var _holds := {}
+var _throw_grip: Dictionary = {}
 var _rest_finger_curl := 0.0
 var _headless: bool = false
 
@@ -77,6 +81,17 @@ func set_look(p_look: Dictionary) -> void:
 	_pack_kinds = []
 	_skel = null
 	_bones.clear()
+	_fists.clear()
+	_torso_bounds = Vector4.ZERO
+	_elbow_axes.clear()
+	_forearm_rolls.clear()
+	_handle_palm_axes.clear()
+	_grip_blend.clear()
+	_grip_points.clear()
+	_hold_blend.clear()
+	_holds.clear()
+	_throw_grip.clear()
+	_headless = false
 	for c in get_children():
 		remove_child(c)
 		c.queue_free()
@@ -109,6 +124,16 @@ var _leg_span := 0.55
 var _support_offset := 0.0
 
 const GROUNDED := [A.IDLE, A.WALK, A.RUN, A.CARRY, A.CROUCH, A.AIM, A.WAVE, A.PUNCH, A.PANIC]
+## Per-second rates of the locomotion blends: stride speed and clip weights, the limb pose
+## chasing its target, the head turn, and how fast a landing crouch springs back.
+const GAIT_BLEND_RATE := 14.0
+const POSE_BLEND_RATE := 20.0
+const LOOK_BLEND_RATE := 8.0
+const LANDING_RECOVERY := 5.5
+## Playback speed of every gait and idle cycle relative to real time.
+const ANIMATION_TEMPO := 1.12
+## Fall speed (m/s) at which a landing is absorbed fully; slower drops bend the knees less.
+const HARD_LANDING_SPEED := 7.0
 var _elbow := 0.0
 var _knee_l := 0.0
 var _knee_r := 0.0
@@ -285,7 +310,7 @@ func _fit_backpack() -> void:
 	_backpack.add_child(_pack_items)
 	_pack_items.transform = to_bone * Transform3D(Basis.IDENTITY, _pack_center)
 	marker.hide()
-	_backpack.visible = look["shirt"] != "field_safari"
+	_backpack.visible = _wears_backpack()
 
 ## The pack prop is plain grey canvas; field packs are olive drab with leather trim.
 static func _tint_pack(pack: Node3D) -> void:
@@ -353,6 +378,14 @@ func _mesh(name: String) -> MeshInstance3D:
 	var n := _glb.find_child(name, true, false)
 	return n as MeshInstance3D
 
+func supports_wardrobe_item(item: Dictionary) -> bool:
+	var mesh_name := str(item.get("mesh", ""))
+	return mesh_name.is_empty() or (_glb != null and _mesh(mesh_name) != null)
+
+func _wears_backpack() -> bool:
+	var shirt: Dictionary = CosmeticDB.get_def("shirt", look["shirt"])
+	return look["shirt"] != "field_safari" and (str(shirt.get("mesh", "")).is_empty() or not supports_wardrobe_item(shirt))
+
 func _show(name: String, on: bool, tint := Color(0, 0, 0, 0), surface := 0) -> void:
 	var m := _mesh(name)
 	if m == null:
@@ -384,29 +417,42 @@ func _apply_wardrobe() -> void:
 	_show("Hat_goggles", hat["style"] == "pith_goggles")
 	_show("Hat_goggles_bridge", hat["style"] == "pith_goggles")
 	var style: String = look["shirt"]
+	if not supports_wardrobe_item(shirt):
+		style = CosmeticDB.DEFAULT_LOOK["shirt"]
+		shirt = CosmeticDB.get_def("shirt", style)
+	var custom_shirt := str(shirt.get("mesh", ""))
+	var standard_shirt: bool = custom_shirt.is_empty()
 	var jacket := style in ["raincoat", "hoodie"]
-	_show("Bandana", true, band["color"])
-	_show("Bandana_knot", true, band["color"])
-	_show("Bandana_tails", true, band["color"])
+	var wearing_bandana: bool = look["bandana"] != "none"
+	_show("Bandana", wearing_bandana, band["color"])
+	_show("Bandana_knot", wearing_bandana, band["color"])
+	_show("Bandana_tails", wearing_bandana, band["color"])
 	_show("Bandana_pattern", look["bandana"] == "blue", band["dots"])
 	_show("Bandana_flowers", look["bandana"] == "red", band["dots"])
 	_show("Bandana_leaves", look["bandana"] == "green", band["dots"])
 	_show("Bandana_checks", look["bandana"] == "orange")
 	_show("Bandana_skull", look["bandana"] == "skull")
-	_show("Shirt", not jacket, shirt["color"])
+	for id: String in CosmeticDB.ids("shirt"):
+		var variant_mesh := str(CosmeticDB.get_def("shirt", id).get("mesh", ""))
+		if not variant_mesh.is_empty():
+			_show(variant_mesh, custom_shirt == variant_mesh)
+	_show("Shirt", standard_shirt and not jacket, shirt["color"])
 	_show("Shirt_long", jacket, shirt["color"])
-	_show("Shirt_collar", not jacket and style != "yellow", shirt["color"].darkened(0.10))
-	_show("Shirt_cuffs", not jacket, shirt["color"].darkened(0.10))
-	_show("Shirt_placket", not jacket and style not in ["yellow", "field_safari"], shirt["trim"])
+	_show("Shirt_collar", standard_shirt and not jacket and style != "yellow", shirt["color"].darkened(0.10))
+	_show("Shirt_cuffs", standard_shirt and not jacket, shirt["color"].darkened(0.10))
+	_show("Shirt_placket", standard_shirt and not jacket and style not in ["yellow", "field_safari"], shirt["trim"])
 	_show("Field_shirt_panel", style == "field_safari", shirt["trim"])
-	_show("Backpack", _backpack == null and style != "field_safari")
+	_show("Backpack", _backpack == null and _wears_backpack())
 	if _backpack:
-		_backpack.visible = style != "field_safari"
-	_show("Pack_straps", not shirt["vest"] and style != "field_safari")
+		_backpack.visible = _wears_backpack()
+	_show("Pack_straps", standard_shirt and not shirt["vest"] and style != "field_safari")
 	_show("Pack_straps_vest", shirt["vest"])
 	_show("Jacket_cuffs", jacket, shirt["trim"])
 	_show("Explorer_under_uniform", false)
-	_show("Explorer_under_footwear", false)
+	var bare_feet: bool = pants.get("footwear", "field") == "none"
+	_show("Explorer_under_footwear", bare_feet)
+	_show("Fitted_legs", pants["shorts"])
+	_show("Fitted_feet", bare_feet)
 	_show("Explorer_under_long_sleeves", not jacket)
 	_show("Hip_pouches", style in ["khaki", "vest", "field_safari"])
 	_show("Jacket_hood", jacket, shirt["color"])
@@ -419,13 +465,14 @@ func _apply_wardrobe() -> void:
 	_show("Vest_binding_L", shirt["vest"])
 	_show("Vest_binding_R", shirt["vest"])
 	_show("Shorts", pants["shorts"], pants["color"])
+	_show("Fitted_shorts", pants["shorts"], pants["color"])
 	_show("Pants", not pants["shorts"], pants["color"])
 	_show("Trouser_turnups", look["pants"] == "dark", pants["color"].lightened(0.075))
 	_show("Pants_cargo_pockets", look["pants"] == "khaki_cargo", pants["color"])
 	for footwear in ["field", "hiker", "sneaker"]:
 		_show("Footwear_" + footwear, pants.get("footwear", "field") == footwear, pants["boots"])
-	_show("Belt", true)
-	_show("Belt_buckle", true)
+	_show("Belt", standard_shirt)
+	_show("Belt_buckle", standard_shirt)
 	_show("Glasses_round", gl["style"] == "round", gl.get("color", Color.BLACK))
 	_show("Glasses_round_bridge", gl["style"] == "round")
 	_show("Glasses_sun", gl["style"] == "sun")
@@ -827,19 +874,21 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_
 	for e in eyes:
 		e.scale.y = lerpf(e.scale.y, blink_s, 0.6)
 	if _prev_anim == A.AIR and anim != A.AIR:
-		_land = 1.0
+		_land = clampf(-_air_fall / HARD_LANDING_SPEED, 0.35, 1.0)
+	_air_fall = minf(_air_fall, vertical_speed) if anim == A.AIR else 0.0
 	_prev_anim = anim
-	_land = maxf(0.0, _land - dt * 4.0)
-	var blend := 1.0 - exp(-dt * 9.0)
+	_land = maxf(0.0, _land - dt * LANDING_RECOVERY)
+	var tempo := dt * ANIMATION_TEMPO
+	var blend := 1.0 - exp(-dt * GAIT_BLEND_RATE)
 	_stride_speed = lerpf(_stride_speed, a1, blend)
 	_sprint_weight = lerpf(_sprint_weight, 1.0 if sprint and anim == A.RUN else 0.0, blend)
-	_look_yaw = lerpf(_look_yaw, clampf(look_yaw, -0.20, 0.20), 1.0 - exp(-dt * 5.0))
+	_look_yaw = lerpf(_look_yaw, clampf(look_yaw, -0.20, 0.20), 1.0 - exp(-dt * LOOK_BLEND_RATE))
 	_walk_weight = lerpf(_walk_weight, smoothstep(0.12, 1.4, _stride_speed) if anim in [A.WALK, A.CARRY] else 0.0, blend)
 	_idle_weight = lerpf(_idle_weight, 0.48 if anim == A.IDLE else 0.0, blend)
-	_idle_cycle = fposmod(_idle_cycle + dt * 0.21, 2.0)
+	_idle_cycle = fposmod(_idle_cycle + tempo * 0.21, 2.0)
 	if _walk_weight > 0.005:
 		var stride := clampf(_leg_span * 2.95, 0.72, 1.8)
-		_walk_cycle = fposmod(_walk_cycle + dt * clampf(_stride_speed / stride, 0.25, 2.1), 1.0)
+		_walk_cycle = fposmod(_walk_cycle + tempo * clampf(_stride_speed / stride, 0.25, 2.1), 1.0)
 	var sp := a1
 	var swing := 0.0
 	var bob := 0.0
@@ -858,7 +907,7 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_
 	match anim:
 		A.WALK, A.RUN, A.CARRY:
 			var run := anim == A.RUN
-			_phase = _phase + dt * (7.0 + sp * 1.7) if run else _walk_cycle * TAU
+			_phase = _phase + tempo * (7.0 + sp * 1.7) if run else _walk_cycle * TAU
 			swing = sin(_phase) if run else _walk_arm_swing() * smoothstep(0.12, 1.4, _stride_speed)
 			bob = absf(sin(_phase)) * (0.08 if run else 0.045)
 			lean = lerpf(0.18, 0.40, _sprint_weight) if run else 0.055
@@ -872,13 +921,13 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_
 			knee_l = (0.3 if run else 0.12) + maxf(0.0, -cos(_phase)) * (1.4 if run else 0.8)
 			knee_r = (0.3 if run else 0.12) + maxf(0.0, cos(_phase)) * (1.4 if run else 0.8)
 		A.IDLE:
-			_phase += dt * 2.0
+			_phase += tempo * 2.0
 			bob = sin(_phase) * 0.01
 			arm_l_r = Vector3(0, 0, -0.16 + sin(_phase) * 0.03)
 			arm_r_r = Vector3(0, 0, 0.16 - sin(_phase) * 0.03)
 		A.CROUCH:
 			var pace := smoothstep(0.10, 1.45, _stride_speed)
-			_phase = fposmod(_phase + dt * 6.4 * pace, TAU)
+			_phase = fposmod(_phase + tempo * 6.4 * pace, TAU)
 			var swing_step := sin(_phase) * pace
 			var flight := cos(_phase)
 			hip_y = HIP_Y - 0.16
@@ -899,16 +948,22 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_
 			arm_l_r = Vector3(-0.31 - swing_step * 0.48, 0.0, -0.13 - 0.09 * maxf(0.0, -swing_step))
 			arm_r_r = Vector3(-0.31 + swing_step * 0.48, 0.0, 0.13 + 0.09 * maxf(0.0, swing_step))
 		A.AIR:
-			var rising := smoothstep(-1.6, 4.8, vertical_speed)
-			var dropping := smoothstep(0.5, 5.0, -vertical_speed)
-			leg_l_r = lerpf(0.18, 0.40, rising)
-			leg_r_r = lerpf(-0.28, -0.68, rising)
-			knee_l = lerpf(0.35, 0.93, rising)
-			knee_r = lerpf(0.39, 1.13, rising)
-			lean = lerpf(-0.12, 0.26, rising)
-			elbow = lerpf(0.44, 0.86, rising)
-			arm_l_r = Vector3(-0.90 * rising, 0, -0.38 - 0.66 * dropping)
-			arm_r_r = Vector3(-0.60 * rising, 0, 0.38 + 0.66 * dropping)
+			# Three body poses follow the arc: the push-off just after leaving the ground
+			# (legs trailing and straight, arms swung up), the tuck around the peak (knees
+			# drawn up), and the reach for the ground on the way down (legs extended,
+			# arms out for balance). Bones only turn; the body is never scaled.
+			var push := smoothstep(2.0, 5.5, vertical_speed)
+			var reach := smoothstep(0.5, 5.5, -vertical_speed)
+			var tuck := maxf(0.0, 1.0 - push - reach)
+			leg_l_r = 0.30 * push - 0.55 * tuck - 0.32 * reach
+			leg_r_r = 0.08 * push - 0.30 * tuck - 0.12 * reach
+			knee_l = 0.18 * push + 1.12 * tuck + 0.38 * reach
+			knee_r = 0.42 * push + 0.88 * tuck + 0.28 * reach
+			lean = 0.20 * push + 0.24 * tuck - 0.06 * reach
+			elbow = 0.55 * push + 0.80 * tuck + 0.35 * reach
+			head_pitch = -0.10 * push + 0.12 * reach
+			arm_l_r = Vector3(-1.15 * push - 0.55 * tuck - 0.25 * reach, 0, -0.22 * push - 0.42 * tuck - 0.95 * reach)
+			arm_r_r = Vector3(-0.95 * push - 0.45 * tuck - 0.20 * reach, 0, 0.22 * push + 0.42 * tuck + 0.95 * reach)
 		A.SWIM:
 			_phase += dt * 5.0
 			lean = 0.9
@@ -972,19 +1027,23 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_
 	leg_l_r = -leg_l_r
 	leg_r_r = -leg_r_r
 	head_pitch = -head_pitch
-	var k := 1.0 - exp(-dt * 14.0)
+	var k := 1.0 - exp(-dt * POSE_BLEND_RATE)
 	_grounded = anim in GROUNDED and _lie < 0.05
-	if _grounded:   # landing is absorbed by the knees
-		leg_l_r += _land * 0.5
-		leg_r_r += _land * 0.5
-		knee_l += _land * 0.9
-		knee_r += _land * 0.9
+	if _grounded:   # a landing is absorbed by the knees and hips, the spine leaning over them
+		var absorb := smoothstep(0.0, 1.0, _land)
+		leg_l_r += absorb * 0.55
+		leg_r_r += absorb * 0.55
+		knee_l += absorb * 1.0
+		knee_r += absorb * 1.0
+		lean += absorb * 0.30
+		arm_l_r += Vector3(absorb * 0.35, 0.0, -absorb * 0.18)
+		arm_r_r += Vector3(absorb * 0.35, 0.0, absorb * 0.18)
 	_hop = lerpf(_hop, bob * 0.5 if anim in [A.RUN, A.PANIC] else 0.0, k)
 	_elbow = lerpf(_elbow, elbow, k)
 	_knee_l = lerpf(_knee_l, knee_l, k)
 	_knee_r = lerpf(_knee_r, knee_r, k)
 	_lie = lerpf(_lie, lie_target, 1.0 - exp(-dt * 6.0))
-	hips.position.y = lerpf(hips.position.y, hip_y + bob - _land * 0.1 - _lie * 0.25, k)
+	hips.position.y = lerpf(hips.position.y, hip_y + bob - smoothstep(0.0, 1.0, _land) * 0.14 - _lie * 0.25, k)
 	torso.rotation.x = lerpf(torso.rotation.x, -lean, k)
 	torso.rotation.z = lerpf(torso.rotation.z, waddle, k)
 	if anim == A.KNOCKED:
@@ -996,9 +1055,6 @@ func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_
 		rotation.z = lerpf(rotation.z, 0.0, k)
 		_tumble = 0.0
 	position.y = _lie * 0.25
-	# squash & stretch on landing / bounce on steps
-	_squash = lerpf(_squash, _land * 0.18 - bob * 0.6, k)
-	scale = Vector3(1.0 + _squash, 1.0 - _squash, 1.0 + _squash)
 	head.rotation.x = lerpf(head.rotation.x, head_pitch, k)
 	head.rotation.z = lerpf(head.rotation.z, -waddle * 0.6, k)
 	head.rotation.y = _look_yaw
@@ -1058,10 +1114,11 @@ func pose_tool_swing(blade: Vector3, delta: float, body_weight: float = 1.0) -> 
 	var traverse := clampf(blade.x, -1.0, 1.0)
 	var coil := _tool_load * (1.0 - _tool_follow)
 	var finish := _tool_follow
-	var twist := traverse * 0.25 - coil * 0.59 + finish * 0.51
+	var twist: float = (-traverse * 0.56 - coil * 0.24 + finish * 0.14) * body_weight
 	head.rotation.y -= twist * 0.46
-	pose_rescue_stance(Vector3(coil * 0.46 - finish * 0.67, twist,
-		-coil * 0.23 + finish * 0.19) * body_weight, (coil * 0.33 + finish * 0.73) * body_weight, (-0.78 * coil + 0.89 * finish) * body_weight)
+	pose_rescue_stance(Vector3((coil * 0.46 - finish * 0.67) * body_weight, twist * 0.4,
+		(-coil * 0.23 + finish * 0.19) * body_weight), (coil * 0.33 + finish * 0.73) * body_weight, (-0.78 * coil + 0.89 * finish) * body_weight)
+	twist_upper_body(twist * 0.72)
 	head.rotation.y += twist * 0.46
 
 ## Partner throw and pull curves of the rig, authored in Blender (see the rig's partner_motion).
@@ -1349,15 +1406,68 @@ func pose_carried_grip(contacts: Dictionary, delta: float) -> void:
 			_grip_blend.erase(side)
 	pose_grip(contacts, delta)
 
+
+func pose_item_grip(contacts: Dictionary, delta: float, avoid_torso: bool, steady_elbows: bool) -> void:
+	for side: int in contacts:
+		var uses_handle: bool = contacts[side] is HandHold
+		_grip_blend[side] = 0.0 if uses_handle else 1.0
+		_hold_blend[side] = 1.0 if uses_handle else 0.0
+	pose_grip(contacts, delta, avoid_torso, steady_elbows)
+
+func remember_throw_grip(contacts: Dictionary) -> void:
+	_throw_grip.clear()
+	if not _skel:
+		return
+	_skel.force_update_all_bone_transforms()
+	var to_model: Transform3D = global_transform.affine_inverse() * _skel.global_transform
+	for side: int in contacts:
+		var suffix: String = _right if side > 0 else _left
+		var wrist: int = rig_bone("hand." + suffix)
+		var elbow: int = rig_bone("forearm." + suffix)
+		if mini(wrist, elbow) >= 0:
+			_throw_grip[side] = [to_model * _skel.get_bone_global_pose(wrist), to_model * _skel.get_bone_global_pose(elbow).origin]
+
+func clear_throw_grip() -> void:
+	_throw_grip.clear()
+
+## Open the hands from their actual release pose, then let the arms follow through.
+func pose_prop_release(elapsed: float, duration: float) -> void:
+	if not _skel:
+		return
+	var weight: float = 1.0 - smoothstep(0.08, duration, elapsed)
+	var reach: float = smoothstep(0.0, 0.09, elapsed) * weight
+	_hold_blend.clear()
+	_grip_blend.clear()
+	_holds.clear()
+	_grip_points.clear()
+	var into_skeleton: Transform3D = _skel.global_transform.affine_inverse() * global_transform
+	for side: int in _throw_grip:
+		var suffix: String = _right if side > 0 else _left
+		var arm: int = rig_bone("upper_arm." + suffix)
+		if arm < 0:
+			continue
+		var wrist: Transform3D = _throw_grip[side][0]
+		wrist.origin += Vector3(side * 0.04, -0.14, -0.16) * reach
+		var shoulder: Vector3 = _skel.get_bone_global_pose(arm).origin
+		var direction: Vector3 = (into_skeleton * wrist.origin - shoulder).normalized()
+		var elbow: Vector3 = into_skeleton * (_throw_grip[side][1] as Vector3)
+		var axis: Vector3 = (elbow - shoulder).slide(direction).normalized() if not direction.is_zero_approx() else Vector3.ZERO
+		_reach_wrist(suffix, side, global_transform * wrist, weight, 0.0, axis)
+		_pose_digits(suffix, lerpf(_rest_finger_curl, 0.0, weight * smoothstep(0.0, 0.08, elapsed)))
+
 ## Apply grip targets after the normal locomotion pose. The solve preserves bone lengths.
 ## A side may carry a surface contact (an Array) or a HandHold around part of an item.
-func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true) -> void:
+func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true, steady_elbows: bool = false, shaft_grip: bool = true) -> void:
 	if not _skel:
 		return
 	var closed: Array = []
 	for side in [1, -1]:
 		var suffix: String = _right if side > 0 else _left
 		var entry: Variant = contacts.get(side)
+		if not steady_elbows or not entry is HandHold:
+			_elbow_axes.erase(side)
+			_forearm_rolls.erase(side)
+			_handle_palm_axes.erase(side)
 		var contact: Array = entry if entry is Array else []
 		var previous: Array = _grip_points.get(side, [])
 		if not contact.is_empty():
@@ -1378,43 +1488,59 @@ func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true) -> 
 		var hold_weight: float = move_toward(float(_hold_blend.get(side, 0.0)), 1.0 if hold else 0.0, delta * 9.0)
 		_hold_blend[side] = hold_weight
 		if hold_weight > 0.0 and _holds.has(side):
-			closed.append_array(_pose_hold(suffix, side, _holds[side], hold_weight, closed))
+			closed.append_array(_pose_hold(suffix, side, _holds[side], hold_weight, closed, delta if steady_elbows else 0.0, shaft_grip))
 		elif hold_weight <= 0.0:
 			_holds.erase(side)
 
 ## The shift that brings a held item within reach of both hands. With `toward_face` set the
 ## item is never pulled that way (a gun stock or binoculars into the face): it drops lower.
-func fit_grip(contacts: Dictionary, toward_face := Vector3.ZERO) -> Vector3:
+func fit_grip(contacts: Dictionary, toward_face := Vector3.ZERO, front_margin: float = -1.0, wrist_above_shoulder: float = INF) -> Vector3:
 	if not _skel:
 		return Vector3.ZERO
 	_skel.force_update_all_bone_transforms()
-	var correction := Vector3.ZERO
-	for pass_index: int in (2 if toward_face.is_zero_approx() else 8):
-		for side: int in contacts:
-			var suffix: String = _right if side > 0 else _left
-			var upper: int = rig_bone("upper_arm." + suffix)
-			var lower: int = rig_bone("forearm." + suffix)
-			var hand: int = rig_bone("hand." + suffix)
-			if mini(upper, mini(lower, hand)) < 0:
-				continue
-			var wrist: Transform3D = _skel.get_bone_global_pose(hand)
-			var shoulder: Vector3 = _skel.to_global(_skel.get_bone_global_pose(upper).origin)
-			var elbow: Vector3 = _skel.to_global(_skel.get_bone_global_pose(lower).origin)
-			var wrist_at: Vector3 = _skel.to_global(wrist.origin)
-			var entry: Variant = contacts[side]
-			var target: Vector3
-			if entry is HandHold:
-				# A hand that may slide only needs to reach the near end of its range.
-				target = _hold_wrist(suffix, (entry as HandHold).slid(1.0), []).origin
-			else:
-				target = _skel.to_global(_wrist_goal(suffix, entry, wrist)[0])
-			target += correction
-			var budget: float = (shoulder.distance_to(elbow) + elbow.distance_to(wrist_at)) * 0.96
-			var span: Vector3 = target - shoulder
+	var keep_in_front: bool = front_margin >= 0.0
+	var forward: Vector3 = -global_basis.z.normalized() if keep_in_front else Vector3.ZERO
+	var chest: float = global_position.dot(forward) + torso_bounds().y + front_margin
+	var reach_limits: Array = []
+	var min_forward: float = -INF
+	var max_up: float = INF
+	for side: int in contacts:
+		var suffix: String = _right if side > 0 else _left
+		var upper: int = rig_bone("upper_arm." + suffix)
+		var lower: int = rig_bone("forearm." + suffix)
+		var hand: int = rig_bone("hand." + suffix)
+		if mini(upper, mini(lower, hand)) < 0:
+			continue
+		var wrist: Transform3D = _skel.get_bone_global_pose(hand)
+		var shoulder: Vector3 = _skel.to_global(_skel.get_bone_global_pose(upper).origin)
+		var elbow: Vector3 = _skel.to_global(_skel.get_bone_global_pose(lower).origin)
+		var wrist_at: Vector3 = _skel.to_global(wrist.origin)
+		var entry: Variant = contacts[side]
+		var target: Vector3
+		if entry is HandHold:
+			# The near end must be reachable. Keep the entire sliding grip outside the chest.
+			target = _hold_wrist(suffix, (entry as HandHold).slid(1.0), []).origin
+			if keep_in_front:
+				min_forward = maxf(min_forward, chest - _hold_wrist(suffix, entry, []).origin.dot(forward))
+		else:
+			target = _skel.to_global(_wrist_goal(suffix, entry, wrist)[0])
+		if keep_in_front:
+			min_forward = maxf(min_forward, chest - target.dot(forward))
+		max_up = minf(max_up, maxf(-0.24, shoulder.y + wrist_above_shoulder - target.y))
+		reach_limits.append([target - shoulder, (shoulder.distance_to(elbow) + elbow.distance_to(wrist_at)) * 0.96])
+	# Give the wrists extra space when both arms can reach without stretching.
+	var correction: Vector3 = forward * clampf(min_forward + 0.07, 0.0, 0.07)
+	for pass_index: int in (2 if forward.is_zero_approx() and toward_face.is_zero_approx() else 8):
+		for reach: Array in reach_limits:
+			var span: Vector3 = reach[0] + correction
+			var budget: float = reach[1]
 			var step: Vector3 = span.limit_length(budget) - span
 			if step.dot(toward_face) > 0.0:
 				step = (step - toward_face * step.dot(toward_face)).normalized() * step.length()
 			correction += step
+		if keep_in_front:
+			correction += forward * maxf(0.0, min_forward - correction.dot(forward))
+		correction.y = minf(correction.y, max_up)
 	return correction
 
 func _wrist_goal(suffix: String, contact: Array, wrist: Transform3D) -> Array:
@@ -1680,13 +1806,75 @@ static func _fist_palm(fist: Dictionary, hold: HandHold) -> Vector3:
 ## Hold one hand on an item: slide it where the arm reaches, lay the fist on the hold, then
 ## close every finger joint on the item. Returns the finger capsules [from, to, radius] in
 ## world space, which a second hand closes over instead of passing through.
-func _pose_hold(suffix: String, side: int, hold: HandHold, weight: float, obstacles: Array) -> Array:
+func _pose_hold(suffix: String, side: int, hold: HandHold, weight: float, obstacles: Array, elbow_delta: float, shaft_grip: bool) -> Array:
 	if _fist(suffix).is_empty() or mini(rig_bone("upper_arm." + suffix), rig_bone("forearm." + suffix)) < 0:
 		return []
 	_skel.force_update_all_bone_transforms()
 	var reached: HandHold = _reachable_hold(suffix, hold, obstacles)
-	_reach_wrist(suffix, side, _hold_wrist(suffix, reached, obstacles), weight)
+	var elbow_axis := Vector3.ZERO
+	if elbow_delta > 0.0 and shaft_grip:
+		var choice: Array = _shaft_hand_pose(suffix, side, reached, obstacles, elbow_delta)
+		reached = choice[0]
+		elbow_axis = choice[1]
+	_reach_wrist(suffix, side, _hold_wrist(suffix, reached, obstacles), weight, elbow_delta, elbow_axis)
 	return _close_hand(suffix, reached, weight, obstacles)
+
+## Choose both the palm's place around a shaft and the elbow that supports it.
+func _shaft_hand_pose(suffix: String, side: int, hold: HandHold, obstacles: Array, delta: float) -> Array:
+	var shoulder: Vector3 = _skel.get_bone_global_pose(rig_bone("upper_arm." + suffix)).origin
+	var elbow: Vector3 = _skel.get_bone_global_pose(rig_bone("forearm." + suffix)).origin
+	var hand: Vector3 = _skel.get_bone_global_pose(rig_bone("hand." + suffix)).origin
+	var upper: float = shoulder.distance_to(elbow)
+	var lower: float = elbow.distance_to(hand)
+	if minf(upper, lower) < 0.003:
+		return [hold, Vector3.ZERO]
+	var to_skeleton: Transform3D = _skel.global_transform.affine_inverse()
+	var to_model: Transform3D = global_transform.affine_inverse() * _skel.global_transform
+	var elbow_pole: Vector3 = to_skeleton.basis * (global_basis * Vector3(side * 0.72, -1.0, 0.12))
+	var into_handle: Basis = hold.space.basis.inverse() * global_basis
+	var previous: Vector3 = (into_handle * (_handle_palm_axes.get(side, Vector3.ZERO) as Vector3)).slide(hold.thumb).normalized()
+	var last_elbow: Vector3 = _elbow_axes.get(side, Vector3.ZERO)
+	var candidate: HandHold = hold.slid(0.0)
+	var best_back: Vector3 = hold.back
+	var best_axis := Vector3.ZERO
+	var best_score: float = -INF
+	var continuing: bool = not previous.is_zero_approx()
+	var palm_step: float = delta * 16.0
+	var samples: Array[float] = [0.0, PI / 6.0, -PI / 6.0, PI / 3.0, -PI / 3.0, PI / 2.0, -PI / 2.0, 2.0 * PI / 3.0, -2.0 * PI / 3.0, 5.0 * PI / 6.0, -5.0 * PI / 6.0, PI]
+	if continuing:
+		samples.append_array([-palm_step, -palm_step * 0.5, palm_step * 0.5, palm_step])
+	for sample: float in samples:
+		candidate.back = (previous if continuing else hold.back).rotated(hold.thumb, sample)
+		var wrist: Transform3D = to_skeleton * _hold_wrist(suffix, candidate, obstacles)
+		var reach: Array = _arm_circle(shoulder, wrist.origin, upper, lower)
+		if reach.is_empty():
+			continue
+		var direction: Vector3 = reach[0]
+		var end: Vector3 = reach[1]
+		var center: Vector3 = reach[2]
+		var radius: float = reach[3]
+		var hand_axis: Vector3 = wrist.basis.y.normalized()
+		var axis: Vector3 = elbow_pole.slide(direction).normalized()
+		var old: Vector3 = last_elbow.slide(direction).normalized()
+		if axis.is_zero_approx():
+			axis = old
+		axis = _clear_elbow_axis(center, direction, axis, radius, end, shoulder, true)
+		var joint: Vector3 = center + axis * radius
+		var alignment: float = (end - joint).normalized().dot(hand_axis)
+		var score: float = alignment - 2.0 * maxf(0.0, 0.38 - alignment) - 5.0 * end.distance_to(wrist.origin)
+		score += 0.72 * axis.dot(old) + 0.90 * candidate.back.dot(previous)
+		var elbow_height: float = (to_model * joint).y
+		var ceiling: float = minf((to_model * shoulder).y - 0.025, (to_model * end).y + 0.07)
+		score -= 24.0 * maxf(0.0, elbow_height - ceiling)
+		var clearance: float = _torso_segment_clearance(to_model * joint, to_model * end)
+		score -= 5.0 * maxf(0.0, 1.0 - clearance)
+		if score > best_score:
+			best_score = score
+			best_back = candidate.back
+			best_axis = axis
+	candidate.back = best_back
+	_handle_palm_axes[side] = into_handle.inverse() * best_back
+	return [candidate, best_axis]
 
 ## Where the wrist goes for a hold, in world space: the fist frame laid on the hold's frame,
 ## the palm on the first surface met coming in from the back of the hand.
@@ -1750,7 +1938,7 @@ func _reachable_hold(suffix: String, hold: HandHold, obstacles: Array) -> HandHo
 ## Bring the wrist to `wrist` (world). The elbow goes where the forearm runs on into the hand,
 ## so the wrist stays nearly straight, leaning down and out like a resting arm; the forearm
 ## then rolls with the hand, as a real forearm does, and the wrist only bends.
-func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float) -> void:
+func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float, elbow_delta: float, planned_elbow: Vector3) -> void:
 	var upper: int = rig_bone("upper_arm." + suffix)
 	var lower: int = rig_bone("forearm." + suffix)
 	var hand: int = rig_bone("hand." + suffix)
@@ -1765,32 +1953,146 @@ func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float) 
 		return
 	var goal: Vector3 = to_skeleton * wrist.origin
 	var hand_basis: Basis = turn * wrist.basis
-	var toward: Vector3 = goal - shoulder.origin
-	var direction: Vector3 = toward.normalized()
-	if direction.is_zero_approx():
+	var reach: Array = _arm_circle(shoulder.origin, goal, upper_length, lower_length)
+	if reach.is_empty():
 		return
-	var distance: float = clampf(toward.length(), absf(upper_length - lower_length) + 0.002, upper_length + lower_length - 0.002)
-	var end: Vector3 = shoulder.origin + direction * distance
+	var direction: Vector3 = reach[0]
+	var end: Vector3 = reach[1]
+	var elbow_center: Vector3 = reach[2]
+	var bend_radius: float = reach[3]
 	var resting: Vector3 = (turn * (global_basis * Vector3(side * 0.56, -1.0, 0.18))).normalized()
 	var in_line: Vector3 = (end - hand_basis.y * lower_length - shoulder.origin).normalized()
 	var across: Vector3 = resting * 0.45 + in_line * 0.55
 	var axis: Vector3 = (across - direction * across.dot(direction)).normalized()
+	var resting_axis: Vector3 = resting.slide(direction).normalized()
+	var steady_elbows: bool = elbow_delta > 0.0
 	if axis.is_zero_approx():
-		axis = (resting - direction * resting.dot(direction)).normalized()
-	var projection: float = (upper_length * upper_length + distance * distance - lower_length * lower_length) / (2.0 * distance)
-	var joint: Vector3 = shoulder.origin + direction * projection + axis * sqrt(maxf(0.0, upper_length * upper_length - projection * projection))
-	_aim_bone(upper, shoulder.basis, elbow.origin - shoulder.origin, joint - shoulder.origin, weight)
+		axis = resting_axis
+	elif steady_elbows and not resting_axis.is_zero_approx():
+		var bend_turn: float = resting_axis.signed_angle_to(axis, direction)
+		axis = resting_axis.rotated(direction, _limited_arm_roll(bend_turn, deg_to_rad(36.0)))
+	if not planned_elbow.is_zero_approx():
+		axis = planned_elbow
+	elif steady_elbows:
+		var last_axis: Vector3 = _elbow_axes.get(side, axis)
+		last_axis = last_axis.slide(direction).normalized()
+		if not last_axis.is_zero_approx() and not axis.is_zero_approx():
+			var change: float = last_axis.signed_angle_to(axis, direction)
+			var max_step: float = elbow_delta * TAU
+			axis = last_axis.rotated(direction, clampf(change, -max_step, max_step))
+	if steady_elbows:
+		axis = _clear_elbow_axis(elbow_center, direction, axis, bend_radius, end, shoulder.origin, not planned_elbow.is_zero_approx())
+		_elbow_axes[side] = axis
+	var joint: Vector3 = elbow_center + axis * bend_radius
+	var upper_from: Vector3 = (elbow.origin - shoulder.origin).normalized()
+	var upper_to: Vector3 = (joint - shoulder.origin).normalized()
+	_aim_bone(upper, shoulder.basis, upper_from, upper_to, weight)
 	_skel.force_update_all_bone_transforms()
 	var posed_lower: Transform3D = _skel.get_bone_global_pose(lower)
+	var rest: Quaternion = _skel.get_bone_rest(hand).basis.get_rotation_quaternion()
 	_aim_bone(lower, posed_lower.basis, _skel.get_bone_global_pose(hand).origin - posed_lower.origin, end - posed_lower.origin, weight)
 	_skel.force_update_all_bone_transforms()
 	var forearm: Basis = _skel.get_bone_global_pose(lower).basis.orthonormalized()
-	var rest: Quaternion = _skel.get_bone_rest(hand).basis.get_rotation_quaternion()
 	var relative: Quaternion = (rest.inverse() * (forearm.inverse() * hand_basis).get_rotation_quaternion()).normalized()
 	var twist: float = wrapf(2.0 * atan2(relative.y, relative.w), -PI, PI)
-	_set_bone_basis(lower, forearm * Basis(Vector3.UP, clampf(twist, -2.4, 2.4)), weight)
+	var forearm_roll: float = _limited_arm_roll(twist, deg_to_rad(45.0)) if steady_elbows else clampf(twist, -2.4, 2.4)
+	var roll_axis: Vector3 = Vector3.UP
+	if steady_elbows:
+		var previous_roll: float = _forearm_rolls.get(side, forearm_roll)
+		forearm_roll = move_toward(previous_roll, forearm_roll, elbow_delta * TAU)
+		_forearm_rolls[side] = forearm_roll
+		# Roll about the actual forearm, so smoothing the twist never moves the wrist.
+		var arm_span: Vector3 = _skel.get_bone_global_pose(hand).origin - _skel.get_bone_global_pose(lower).origin
+		roll_axis = (forearm.inverse() * arm_span).normalized()
+	_set_bone_basis(lower, forearm * Basis(roll_axis, forearm_roll), weight)
 	_skel.force_update_all_bone_transforms()
 	_set_bone_basis(hand, hand_basis, weight)
+
+static func _arm_circle(shoulder: Vector3, wrist: Vector3, upper: float, lower: float) -> Array:
+	var toward: Vector3 = wrist - shoulder
+	if toward.is_zero_approx():
+		return []
+	var direction: Vector3 = toward.normalized()
+	var distance: float = clampf(toward.length(), absf(upper - lower) + 0.002, upper + lower - 0.002)
+	var projection: float = (upper * upper + distance * distance - lower * lower) / (2.0 * distance)
+	var radius: float = sqrt(maxf(0.0, upper * upper - projection * projection))
+	return [direction, shoulder + direction * distance, shoulder + direction * projection, radius]
+
+static func _limited_arm_roll(angle: float, limit: float) -> float:
+	# Both sides of the signed angle wrap converge to the same pose at 180 degrees.
+	return clampf(angle, -limit, limit) * (1.0 - smoothstep(deg_to_rad(120.0), PI, absf(angle)))
+
+## Search the circle of valid elbow positions so the wrist stays put and both bones keep
+## their length. Start from the previous bend to stay on the same side of the body.
+func _clear_elbow_axis(center: Vector3, direction: Vector3, axis: Vector3, radius: float, wrist: Vector3, shoulder: Vector3, elbows_low: bool) -> Vector3:
+	var model_space: Transform3D = global_transform.affine_inverse() * _skel.global_transform
+	var wrist_at: Vector3 = model_space * wrist
+	var shoulder_at: Vector3 = model_space * shoulder
+	var ceiling: float = minf(shoulder_at.y - 0.025, wrist_at.y + 0.07) if elbows_low else INF
+	var start: Vector3 = model_space * (center + axis * radius)
+	if radius < 0.001 or axis.is_zero_approx():
+		return axis
+	var start_clearance: float = _arm_torso_clearance(shoulder_at, start, wrist_at)
+	if start_clearance >= 1.0 and start.y <= ceiling:
+		return axis
+	var fallback: Vector3 = axis
+	var fallback_cost: float = _elbow_fallback_cost(start, wrist_at, ceiling, start_clearance)
+	var step: float = PI / 12.0
+	for index: int in range(1, 13):
+		for turn_sign: float in [1.0, -1.0]:
+			var far_angle: float = index * step
+			var candidate: Vector3 = axis.rotated(direction, far_angle * turn_sign)
+			var point: Vector3 = model_space * (center + candidate * radius)
+			var clearance: float = _arm_torso_clearance(shoulder_at, point, wrist_at)
+			var cost: float = _elbow_fallback_cost(point, wrist_at, ceiling, clearance)
+			if cost < fallback_cost:
+				fallback = candidate
+				fallback_cost = cost
+			if clearance < 1.0 or point.y > ceiling:
+				continue
+			var near_angle: float = far_angle - step
+			for refinement: int in 5:
+				var middle: float = (near_angle + far_angle) * 0.5
+				var test: Vector3 = axis.rotated(direction, middle * turn_sign)
+				var test_point: Vector3 = model_space * (center + test * radius)
+				if test_point.y <= ceiling and _arm_clears_torso(shoulder_at, test_point, wrist_at):
+					far_angle = middle
+				else:
+					near_angle = middle
+			return axis.rotated(direction, far_angle * turn_sign)
+	return fallback
+
+func _elbow_fallback_cost(elbow: Vector3, wrist: Vector3, ceiling: float, arm_clearance: float) -> float:
+	var forearm_clearance: float = _torso_segment_clearance(elbow, wrist)
+	return maxf(0.0, elbow.y - ceiling) * 8.0 + maxf(0.0, 1.0 - forearm_clearance) * 2.0 + maxf(0.0, 1.0 - arm_clearance)
+
+func _arm_clears_torso(shoulder: Vector3, elbow: Vector3, wrist: Vector3) -> bool:
+	return _arm_torso_clearance(shoulder, elbow, wrist) >= 1.0
+
+func _arm_torso_clearance(shoulder: Vector3, elbow: Vector3, wrist: Vector3) -> float:
+	# The upper sleeve starts at the shoulder seam. Test the part beyond that seam.
+	return minf(_torso_segment_clearance(elbow, wrist), _torso_segment_clearance(shoulder.lerp(elbow, 0.68), elbow))
+
+## Squared distance from the torso axis in units of the padded torso radii.
+func _torso_segment_clearance(elbow: Vector3, wrist: Vector3) -> float:
+	var bounds: Vector4 = torso_bounds()
+	var span: Vector3 = wrist - elbow
+	var first: float = 0.0
+	var last: float = 1.0
+	if absf(span.y) > 0.0001:
+		var a: float = (bounds.z - elbow.y) / span.y
+		var b: float = (bounds.w - elbow.y) / span.y
+		first = maxf(first, minf(a, b))
+		last = minf(last, maxf(a, b))
+		if first > last:
+			return INF
+	elif elbow.y < bounds.z or elbow.y > bounds.w:
+		return INF
+	var radii := Vector2(bounds.x, bounds.y) + Vector2.ONE * 0.035
+	var start: Vector2 = Vector2(elbow.x, elbow.z) / radii
+	var travel: Vector2 = Vector2(span.x, span.z) / radii
+	var nearest: float = clampf(-start.dot(travel) / maxf(travel.length_squared(), 0.000001), first, last)
+	return (start + travel * nearest).length_squared()
 
 ## The joints of one digit from its root: bone index, rest origin and rotation, and the
 ## length of the segment it moves.

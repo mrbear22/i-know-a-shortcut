@@ -33,12 +33,16 @@ var _notice_for := 0.0
 var _menu: Control
 
 func _ready() -> void:
+	# Before anything is built, so every prop is drawn where it was placed.
+	SmoothMotion.enable(get_tree())
 	_assets = RouteTerrain.new(RoutePlan.new(1642), 0.0)
 	add_child(_assets)
 	_build_world()
 	_build_camp()
 	if DisplayServer.get_name() != "headless":
 		_camera = ExpeditionView.new()
+		# Placed every rendered frame from the interpolated walker.
+		_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		_camera.current = true
 		_camera.far = 160.0
 		add_child(_camera)
@@ -56,6 +60,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	SmoothMotion.disable(get_tree())
 
 # ---------------------------------------------------------------- world
 func _build_world() -> void:
@@ -258,6 +263,8 @@ func _add_walker(peer: int) -> void:
 	body.add_child(shape)
 	if DisplayServer.get_name() != "headless":
 		var model := PlayerModel.new(look)
+		# Posed every rendered frame; it rides the body's interpolated motion.
+		model.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		body.add_child(model)
 		body.set_meta("visual", model)
 	var tag := Label3D.new()
@@ -324,6 +331,7 @@ func walk(body: CharacterBody3D, input: Vector3, sprint: bool, delta: float) -> 
 		body.position = Vector3(flat.x, body.position.y, flat.y)
 	if body.position.y < -2.0:
 		body.position = SPAWN
+		body.reset_physics_interpolation()
 
 func _anim_for(body: CharacterBody3D, speed: float, running: bool) -> int:
 	if not body.is_on_floor() and absf(body.velocity.y) > 0.5:
@@ -349,7 +357,7 @@ func _process(delta: float) -> void:
 				speed = t[3]
 			(b.get_meta("visual") as PlayerModel).animate(anim, 0.0, speed, delta)
 	if body and _camera:
-		var eye := body.position + Vector3.UP * float(body.get_meta("eye_height", 1.45))
+		var eye := body.get_global_transform_interpolated().origin + Vector3.UP * float(body.get_meta("eye_height", 1.45))
 		var speed_m := Vector2(body.velocity.x, body.velocity.z).length()
 		_camera.follow(eye - Vector3.UP * 0.2, eye, _yaw, _pitch, 4.4, false, speed_m, _movement.running, body.is_on_floor(), delta)
 	_update_prompt(body)
@@ -445,6 +453,7 @@ func _toggle_menu(on: bool) -> void:
 # ---------------------------------------------------------------- HUD
 func _build_hud() -> void:
 	_hud = CanvasLayer.new()
+	_hud.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(_hud)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

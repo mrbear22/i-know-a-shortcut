@@ -16,6 +16,8 @@ var _reticle := false
 var _target := false
 var _last_hints: Array = []
 var _hints: HBoxContainer
+var _camera_notice: String = ""
+var _camera_notice_until: int = 0
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -28,6 +30,11 @@ func _ready() -> void:
 	_hints.offset_top = -184
 	_hints.offset_bottom = -148
 	add_child(_hints)
+
+func show_camera_mode(mode: String) -> void:
+	_camera_notice = "F5 · " + mode
+	_camera_notice_until = Time.get_ticks_msec() + 2200
+	queue_redraw()
 
 func update_status(health_ratio: float, stamina: float, on_foot: bool, reticle: bool, target: bool, hints: Array, delta: float) -> void:
 	_health = health_ratio
@@ -354,6 +361,12 @@ func _build_studio() -> void:
 	_studio.add_child(camera)
 
 func _draw() -> void:
+	if Time.get_ticks_msec() < _camera_notice_until:
+		var font := ThemeDB.fallback_font
+		var width: float = font.get_string_size(_camera_notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+		var at := Vector2((size.x - width) * 0.5, 104.0)
+		draw_string_outline(font, at, _camera_notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, 5, SHADOW)
+		draw_string(font, at, _camera_notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, IVORY)
 	if _interaction_progress >= 0.0:
 		var at := size * 0.5 + Vector2(-47.0, 32.0)
 		_meter(at, 94, 5, _interaction_progress, _interaction_tint)

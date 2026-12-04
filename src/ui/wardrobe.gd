@@ -68,6 +68,8 @@ func _fill() -> void:
 		flow.add_theme_constant_override("v_separation", 8)
 		for id in CosmeticDB.ids(slot):
 			var d: Dictionary = CosmeticDB.get_def(slot, id)
+			if not preview.supports_wardrobe_item(d):
+				continue
 			var locked := int(Game.state.get("fans", 0)) < int(d.get("fans", 0))
 			var sel: bool = Profile.look.get(slot, "") == id
 			var b := UIK.button(str(d["name"]) + (" · від %d підп." % int(d["fans"]) if locked else ""), func(): _pick(slot, id))

@@ -16,6 +16,10 @@ Item behaviour is selected by `use`. Items with `use: "melee"` declare `damage`,
 
 A `moment` entry pays the crew for an incident caught on video: `name`, `money`, `fans` and `limit`, the most times it pays per route. Its ID is the incident kind the expedition reports (`attack`, `shot`, `fall`, `jeep`, `death`); an incident without a matching entry earns nothing.
 
+A melee item can set `swing_pitch` in degrees to adjust its neutral pitch while raised. Mouse gestures still control the direction of the swing. For an asymmetric blade, `cutting_edge` names the `left` or `right` side of the normalized weapon mesh so the edge can turn into the swing.
+
+A two-handed melee item can set `support_grip` in metres from the handle end, farther along the handle than `grip`. The support hand can slide a short distance toward the primary hand.
+
 A `sound` entry lists one to sixteen recorded variants in `files` and an optional `loop` flag. Bundled packs reference imported project files. Mods place WAV, MP3 or OGG files beside the manifest. Gameplay plays a sound by its ID and falls back to the synthesised bank only for cues without a recording.
 
 A `level` entry declares a `name`, a stage `number` and a `scene`. Levels are scenes and may ship only in built-in packs. A campaign stage uses the level with that number, otherwise the last level before it.

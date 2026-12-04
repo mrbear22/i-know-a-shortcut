@@ -225,8 +225,8 @@ func make_body(peer: int, pose: Transform3D, authority: bool, clothes: Dictionar
 	capsule.height = 0.57
 	collision.shape = capsule
 	body.add_child(collision)
-	add_child(body)
 	body.transform = pose
+	add_child(body)
 	var model := PlayerModel.new(clothes)
 	body.add_child(model)
 	model.position.y = -0.42
@@ -240,7 +240,7 @@ func make_body(peer: int, pose: Transform3D, authority: bool, clothes: Dictionar
 			model.position.y = -0.42
 	var proxy := RouteRagdoll.new()
 	body.add_child(proxy)
-	proxy.build(body, model, authority)
+	proxy.build(body, model)
 	body.set_meta("ragdoll", proxy)
 	bodies[peer] = body
 	return body
@@ -285,9 +285,9 @@ func receive(states: Dictionary, roster: Dictionary) -> void:
 		elif roster.has(peer):
 			var data: Array = states[peer]
 			var body: RigidBody3D = bodies.get(peer)
+			# The journey draws an existing body from its interpolation buffer.
 			if not body:
 				body = make_body(peer, data[0], false, roster[peer]["look"])
-			body.transform = data[0]
 			body.collision_layer = data[1]
 
 func update_losses(plan: RoutePlan, progress: float, held: Dictionary, recovery_y: float = NAN) -> void:

@@ -150,6 +150,9 @@ func _spawn_equipment(key: String, id: String, base: Transform3D, quantity: int,
 	var model: Array = ItemModels.build(id)
 	var visual: Node3D = model[0]
 	visual.name = "Visual"
+	# Hands and the first-person view nudge the visual every frame; it rides the body's
+	# interpolated motion instead of being interpolated on its own.
+	visual.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	body.add_child(visual)
 	var grips: Dictionary = {}
 	for side: int in [1, -1]:
@@ -275,27 +278,31 @@ func _spawn(id: String) -> void:
 		collision.shape = authored.get_meta("shape")
 		collision.rotation = authored.get_meta("shape_rotation", Vector3.ZERO)
 	body.add_child(collision)
+	var visual := Node3D.new()
+	visual.name = "Visual"
+	visual.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	body.add_child(visual)
 	var color := Color(MATERIALS[kind]["color"])
 	var model_id: String = PROP_MODELS.get(kind, "")
 	if authored:
 		model_id = authored.get_meta("model", model_id)
-	if not _add_pack_model(body, model_id, size):
+	if not _add_pack_model(visual, model_id, size):
 		match kind:
 			"log", "branch":
-				MK.part(body, MK.cyl(size.x * 0.5, size.x * 0.45, size.z, 8), color, Vector3.ZERO, Vector3(90, 0, 0))
+				MK.part(visual, MK.cyl(size.x * 0.5, size.x * 0.45, size.z, 8), color, Vector3.ZERO, Vector3(90, 0, 0))
 				for z in [-size.z * 0.498, size.z * 0.498]:
-					MK.part(body, MK.cyl(size.x * 0.42, size.x * 0.42, 0.016, 8), color.lightened(0.27), Vector3(0, 0, z), Vector3(90, 0, 0))
+					MK.part(visual, MK.cyl(size.x * 0.42, size.x * 0.42, 0.016, 8), color.lightened(0.27), Vector3(0, 0, z), Vector3(90, 0, 0))
 			"stone":
-				MK.part(body, MK.sphere(0.5, 1.0, 7), color, Vector3.ZERO, Vector3.ZERO, size)
+				MK.part(visual, MK.sphere(0.5, 1.0, 7), color, Vector3.ZERO, Vector3.ZERO, size)
 			"barrel":
-				MK.part(body, MK.cyl(size.x * 0.46, size.x * 0.5, size.y, 9), color)
+				MK.part(visual, MK.cyl(size.x * 0.46, size.x * 0.5, size.y, 9), color)
 				for y in [-0.21, 0.21]:
-					MK.part(body, MK.cyl(size.x * 0.52, size.x * 0.52, 0.055, 9), Color("4b5141"), Vector3(0, y, 0))
+					MK.part(visual, MK.cyl(size.x * 0.52, size.x * 0.52, 0.055, 9), Color("4b5141"), Vector3(0, y, 0))
 			_:
-				MK.part(body, MK.box(size), color)
+				MK.part(visual, MK.box(size), color)
 				if kind == "crate":
 					for x in [-0.26, 0.26]:
-						MK.part(body, MK.box(Vector3(0.09, size.y + 0.02, size.z + 0.026)), color.darkened(0.16), Vector3(x, 0, 0))
+						MK.part(visual, MK.box(Vector3(0.09, size.y + 0.02, size.z + 0.026)), color.darkened(0.16), Vector3(x, 0, 0))
 	add_child(body)
 	body.transform = saved.get(id, spec[2])
 	if not saved.has(id) and surface_height.is_valid():

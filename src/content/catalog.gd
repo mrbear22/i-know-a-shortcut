@@ -6,11 +6,11 @@ const CORE: String = "core"
 const BUILTIN_ROOT: String = "res://content/packs"
 const MOD_ROOT: String = "user://mods"
 const KINDS: Array[String] = ["sound", "item", "contract", "prop", "rig", "body", "level", "moment", "hat", "bandana", "shirt", "pants", "glasses", "skin"]
-const MELEE_FIELDS: Array[String] = ["damage", "hands", "grip", "shaft_x", "axial", "hit_sound"]
+const MELEE_FIELDS: Array[String] = ["damage", "hands", "grip", "support_grip", "shaft_x", "axial", "swing_pitch", "cutting_edge", "hit_sound"]
 const FIREARM_FIELDS: Array[String] = ["damage", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload"]
 const MODEL_FIELDS: Array[String] = ["model_layout", "model_scale", "model_length", "model_size", "model_rotation", "hold_position", "hold_rotation"]
 const OVERRIDES: Dictionary = {
-	"item": ["name", "desc", "price", "fans", "mass", "charges", "zoom_max", "stab", "damage", "hands", "grip", "shaft_x", "axial", "hit_sound", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload", "model_layout", "model_scale", "model_length", "model_size", "model_rotation", "hold_position", "hold_rotation"],
+	"item": ["name", "desc", "price", "fans", "mass", "charges", "zoom_max", "stab", "damage", "hands", "grip", "support_grip", "shaft_x", "axial", "swing_pitch", "cutting_edge", "hit_sound", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload", "model_layout", "model_scale", "model_length", "model_size", "model_rotation", "hold_position", "hold_rotation"],
 	"contract": ["name", "desc", "client", "reward", "fans", "req_fans"],
 	"moment": ["name", "money", "fans", "limit"],
 	"sound": ["files", "loop"],
@@ -376,8 +376,14 @@ func _validate_weapon(data: Dictionary) -> String:
 	if use == "melee":
 		if not _positive(data.get("damage")) or data.get("hands") not in [1, 2, 1.0, 2.0] or not _valid_value(0.0, data.get("grip")):
 			return "Expected melee damage, hands (1 or 2) and grip"
+		if data.has("support_grip") and (data["hands"] not in [2, 2.0] or not _valid_value(0.0, data["support_grip"]) or float(data["support_grip"]) <= float(data["grip"])):
+			return "Expected support_grip farther along a two-handed handle"
 		if (data.has("shaft_x") and not _valid_value(0.0, data["shaft_x"])) or not data.get("axial", false) is bool or not data.get("hit_sound", "") is String:
 			return "Invalid melee shaft_x, axial or hit_sound"
+		if not _valid_value(0.0, data.get("swing_pitch", 0.0)) or float(data.get("swing_pitch", 0.0)) > 70.0:
+			return "Expected a melee swing_pitch between 0 and 70 degrees"
+		if data.has("cutting_edge") and data["cutting_edge"] not in ["left", "right"]:
+			return "Expected melee cutting_edge to be left or right"
 		data["hands"] = int(data["hands"])
 	elif use == "firearm":
 		for key: String in ["damage", "cooldown", "range", "reload"]:

@@ -215,20 +215,21 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 	position.z -= reach
 	return player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.UP, yaw), position)
 
-static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = null) -> Dictionary:
+static func contacts(item: RigidBody3D, player: Transform3D) -> Dictionary:
 	var markers: Dictionary = item.get_meta("grip_markers", {})
 	if not markers.is_empty():
 		# Authored sockets give the fist frame in the model: x toward the thumb, z toward the
 		# back of the hand.
 		var authored: Dictionary = {}
+		var visual := item.get_node("Visual") as Node3D
 		var space: Transform3D = item.global_transform
-		var shape: GripField = GripField.of(item.get_node_or_null("Visual") as Node3D, String(item.get_meta("kind", "")))
+		var shape: GripField = GripField.of(visual, String(item.get_meta("kind", "")))
 		for side: int in markers:
-			var socket: Transform3D = space.affine_inverse() * (markers[side] as Node3D).global_transform
+			var socket: Transform3D = visual.global_transform.affine_inverse() * (markers[side] as Node3D).global_transform
 			authored[side] = HandHold.around(space, shape, socket.origin, socket.basis.x, socket.basis.z)
 		return authored
 	if RouteWeapons.handled(item):
-		return RouteWeapons.contacts(item)
+		return RouteWeapons.contacts(item, player.basis)
 	var half := dimensions(item) * 0.5
 	var both := two_handed(item, half * 2.0)
 	var long := half.z > maxf(half.x, half.y) * 2.0
@@ -238,17 +239,6 @@ static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = n
 	var aperture := clampf(minf(half.x, minf(half.y, half.z)) * 2.0, 0.06, 0.45)
 	var curl := lerpf(0.91, 0.32, inverse_lerp(0.06, 0.45, aperture))
 	var result := {}
-	if pickup is Transform3D:
-		var face: Array = _surface_point(item, pickup.origin)
-		var normal: Vector3 = face[1]
-		var across: Vector3 = local_right.slide(normal).normalized()
-		if across.is_zero_approx():
-			across = local_forward.slide(normal).normalized()
-		for side: int in [1, -1]:
-			var palm: Array = _surface_point(item, pickup.origin + across * side * 0.17)
-			var palm_normal: Vector3 = item.global_basis * palm[1]
-			result[side] = [item.to_global(palm[0]), palm_normal, 0.78, 0.017, false, -player.basis.z]
-		return result
 	var grip_down := item.global_basis.inverse()*Vector3.DOWN
 	var radial := Vector3(grip_down.x,grip_down.y,0.0).normalized()
 	if radial.is_zero_approx():
@@ -281,11 +271,17 @@ static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = n
 			var near_hand: Vector3 = item.to_local(player * Vector3(side * 0.31, 0.84, -0.55))
 			var limit: float = maxf(0.0, half[length_axis] - 0.075)
 			off[length_axis] = clampf(near_hand[length_axis], -limit, limit)
-			off[across] = half[across] * (signf(near_hand[across]) if absf(near_hand[across]) > 0.01 else float(side))
-			off.y = -half.y * 0.62
-			normal[across] = signf(off[across])
-			normal.y = -0.48
-			normal = normal.normalized()
+			var down: Vector2 = Vector2(grip_down[across], grip_down.y).normalized()
+			var approach: Vector2 = Vector2(near_hand[across], near_hand.y).normalized() + down * 0.70
+			approach += down * maxf(0.0, 0.25 - approach.dot(down))
+			if approach.is_zero_approx():
+				approach = Vector2(float(side), 0.0)
+			var across_depth: float = half[across] / maxf(absf(approach.x), 0.0001)
+			var vertical_depth: float = half.y / maxf(absf(approach.y), 0.0001)
+			var radial_depth: float = minf(across_depth, vertical_depth)
+			off[across] = approach.x * radial_depth
+			off.y = approach.y * radial_depth
+			normal[across if across_depth <= vertical_depth else Vector3.AXIS_Y] = signf(approach.x if across_depth <= vertical_depth else approach.y)
 		elif long:
 			off.z = axial_sign*side*minf(half.z*0.83,0.30)
 			off.x = radial.x*half.x
@@ -293,7 +289,9 @@ static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = n
 			normal = radial
 		elif placeable(item) and surface == "ellipsoid":
 			# Reach the near side of a broad stone instead of wrapping around its widest part.
-			off = item.to_local(player * Vector3(side * 0.31, 0.78, -0.12))
+			var probe: Vector3 = player * Vector3(side * 0.31, 0.78, -0.12)
+			probe.y = minf(probe.y, item.global_position.y - half.y * 0.28)
+			off = item.to_local(probe)
 		elif both:
 			var axis := local_right.abs().max_axis_index()
 			normal[axis] = signf(local_right[axis]) * side
@@ -317,3 +315,11 @@ static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = n
 		var fingers: Vector3 = -item.global_basis.y if item.get_meta("kind", "") == "mic" else -player.basis.z
 		result[side] = [item.to_global(off), item.global_basis * normal, curl, 0.017, false, fingers]
 	return result
+
+static func shift_contacts(contacts: Dictionary, offset: Vector3) -> void:
+	for side: int in contacts:
+		var entry: Variant = contacts[side]
+		if entry is HandHold:
+			entry.space.origin += offset
+		else:
+			entry[0] += offset
