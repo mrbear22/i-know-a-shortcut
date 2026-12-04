@@ -3704,7 +3704,7 @@ func _update_view(delta: float) -> void:
 		var grip: Dictionary = {}
 		if item:
 			var grip_frame: Transform3D = model.global_transform if melee_item else body.global_transform
-			grip = RouteWeapons.contacts(item, grip_frame.basis, item_pose) if melee_view else ExpeditionGrip.contacts(item, grip_frame)
+			grip = RouteWeapons.contacts(item, grip_frame.basis, item_pose) if melee_view else ExpeditionGrip.contacts(item, grip_frame, _carry_anchors.get(held.get(peer, "")))
 		var limb := _dragged_limb(peer)
 		if limb and _pulling.has(peer):
 			var now: float = _physics_clock if Net.is_server() else render_time()
@@ -3800,6 +3800,10 @@ func _update_view(delta: float) -> void:
 			visual.global_transform = holder_motion * item_pose
 			drawn_items[peer] = visual
 		var steady_elbows: bool = item_grip and melee_item and (prop_action.is_empty() or prop_throw) and grip.has(1) and grip.has(-1)
+		# The body follows a carried load: shoulders toward it, back bent to its height,
+		# leaning back under heavy timber and stone. Weapons have their own aim posture.
+		if item and not RouteWeapons.handled(item) and prop_action.is_empty() and not in_cabin and not _drags.has(peer):
+			model.pose_carry_posture(item.global_position, clampf(item.mass / 30.0, 0.0, 1.0), delta)
 		if releasing_prop:
 			model.pose_prop_release(maxf(0.0, float(prop_action[1]) - PROP_THROW_RELEASE), PROP_THROW_TIME - PROP_THROW_RELEASE)
 		elif item_grip and ExpeditionGrip.placeable(item) and not prop_throw:

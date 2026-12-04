@@ -83,20 +83,29 @@ func motion(path: String) -> Dictionary:
 func sound(id: String) -> Array:
 	return _sounds.get(id, [])
 
-## The level registered for a campaign stage: an exact match, otherwise the last level before it.
-func level_for(number: int) -> Dictionary:
-	var best: Dictionary = {}
+## The level played at a campaign stage. The stage is an exact match, otherwise the last stage
+## before it (or the first one). Levels that share a stage form a pool, and the run seed picks
+## one of them, so every peer that knows the seed loads the same map.
+func level_for(number: int, run_seed: int = 0) -> Dictionary:
+	var stage: int = -1
 	for id: String in _definitions["level"]:
-		var level: Dictionary = _definitions["level"][id]
-		var stage: int = int(level["number"])
-		if stage <= number and (best.is_empty() or stage > int(best["number"])):
-			best = level
-	if best.is_empty():
+		var candidate: int = int(_definitions["level"][id]["number"])
+		if candidate <= number and candidate > stage:
+			stage = candidate
+	if stage < 0:
 		for id: String in _definitions["level"]:
-			var level: Dictionary = _definitions["level"][id]
-			if best.is_empty() or int(level["number"]) < int(best["number"]):
-				best = level
-	return best.duplicate(true)
+			var candidate: int = int(_definitions["level"][id]["number"])
+			if stage < 0 or candidate < stage:
+				stage = candidate
+	var pool: Array[String] = []
+	for id: String in _definitions["level"]:
+		if int(_definitions["level"][id]["number"]) == stage:
+			pool.append(id)
+	if pool.is_empty():
+		return {}
+	pool.sort()
+	var level: Dictionary = _definitions["level"][pool[posmod(hash([run_seed, "level"]), pool.size())]]
+	return level.duplicate(true)
 
 func fingerprint() -> String:
 	return _fingerprint
@@ -438,7 +447,8 @@ func _validate_sound(data: Dictionary, folder: String) -> String:
 ## (Git's core.autocrlf on Windows) has the same fingerprint as one with LF.
 static func _file_digest(path: String) -> String:
 	if path.get_extension() in ["tscn", "tres"]:
-		return FileAccess.get_file_as_string(path).replace("", "").sha256_text()
+		return FileAccess.get_file_as_string(path).replace("
+", "").sha256_text()
 	return FileAccess.get_sha256(path)
 
 static func _load_sound(path: String) -> AudioStream:

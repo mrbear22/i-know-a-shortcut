@@ -22,6 +22,6 @@ A two-handed melee item can set `support_grip` in metres from the handle end, fa
 
 A `sound` entry lists one to sixteen recorded variants in `files` and an optional `loop` flag. Bundled packs reference imported project files. Mods place WAV, MP3 or OGG files beside the manifest. Gameplay plays a sound by its ID and falls back to the synthesised bank only for cues without a recording.
 
-A `level` entry declares a `name`, a stage `number` and a `scene`. Levels are scenes and may ship only in built-in packs. A campaign stage uses the level with that number, otherwise the last level before it.
+A `level` entry declares a `name`, a stage `number` and a `scene`. Levels are scenes and may ship only in built-in packs. A campaign stage uses the levels with that number, otherwise those of the last stage before it. Levels that share a stage form a pool: the run seed picks one, so every peer loads the same map.
 
 When an optional item is absent, its owned count and selected quantity remain in the team save. The active loadout omits it until its ID is registered again.
