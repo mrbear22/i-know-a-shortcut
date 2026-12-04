@@ -3658,6 +3658,10 @@ func _update_view(delta: float) -> void:
 			visual.global_position += model.fit_grip(grip, RouteWeapons.face_side(item, visual.global_transform))
 			grip = RouteWeapons.contacts(item, visual.global_transform)
 			_fitted_visuals[peer] = visual
+		# The body follows a carried load: shoulders toward it, back bent to its height,
+		# leaning back under heavy timber and stone. Weapons have their own aim posture.
+		if item and not RouteWeapons.handled(item) and prop_action.is_empty() and not in_cabin and not _drags.has(peer):
+			model.pose_carry_posture(item.global_position, clampf(item.mass / 30.0, 0.0, 1.0), delta)
 		if ExpeditionGrip.placeable(item):
 			model.pose_carried_grip(grip, delta)
 		else:

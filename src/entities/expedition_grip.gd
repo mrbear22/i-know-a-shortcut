@@ -57,7 +57,44 @@ static func placement_pose(facing: Transform3D, item: RigidBody3D, rotation: Vec
 	var center: Vector3 = facing.origin + forward * (depth + 0.49) + Vector3.UP * hand_height
 	if pickup is Transform3D:
 		center = facing.origin + forward * 0.61 + Vector3.UP * hand_height - basis * pickup.origin
-	return Transform3D(basis, center + slide * placement_reach(item, reach))
+	var pose := Transform3D(basis, center + slide * placement_reach(item, reach))
+	# However it is turned, the part of the load in front of the chest and belly stays clear
+	# of them; ends reaching out past the shoulders do not count, so a log carried across
+	# the body is still held close enough for the hands.
+	var near: float = near_side(pose, size, String(item.get_meta("grip_surface", "box")), facing)
+	if near < BODY_CLEAR:
+		pose.origin += forward * (BODY_CLEAR - near)
+	return pose
+
+## How far in front of the holder's centre a carried load's near side stays: just outside
+## the round toy belly so it neither touches nor sinks into it.
+const BODY_CLEAR := 0.47
+## Half the width of the toy body seen from the front, shoulders and belly.
+const BODY_HALF_WIDTH := 0.46
+
+## The smallest distance in front of the holder of any surface point of the item that lies
+## in front of the body (within its width, between the knees and the top of the head).
+static func near_side(pose: Transform3D, size: Vector3, surface: String, facing: Transform3D) -> float:
+	var forward: Vector3 = -facing.basis.z.normalized()
+	var right: Vector3 = facing.basis.x.normalized()
+	var half: Vector3 = size * 0.5
+	var nearest: float = INF
+	for i: int in 7:
+		for j: int in 5:
+			for k: int in 11:
+				var unit := Vector3(i / 3.0 - 1.0, j / 2.0 - 1.0, k / 5.0 - 1.0)
+				# Only the surface: one coordinate on its face, or the ellipsoid's shell.
+				if surface == "ellipsoid":
+					if unit.is_zero_approx():
+						continue
+					unit = unit.normalized()
+				elif maxf(absf(unit.x), maxf(absf(unit.y), absf(unit.z))) < 0.999:
+					continue
+				var point: Vector3 = pose * (unit * half) - facing.origin
+				if absf(point.dot(right)) > BODY_HALF_WIDTH or point.y < 0.25 or point.y > 1.95:
+					continue
+				nearest = minf(nearest, point.dot(forward))
+	return nearest
 
 ## The basis is relative to the holder's facing, and the origin is the point on the item.
 static func pickup_anchor(facing: Transform3D, item: RigidBody3D, point: Vector3) -> Transform3D:
@@ -114,8 +151,10 @@ static func sweep(space: PhysicsDirectSpaceState3D, shapes: Array[CollisionShape
 	return fraction
 
 ## Try grips measured from the explorer, even if the item started inside geometry.
-## When every grip is blocked, the item keeps the last clear pose relative to the holder,
-## so turning or pushing it into the explorer's own body stops instead of passing through.
+## When every grip is blocked, the item keeps the last clear pose relative to the holder.
+## The holder's own body is not tested here: carry and placement poses already keep the
+## load in front of the visible toy body (near_side), and the box-shaped collider of a
+## round stone would otherwise catch on the walking capsule and refuse to turn.
 static func constrain_carry(item: RigidBody3D, desired: Transform3D, holder: CharacterBody3D, mask: int) -> Transform3D:
 	var shapes: Array[CollisionShape3D] = colliders(item)
 	if shapes.is_empty():
@@ -129,7 +168,7 @@ static func constrain_carry(item: RigidBody3D, desired: Transform3D, holder: Cha
 	if last.size() == 2 and int(last[0]) == holder.get_instance_id():
 		var kept: Transform3D = frame * (last[1] as Transform3D)
 		var space: PhysicsDirectSpaceState3D = item.get_world_3d().direct_space_state
-		if fits(space, shapes, shape_query(mask, [item.get_rid()]), kept):
+		if fits(space, shapes, shape_query(mask, [item.get_rid(), holder.get_rid()]), kept):
 			return kept
 	return result[0]
 
@@ -139,7 +178,7 @@ const CLEAR_CARRY: StringName = &"clear_carry"
 ## [pose, clear]: the first clear grip, or a tucked fallback that is not clear.
 static func _clear_carry(item: RigidBody3D, shapes: Array[CollisionShape3D], desired: Transform3D, holder: CharacterBody3D, mask: int) -> Array:
 	var space: PhysicsDirectSpaceState3D = item.get_world_3d().direct_space_state
-	var query: PhysicsShapeQueryParameters3D = shape_query(mask, [item.get_rid()])
+	var query: PhysicsShapeQueryParameters3D = shape_query(mask, [item.get_rid(), holder.get_rid()])
 	var shoulder: Vector3 = holder.global_position + Vector3.UP * 0.88
 	var ray := PhysicsRayQueryParameters3D.create(shoulder, desired.origin, mask, [item.get_rid(), holder.get_rid()])
 	ray.hit_from_inside = true
@@ -164,7 +203,9 @@ static func _clear_carry(item: RigidBody3D, shapes: Array[CollisionShape3D], des
 		var raised: Transform3D = desired.translated(Vector3.UP * lift)
 		if _available_grip(space, shapes, query, ray, raised):
 			return [raised, true]
-	for distance: float in [0.14, 0.30]:
+	# A broad stone or crate turned in the hands sweeps its corners toward the chest: it is
+	# held a little further out instead of refusing to turn.
+	for distance: float in [0.14, 0.30, 0.46, 0.62, 0.80]:
 		var forward: Transform3D = desired.translated(horizontal.normalized() * distance)
 		if _available_grip(space, shapes, query, ray, forward):
 			return [forward, true]
@@ -213,7 +254,12 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 		var basis := plane * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.FORWARD, rotation.z)
 		return player * Transform3D(basis, pivot + blade_dir * grip_center)
 	position.z -= reach
-	return player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.UP, yaw), position)
+	var pose: Transform3D = player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.UP, yaw), position)
+	# Turned in the hands, a wheel or crate keeps its near side in front of the body.
+	var near: float = near_side(pose, size, String(item.get_meta("grip_surface", "box")), player)
+	if near < BODY_CLEAR:
+		pose.origin += -player.basis.z.normalized() * (BODY_CLEAR - near)
+	return pose
 
 static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = null) -> Dictionary:
 	var markers: Dictionary = item.get_meta("grip_markers", {})
@@ -239,13 +285,16 @@ static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = n
 	var curl := lerpf(0.91, 0.32, inverse_lerp(0.06, 0.45, aperture))
 	var result := {}
 	if pickup is Transform3D:
-		var face: Array = _surface_point(item, pickup.origin)
+		# The hands hold the side of the load facing the chest, wherever the load is turned:
+		# a grip that stayed where it was picked up ends up on the far side, out of reach.
+		var near: Vector3 = _surface_point(item, item.to_local(player * Vector3(0.0, 0.9, 0.0)))[0]
+		var face: Array = _surface_point(item, near)
 		var normal: Vector3 = face[1]
 		var across: Vector3 = local_right.slide(normal).normalized()
 		if across.is_zero_approx():
 			across = local_forward.slide(normal).normalized()
 		for side: int in [1, -1]:
-			var palm: Array = _surface_point(item, pickup.origin + across * side * 0.17)
+			var palm: Array = _surface_point(item, near + across * side * 0.2)
 			var palm_normal: Vector3 = item.global_basis * palm[1]
 			result[side] = [item.to_global(palm[0]), palm_normal, 0.78, 0.017, false, -player.basis.z]
 		return result

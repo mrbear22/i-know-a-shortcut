@@ -798,6 +798,39 @@ func pose_aim(pitch: float, weight: float) -> void:
 	# The three shares add up to the whole aim, so the face points where the weapon does.
 	_turn_bones(global_basis.x, {"spine": tilt * 0.10, "chest": tilt * 0.20, "head": tilt * 0.70 - 0.08 * weight})
 
+## Smoothed body response to a carried load: x twist toward it, y bend toward its height,
+## z lean back against its weight. Reset when a carry starts.
+var _carry_posture := Vector3.ZERO
+var _carry_posture_frame := -10
+
+## The body follows what the hands carry: the shoulders turn toward the load, the back bends
+## down to a low one and straightens for a high one, a heavy load makes the explorer lean back
+## to balance it, and the head looks at it. `load_at` is the item's centre in world space,
+## `heaviness` 0..1.
+func pose_carry_posture(load_at: Vector3, heaviness: float, delta: float) -> void:
+	if not _skel:
+		return
+	var frame := Engine.get_process_frames()
+	if frame - _carry_posture_frame > 2:
+		_carry_posture = Vector3.ZERO
+	_carry_posture_frame = frame
+	var local := global_transform.affine_inverse() * load_at
+	var ahead := maxf(0.25, -local.z)
+	var twist := clampf(atan2(-local.x, ahead), -0.95, 0.95) * 0.55
+	var chest_height := (_eye_y if _eye_y > 0.0 else 1.3) * 0.72
+	var bend := clampf(atan2(local.y - chest_height, ahead), -0.9, 0.6)
+	var goal := Vector3(twist, bend, 0.11 * clampf(heaviness, 0.0, 1.0))
+	_carry_posture = _carry_posture.lerp(goal, 1.0 - exp(-delta * 7.0))
+	var turn: float = _carry_posture.x
+	var reach: float = _carry_posture.y
+	var lean: float = _carry_posture.z
+	_turn_bones(global_basis.y, {"spine": turn * 0.40, "chest": turn * 0.45, "head": turn * 0.25})
+	# Bending down comes mostly from the lower back; looking up mostly from the head.
+	var lower := minf(reach, 0.0)
+	var upper := maxf(reach, 0.0)
+	_turn_bones(global_basis.x, {"spine": lower * 0.30 + upper * 0.08 + lean, "chest": lower * 0.20 + upper * 0.12 + lean * 0.5,
+		"head": lower * 0.30 + upper * 0.55 - lean * 1.2})
+
 ## Rotate the named bones about one model-space axis on top of their current pose,
 ## parents first, so each child adds its share.
 func _turn_bones(axis_global: Vector3, angles: Dictionary) -> void:
