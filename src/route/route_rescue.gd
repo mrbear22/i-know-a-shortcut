@@ -89,6 +89,61 @@ static func pose_field_patient(proxy: RouteRagdoll, elapsed: float) -> void:
 				Vector3(hip_spread, knee_spread, ankle * 0.19),
 			]
 
+## Seconds a body falls freely after a fatal gunshot before it settles into the face plant.
+const PLANT_DELAY := 0.75
+const PLANT_BLEND := 0.6
+## Height of the hip body over the ground while the rear sticks up.
+const PLANT_HIP_HEIGHT := 0.62
+
+static func plant_weight(elapsed: float) -> float:
+	return smoothstep(PLANT_DELAY, PLANT_DELAY + PLANT_BLEND, elapsed)
+
+## Host: a fatal gunshot plants the explorer face first in the ground with the rear in the
+## air. The body turns face down and the hips are held up; the clients follow the hips.
+static func settle_face_plant(proxy: RouteRagdoll, floor_y: float, elapsed: float, delta: float) -> void:
+	var weight: float = plant_weight(elapsed)
+	if weight <= 0.0:
+		return
+	proxy.turn_front_toward(Vector3.DOWN, delta, 0.75)
+	if is_finite(floor_y):
+		proxy.lift_hips(floor_y + PLANT_HIP_HEIGHT, weight)
+
+## Every peer: knees tucked under the raised hips, shins flat behind, one arm flung over the
+## back and the other splayed beside the head. The pose is drawn over the simulated limbs.
+static func pose_face_plant(proxy: RouteRagdoll, elapsed: float) -> void:
+	var weight: float = plant_weight(elapsed)
+	var chest: RigidBody3D = proxy.drag_segment("chest")
+	var head: RigidBody3D = proxy.drag_segment("head")
+	if weight <= 0.0 or not chest or not head:
+		return
+	# From the head toward the hips, along the ground.
+	var feet: Vector3 = (proxy.global_position - head.global_position).slide(Vector3.UP).normalized()
+	if feet.is_zero_approx():
+		feet = proxy.global_basis.z.slide(Vector3.UP).normalized()
+	var across: Vector3 = feet.cross(Vector3.UP).normalized()
+	var left_arm: RigidBody3D = proxy.drag_segment("upper_arm.L")
+	var right_arm: RigidBody3D = proxy.drag_segment("upper_arm.R")
+	if left_arm and right_arm and across.dot(left_arm.global_position - right_arm.global_position) < 0.0:
+		across = -across
+	var down := Vector3.DOWN
+	for side: String in ["L", "R"]:
+		var outer: Vector3 = across if side == "L" else -across
+		proxy.limb_reactions["leg." + side] = [
+			PackedStringArray(["thigh." + side, "shin." + side, "foot." + side]),
+			PackedVector3Array([down - feet * 0.08 + outer * 0.12, feet + down * 0.12 + outer * 0.05, across]),
+			Vector3(weight, weight, 0.0),
+		]
+	proxy.limb_reactions["arm.L"] = [
+		PackedStringArray(["upper_arm.L", "forearm.L", "hand.L"]),
+		PackedVector3Array([feet * 0.75 + Vector3.UP * 0.45 + across * 0.25, -across + feet * 0.25 + Vector3.UP * 0.1, feet]),
+		Vector3(weight, weight, 0.3 * weight),
+	]
+	proxy.limb_reactions["arm.R"] = [
+		PackedStringArray(["upper_arm.R", "forearm.R", "hand.R"]),
+		PackedVector3Array([-feet * 0.45 - across * 0.8 + down * 0.3, -feet * 0.85 - across * 0.35 + down * 0.15, Vector3.UP]),
+		Vector3(weight, weight, 0.0),
+	]
+
 ## Turn the shoulders into the swing while the opposite hand keeps its grip.
 static func field_body_pose(elapsed: float) -> Vector3:
 	for pulse in FIELD_SLAPS:

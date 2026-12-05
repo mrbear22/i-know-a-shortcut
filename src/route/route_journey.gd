@@ -91,6 +91,10 @@ var _flying_bodies: Dictionary = {}
 var _standing_on: Dictionary = {}
 var _aimed_limb := ""
 var _drags := {}
+## Host-owned: explorers a gunshot killed, who lie face down with the rear up until revived.
+var _shot_deaths: Dictionary = {}
+## Seconds each peer has seen a shot body, for the pose's own timing.
+var _plant_time: Dictionary = {}
 var _handholds: Dictionary = {}
 var _pulling: Dictionary = {}
 var _drowning: Dictionary = {}
@@ -467,6 +471,7 @@ func _remove_walker(peer: int) -> void:
 	_inputs.erase(peer)
 	_movement.erase(peer)
 	health.erase(peer)
+	_shot_deaths.erase(peer)
 	_stunned.erase(peer)
 	_seat_slots.erase(peer)
 	if peer == driver:
@@ -2195,6 +2200,8 @@ func _hurt(peer: int, damage: float, impulse: Vector3, tumble: bool, cause: Stri
 	if health[peer] > 0.0:
 		_stunned[peer] = _physics_clock + 2.6
 	var body := _knock_out(peer,impulse)
+	if health[peer] <= 0.0 and cause == "shot":
+		_shot_deaths[peer] = true
 	_check_failure()
 	return body
 
@@ -2299,6 +2306,22 @@ func _nearby_patient(helper: int) -> int:
 		distance = _peers[helper].position.distance_to(rescue.bodies[patient].position)
 	return best
 
+## A shot body keeps its pose until someone picks it up or starts reviving it.
+func _plant_posed(patient: int) -> bool:
+	return _shot_deaths.has(patient) and not _being_rescued(patient) and RouteRescue.id_for(patient) not in held.values()
+
+## Host: once the shot body has fallen, plant it face down with the hips up. Not in water,
+## where the body floats instead.
+func _settle_shot_bodies(delta: float) -> void:
+	for patient: int in _shot_deaths:
+		var body: RigidBody3D = rescue.bodies.get(patient)
+		if not body or body.freeze or not _plant_posed(patient) or _water_at(body.global_position):
+			continue
+		var elapsed: float = float(_plant_time.get(patient, 0.0))
+		if RouteRescue.plant_weight(elapsed) <= 0.0 and body.linear_velocity.length() > 3.0:
+			continue
+		RouteRescue.settle_face_plant(RouteRescue.ragdoll(body), terrain.ground_sample_y(body.position), elapsed, delta)
+
 func _being_rescued(patient: int) -> bool:
 	for attempt: Array in _field_rescues.values():
 		if attempt[0] == patient:
@@ -2352,6 +2375,7 @@ func _revive_at(peer: int, at: Vector3, restored_health: float) -> void:
 	_drowning.erase(peer)
 	_movement[peer] = ExpeditionMovement.new()
 	health[peer] = maxf(float(health.get(peer,0.0)),restored_health)
+	_shot_deaths.erase(peer)
 	_stunned.erase(peer)
 	walkers[peer] = true
 
@@ -2794,6 +2818,7 @@ func _physics_process(delta: float) -> void:
 		rescue.update_losses(plan, -_start.z, held, _recovery_y)
 		if not finished and not failed:
 			_check_finish()
+		_settle_shot_bodies(delta)
 		if not failed:
 			_update_field_rescues(delta)
 			_update_slaps(delta)
@@ -3184,7 +3209,7 @@ func _publish() -> void:
 	if not batch.is_empty():
 		batches.append(batch)
 	var states := rescue.snapshot()
-	var route_state: Array = [finished, failed, health, _field_rescues, _pockets, _active_slots, _slaps, _drags, _prop_actions, _physics_clock, _handholds, _pulling, resources.equipment_remaining, _carry_anchors]
+	var route_state: Array = [finished, failed, health, _field_rescues, _pockets, _active_slots, _slaps, _drags, _prop_actions, _physics_clock, _handholds, _pulling, resources.equipment_remaining, _carry_anchors, _shot_deaths]
 	var vehicle: Array = []
 	if jeep:
 		vehicle = [jeep.progress, jeep.lateral, jeep.speed, jeep.position.y, driver, jeep.glass_broken, _seat_slots, _seat_steps.keys(), _open_doors(), jeep.rotation.y, jeep.gear, jeep.missing_parts, jeep.position, jeep.road_lean()]
@@ -3211,6 +3236,7 @@ func _snapshot(token: int, route_state: Array, vehicle: Array, poses: Dictionary
 	_pulling = route_state[11]
 	resources.apply_equipment_usage(route_state[12])
 	_carry_anchors = route_state[13]
+	_shot_deaths = route_state[14]
 	var host_time: float = float(route_state[9])
 	_note_host_time(host_time)
 	if jeep and not vehicle.is_empty():
@@ -3791,6 +3817,16 @@ func _update_view(delta: float) -> void:
 		var patient: RigidBody3D = rescue.bodies.get(attempt[0])
 		if patient:
 			RouteRescue.pose_field_patient(RouteRescue.ragdoll(patient), float(attempt[1]))
+	for peer: int in _plant_time.keys():
+		if not _shot_deaths.has(peer) or not rescue.bodies.has(peer):
+			_plant_time.erase(peer)
+	for peer: int in _shot_deaths:
+		var shot_body: RigidBody3D = rescue.bodies.get(peer)
+		if not shot_body:
+			continue
+		_plant_time[peer] = float(_plant_time.get(peer, 0.0)) + delta
+		if _plant_posed(peer):
+			RouteRescue.pose_face_plant(RouteRescue.ragdoll(shot_body), float(_plant_time[peer]))
 	for peer in _peers:
 		var body: CharacterBody3D = _peers[peer]
 		var in_cabin := _seat_slots.has(peer)

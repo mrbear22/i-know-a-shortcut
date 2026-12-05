@@ -272,6 +272,41 @@ func guide_face_up(helper: Vector3, delta: float) -> void:
 	chest.angular_velocity *= 0.30
 
 
+## Turn the body about the chest until its front lies within `tolerance` radians of `target`.
+func turn_front_toward(target: Vector3, delta: float, tolerance: float) -> void:
+	var chest: RigidBody3D = _segments.get("chest")
+	if not chest:
+		return
+	var front := chest_front()
+	var angle := front.angle_to(target)
+	if angle < tolerance:
+		return
+	var axis := front.cross(target).normalized()
+	if axis.length_squared() < 0.02:
+		axis = _root.global_basis.x.normalized()
+	var before := _root.global_transform
+	var turn := Basis(axis, minf(angle - tolerance, delta * 5.0))
+	var pivot := chest.global_position
+	var after := Transform3D((turn * before.basis).orthonormalized(), pivot + turn * (before.origin - pivot))
+	_root.global_transform = after
+	move_with_root(before, after)
+	chest.angular_velocity *= 0.3
+
+## Hold the hip body up at `height`, carrying the legs and part of the trunk hanging from it.
+func lift_hips(height: float, weight: float) -> void:
+	if weight < 0.005:
+		return
+	var carried: float = _root.mass
+	for name: String in ["thigh.L", "thigh.R", "shin.L", "shin.R", "foot.L", "foot.R", "chest"]:
+		var part: RigidBody3D = _segments.get(name)
+		if part:
+			carried += part.mass * (0.5 if name == "chest" else 1.0)
+	var error := height - _root.global_position.y
+	var upward := clampf(9.8 + error * 60.0 - _root.linear_velocity.y * 12.0, 0.0, 40.0) * weight
+	var level := -_root.linear_velocity * Vector3(1, 0, 1) * 4.0 * weight
+	_root.apply_central_force((Vector3.UP * upward + level) * carried)
+	_root.angular_velocity *= 1.0 - 0.15 * weight
+
 ## Swivel the ragdoll around the chest while turning the patient face up.
 func turn_at_collar(pivot: Vector3, yaw: float) -> void:
 	var before := _root.global_transform
