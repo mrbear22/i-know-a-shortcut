@@ -4,6 +4,7 @@ blender -b --python-exit-code 1 -P tools/blender/export_jungle_shortcut.py
 """
 from math import cos, exp, hypot, pi, sin
 from pathlib import Path
+import sys
 from random import Random
 
 import bmesh
@@ -11,6 +12,9 @@ import bpy
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_camp  # noqa: E402
+
 NAME = "jungle_shortcut"
 WATER = 2.29
 START = (0.1, 11.8)
@@ -20,6 +24,10 @@ GORGE = -23.6
 GORGE_FLOOR = -1.0
 STEP = -31.5
 STEP_RISE = 1.8
+# Camps: the start camp, then one beside each checkpoint, its fire toward the nearer wall.
+CAMPS = [("StartCamp", 3.4, 13.4, 1.0)] + [
+    (name, x + (1.9 if x > 0 else -1.9), z, 1.0 if x > 0 else -1.0)
+    for name, x, z in (('NearBank', 2.15, -1.4), ('FarBank', -2.1, -12.83), ('GorgeCamp', 2.4, -28.2))]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.context.preferences.filepaths.save_version = 0
 
@@ -280,18 +288,12 @@ size = Vector3(6.3, 3.8, 4.0)
         add(name, "Marker3D", parent, (f"position = Vector3({x:.3f}, {height:.3f}, {z:.3f})", *fields))
 
     marker("Start", *START)
-    marker("Equipment", 2.7, 13.0)
     marker("Recovery", 0, 0, y=-7.0)
     marker("Rest", 2.15, -1.4)
     x, z = FINISH
     add("Finish", "Area3D", fields=(f"position = Vector3({x}, {ground(x,z):.3f}, {z})",
         "collision_layer = 0", "collision_mask = 0", "monitoring = false", "monitorable = false"))
     add("Volume", "CollisionShape3D", "Finish", ("position = Vector3(0, 1.2, 0)", 'shape = SubResource("FinishVolume")'))
-    add("Sign", "Label3D", "Finish", ("position = Vector3(0, 1.8, 0)", "billboard = 1",
-        'text = "ФІНІШ"', "font_size = 56", "pixel_size = 0.0055", "outline_size = 10"))
-    add("GorgeSign", "Label3D", fields=(f"position = Vector3(-1.2, {ground(-1.2, GORGE + 2.9) + 1.7:.3f}, {GORGE + 2.9})",
-        "billboard = 1", 'text = "ОБЕРЕЖНО: УЩЕЛИНА"', "font_size = 44", "pixel_size = 0.0048",
-        "outline_size = 10", "modulate = Color(1, 0.78, 0.4, 1)"))
     add("WetGround")
     marker("Marsh", 0.0, -7.54, "WetGround", WATER, ("metadata/half_extents = Vector2(12.6, 3.43)",
            "metadata/footing = 0.10", "metadata/wading_depth = 0.21", "metadata/viscous_depth = 0.98",
@@ -299,12 +301,10 @@ size = Vector3(6.3, 3.8, 4.0)
     add("Checkpoints")
     for name, x, z in (("NearBank", 2.15, -1.4), ("FarBank", -2.10, -12.83), ("GorgeCamp", 2.4, -28.2)):
         marker(name, x, z, "Checkpoints", fields=("metadata/radius = 1.9",))
-        add("Marker", "Label3D", f"Checkpoints/{name}", ("position = Vector3(0, 1.0, 0)", "billboard = 1",
-            'text = "МІСЦЕ ЗБОРУ"', "font_size = 36", "pixel_size = 0.0044", "outline_size = 8",
-            "modulate = Color(1, 0.85, 0.45, 1)"))
-
         marker("Medkit", 0.83, 0.32, f"Checkpoints/{name}",
                ground(x + 0.83, z + 0.32) - ground(x, z), fields=('metadata/item = "medkit"',))
+
+    route_camp.nodes(add, marker, ground, CAMPS)
 
     def plant(name, model, x, z, scale, yaw, parent="Jungle", collision="", y=None):
         fields = [f"rotation = Vector3(0, {yaw:.4f}, 0)", f"scale = Vector3({scale}, {scale}, {scale})",
@@ -314,6 +314,7 @@ size = Vector3(6.3, 3.8, 4.0)
         marker(name, x, z, parent, ground(x, z) - 0.09 if y is None else y, fields)
 
     add("Jungle")
+    route_camp.dressing(plant, CAMPS, FINISH, ground)
     trees = ("CommonTree_4", "CommonTree_2", "PalmTree_1", "PalmTree_3", "Willow_2")
     shrubs = ("Fern", "Plant_4", "Plant_2", "Bush_1", "JungleGrass")
     for name, model, x, z, size, yaw in (

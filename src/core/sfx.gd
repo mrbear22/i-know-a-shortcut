@@ -239,28 +239,60 @@ const MUSIC := {
 }
 
 func music(track: String) -> void:
-	if DisplayServer.get_name() == "headless" or track == _bgm_name:
+	if track == _bgm_name:
 		return
-	_bgm_name = track
+	_playlist = []
+	var entry: Array = MUSIC.get(track, ["", 0.0])
+	_start_music(track, entry[0], entry[1], true)
+
+## A level's tracks (MP3 paths) play one after another, round and round, from the one
+## `first` picks. With none, the journey theme loops.
+var _playlist: Array = []
+var _playlist_at := 0
+const PLAYLIST_VOLUME := -26.0
+
+func playlist(tracks: Array, first: int) -> void:
+	if tracks.is_empty():
+		music("journey")
+		return
+	var key := "playlist:" + ",".join(tracks)
+	if key == _bgm_name:
+		return
+	_playlist = tracks.duplicate()
+	_playlist_at = posmod(first, _playlist.size())
+	_start_music(key, _playlist[_playlist_at], PLAYLIST_VOLUME, _playlist.size() == 1)
+
+func _next_track() -> void:
+	if _playlist.is_empty():
+		return
+	_playlist_at = (_playlist_at + 1) % _playlist.size()
+	_start_music(_bgm_name, _playlist[_playlist_at], PLAYLIST_VOLUME, false)
+
+func _start_music(key: String, path: String, volume: float, loop: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_bgm_name = key
 	if _bgm:
 		var old := _bgm
 		var tw := create_tween()
 		tw.tween_property(old, "volume_db", -40.0, 0.8)
 		tw.tween_callback(old.queue_free)
 		_bgm = null
-	if track == "" or not MUSIC.has(track):
+	if path.is_empty():
 		return
-	var stream: AudioStreamMP3 = AudioStreamMP3.load_from_file(MUSIC[track][0])
+	var stream: AudioStreamMP3 = AudioStreamMP3.load_from_file(path)
 	if stream == null:
 		return
-	stream.loop = true
+	stream.loop = loop
 	_bgm = AudioStreamPlayer.new()
 	_bgm.stream = stream
 	_bgm.volume_db = -30.0
 	_bgm.bus = "Music"
 	add_child(_bgm)
+	if not loop:
+		_bgm.finished.connect(_next_track)
 	_bgm.play()
-	create_tween().tween_property(_bgm, "volume_db", MUSIC[track][1], 1.2)
+	create_tween().tween_property(_bgm, "volume_db", volume, 1.2)
 
 ## Narrator: plays the recorded voice for a line if there is one; text-only lines stay
 ## silent. Subtitles are always shown by the caller.

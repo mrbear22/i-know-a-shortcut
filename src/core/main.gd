@@ -246,7 +246,7 @@ func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> v
 	journey.name = "Journey"
 	add_child(journey)
 	journey.setup(course.instantiate() as Node3D, run_seed, loadout, level_number)
-	Sfx.music("journey")
+	Sfx.playlist(Content.level_for(level_number, run_seed).get("music", []), hash([run_seed, "music"]))
 
 ## The scene of the level the run seed picks for a campaign stage, or null when no pack provides one.
 func _level_scene(number: int, run_seed: int = 0) -> PackedScene:

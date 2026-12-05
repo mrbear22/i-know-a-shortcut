@@ -1,7 +1,7 @@
 extends Node
 
 const PORT := 24739
-const ITEM := "tape_std"
+const ITEM := "medkit"
 
 func _ready() -> void:
 	call_deferred("_run")

@@ -112,16 +112,6 @@ static func _build_template(type: String, n: Node3D) -> Array:
 			if pro:
 				MK.part(n, MK.box(Vector3(0.23, 0.04, 0.37)), Color("e8792e"), Vector3(0, -0.1, 0))
 			size = Vector3(0.24, 0.24, 0.5)
-		"tape_std", "tape_long", "tape_rec":
-			MK.part(n, MK.box(Vector3(0.22, 0.055, 0.14)), Color("202024"))
-			var lc: Color = {"tape_std": Color("f4f0e6"), "tape_long": Color("f2c21b"), "tape_rec": Color("d9393b")}[type]
-			MK.part(n, MK.box(Vector3(0.16, 0.058, 0.07)), lc, Vector3(0, 0.001, 0.014))
-			size = Vector3(0.24, 0.07, 0.16)
-		"mic":
-			MK.part(n, MK.cyl(0.018, 0.022, 1.7), Color("2e2e33"), Vector3(0, 0, -0.55), Vector3(90, 0, 0))
-			MK.part(n, MK.capsule(0.09, 0.42), Color("8f8f86"), Vector3(0, 0, -1.45), Vector3(90, 0, 0))
-			MK.part(n, MK.box(Vector3(0.08, 0.06, 0.1)), Color("222222"), Vector3(0, -0.04, 0.25))
-			size = Vector3(0.2, 0.2, 1.4)
 		"binoculars":
 			# Sized for the big toy hands, so a palm on each barrel leaves the lenses clear.
 			for s in [-1, 1]:
@@ -130,21 +120,6 @@ static func _build_template(type: String, n: Node3D) -> Array:
 				MK.part(n, MK.cyl(0.045, 0.05, 0.03), Color("1f2219"), Vector3(0.085 * s, 0, 0.135), Vector3(90, 0, 0))
 			MK.part(n, MK.box(Vector3(0.1, 0.05, 0.11)), Color("2a2a2a"))
 			size = Vector3(0.32, 0.15, 0.29)
-		"banana":
-			for k in 3:
-				MK.part(n, MK.capsule(0.045, 0.3), Color("f2d03b"), Vector3((k - 1) * 0.06, 0, 0), Vector3(70, 0, (k - 1) * 12.0))
-			MK.part(n, MK.cyl(0.02, 0.02, 0.06), Color("6b4a2a"), Vector3(0, 0.05, 0.12), Vector3(70, 0, 0))
-			size = Vector3(0.22, 0.12, 0.3)
-		"meat":
-			MK.part(n, MK.sphere(0.14), Color("c0392b"), Vector3.ZERO, Vector3.ZERO, Vector3(1.3, 0.8, 1.0))
-			MK.part(n, MK.cyl(0.03, 0.03, 0.3), Color("f4f0e6"), Vector3(0.18, 0, 0), Vector3(0, 0, 90))
-			MK.part(n, MK.sphere(0.045), Color("f4f0e6"), Vector3(0.33, 0.03, 0))
-			MK.part(n, MK.sphere(0.045), Color("f4f0e6"), Vector3(0.33, -0.03, 0))
-			size = Vector3(0.42, 0.2, 0.26)
-		"airhorn":
-			MK.part(n, MK.cyl(0.06, 0.06, 0.2), Color("d9393b"), Vector3(0, 0, 0.05), Vector3(90, 0, 0))
-			MK.part(n, MK.cyl(0.09, 0.02, 0.2), Color("f4f0e6"), Vector3(0, 0, -0.14), Vector3(90, 0, 0))
-			size = Vector3(0.18, 0.18, 0.42)
 		"medkit":
 			MK.part(n, MK.box(Vector3(0.32, 0.2, 0.24)), Color("f4f0e6"))
 			MK.part(n, MK.box(Vector3(0.18, 0.205, 0.05)), Color("d9393b"))

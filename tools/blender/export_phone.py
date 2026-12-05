@@ -63,16 +63,17 @@ slab("Volume rocker", (0.065, 0, 0.062), (0.032, 0.009, 0.004), 0.001, frame)
 slab("Power button", (-0.033, 0, 0.062), (0.015, 0.009, 0.004), 0.001, frame)
 
 # Filmed upright in the right hand: the item definition turns the phone so the lenses (-X)
-# face up. The palm lies on the back of the lower half, below the lenses, the fingers reach
-# across it and hook round the far long edge, and the thumb presses the near edge. The socket
-# is that hold: X toward the thumb and index (up the phone) and Z toward the back of the hand
-# (+Y, out of the case), which glTF turns into Godot's X and Z.
+# face up. The hand holds the lower half, below the lenses: the palm on the outer long edge,
+# the fingers round the back and the thumb over the screen, the back of the hand facing out
+# away from the body. glTF turns a node's local axes with the scene, so Godot's X is the X
+# column here (toward the thumb and index, up the phone) and Godot's Z, toward the back of
+# the hand, is the negated Y column (out past +Z).
 grip = bpy.data.objects.new("GripRight", None)
 bpy.context.collection.objects.link(grip)
 grip.matrix_world = Matrix.Translation((0.075, 0.0, 0.0)) @ Matrix((
 	(-1.0, 0.0, 0.0),
+	(0.0, 0.0, -1.0),
 	(0.0, -1.0, 0.0),
-	(0.0, 0.0, 1.0),
 )).to_4x4()
 
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / "art/items/phone.blend"))

@@ -10,8 +10,9 @@ import bpy
 from mathutils import Matrix, Vector
 
 
-OUTPUT = Path(__file__).resolve().parents[2] / "assets" / "characters" / "man1_fitted.glb"
-WARDROBE_SOURCE = OUTPUT.with_name("man1.glb")
+ROOT = Path(__file__).resolve().parents[2]
+OUTPUT = ROOT / "assets" / "characters" / "man1_fitted.glb"
+WARDROBE_SOURCE = ROOT / "archive" / "characters" / "man1-legacy" / "export" / "man1.glb"
 CENTER_X = -0.068
 PARTS = {
     "Тіло · голова, груди й руки": ("Fitted_skin", "body"),

@@ -38,6 +38,7 @@ window/stretch/aspect="expand"
 3d_physics/layer_3="items"
 3d_physics/layer_4="animals"
 3d_physics/layer_7="walking explorers"
+3d_physics/layer_8="prop damage targets"
 
 [physics]
 

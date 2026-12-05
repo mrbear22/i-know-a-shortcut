@@ -1,6 +1,6 @@
 class_name ItemDB extends RefCounted
 ## Physical items. "shop": sold in the HQ store. "fans": channel subscribers needed to unlock.
-## Behaviour is keyed by "use" (camera, mic, binoculars, melee, firearm, bait, horn, medkit, tape);
+## Behaviour is keyed by "use" (camera, mic, binoculars, melee, firearm, medkit);
 ## weapons and binoculars are driven by RouteWeapons.
 
 ## Items that are gear (kept in team storage and lost if abandoned in the jungle).

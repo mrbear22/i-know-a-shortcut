@@ -18,6 +18,9 @@ var leg_l: Node3D
 var leg_r: Node3D
 var hand_r: Node3D
 var eyes: Array = []
+## A load held out in front or lifted over the head may lie past the short arms. While this
+## is set for the frame, each gripping arm reaches toward its hold as far as it goes, straight
+## at most, instead of letting go. animate() clears it.
 var _phase := 0.0
 var _blink := 2.0
 var _tumble := 0.0
@@ -35,6 +38,9 @@ var _holds := {}
 var _throw_grip: Dictionary = {}
 var _rest_finger_curl := 0.0
 var _headless: bool = false
+var _wearable_hat: BoneAttachment3D
+var _hat_model_path: String = ""
+var _hat_head_points := PackedVector3Array()
 
 ## Collapses the head (and the hat on it) for a camera that sits at the eyes. The head and
 ## whatever hangs beside it from the same parent at its height (a face mask) shrink to a point
@@ -44,6 +50,8 @@ func set_headless(active: bool) -> void:
 	if _headless == active:
 		return
 	_headless = active
+	if is_instance_valid(_wearable_hat):
+		_wearable_hat.visible = not active
 	var head_index: int = rig_bone("head")
 	if head_index < 0:
 		if head:
@@ -77,6 +85,9 @@ func set_look(p_look: Dictionary) -> void:
 	_rig = {}
 	_motion = {}
 	_backpack = null
+	_wearable_hat = null
+	_hat_model_path = ""
+	_hat_head_points.clear()
 	_pack_items = null
 	_pack_kinds = []
 	_skel = null
@@ -90,6 +101,7 @@ func set_look(p_look: Dictionary) -> void:
 	_grip_points.clear()
 	_hold_blend.clear()
 	_holds.clear()
+	_support_arm_positions.clear()
 	_throw_grip.clear()
 	_headless = false
 	for c in get_children():
@@ -386,6 +398,65 @@ func _wears_backpack() -> bool:
 	var shirt: Dictionary = CosmeticDB.get_def("shirt", look["shirt"])
 	return look["shirt"] != "field_safari" and (str(shirt.get("mesh", "")).is_empty() or not supports_wardrobe_item(shirt))
 
+func _load_hat(hat: Dictionary) -> bool:
+	var path: String = hat.get("glb", "")
+	if is_instance_valid(_wearable_hat):
+		if _hat_model_path == path:
+			return true
+		_wearable_hat.hide()
+		_wearable_hat.queue_free()
+		_wearable_hat = null
+	_hat_model_path = ""
+	var index: int = rig_bone("head")
+	var scene: PackedScene = Content.model(path) if not path.is_empty() else null
+	if index < 0 or not scene:
+		return false
+	var rest: Transform3D = ItemModels._relative(_glb, _skel) * _skel.get_bone_global_rest(index)
+	if _hat_head_points.is_empty():
+		for node in _glb.find_children("*", "MeshInstance3D", true, false):
+			var mesh_node := node as MeshInstance3D
+			var label := String(mesh_node.name)
+			if not mesh_node.mesh or label.begins_with("Hat_") or label.begins_with("Glasses_") or label.begins_with("Bandana"):
+				continue
+			var local: Transform3D = ItemModels._relative(_glb, mesh_node)
+			for surface: int in mesh_node.mesh.get_surface_count():
+				var vertices: PackedVector3Array = mesh_node.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+				for vertex: Vector3 in vertices:
+					var point: Vector3 = local * vertex
+					if point.y > rest.origin.y + 0.08:
+						_hat_head_points.append(point)
+	var top: float = rest.origin.y + 0.15
+	for point: Vector3 in _hat_head_points:
+		top = maxf(top, point.y)
+	var height: float = top - rest.origin.y
+	var seat: float = top - height * float(hat.get("seat", 0.29))
+	var minimum := Vector2(INF, INF)
+	var maximum := Vector2(-INF, -INF)
+	for point: Vector3 in _hat_head_points:
+		if absf(point.y - seat) <= maxf(0.026, height * 0.10):
+			var xz := Vector2(point.x, point.z)
+			minimum = minimum.min(xz)
+			maximum = maximum.max(xz)
+	var span: Vector2 = (maximum - minimum) * 1.055
+	var center: Vector2 = (maximum + minimum) * 0.5
+	if not span.is_finite() or span.x <= 0.0 or span.y <= 0.0:
+		span = Vector2.ONE * height
+		center = Vector2(rest.origin.x, rest.origin.z)
+	var fitted := Transform3D(
+		Basis.from_scale(Vector3(span.x, sqrt(span.x * span.y), span.y)),
+		Vector3(center.x, seat, center.y)
+	)
+	var instance := scene.instantiate() as Node3D
+	_wearable_hat = BoneAttachment3D.new()
+	_wearable_hat.name = "FittedHeadwear"
+	_wearable_hat.bone_idx = index
+	_skel.add_child(_wearable_hat)
+	_wearable_hat.add_child(instance)
+	instance.transform = rest.affine_inverse() * fitted
+	_wearable_hat.visible = not _headless
+	_hat_model_path = path
+	return true
+
 func _show(name: String, on: bool, tint := Color(0, 0, 0, 0), surface := 0) -> void:
 	var m := _mesh(name)
 	if m == null:
@@ -407,15 +478,16 @@ func _apply_wardrobe() -> void:
 	var band: Dictionary = CosmeticDB.get_def("bandana", look["bandana"])
 	var gl: Dictionary = CosmeticDB.get_def("glasses", look["glasses"])
 	var skin: Color = CosmeticDB.get_def("skin", look["skin"])["color"]
+	var imported_hat: bool = _load_hat(hat)
 	var hat_mesh: String = HAT_MESH.get(hat["style"], "Hat_pith")
 	for h in ["Hat_pith", "Hat_ranger", "Hat_bucket", "Hat_navy", "Hat_cap"]:
-		var selected: bool = h == hat_mesh and hat["style"] != "none"
+		var selected: bool = not imported_hat and h == hat_mesh and hat["style"] != "none"
 		_show(h, selected)
 		_show(h + "_buckle", selected)
-	_show("Hat_cap_visor", hat["style"] == "cap")
-	_show("Hat_cap_logo", hat["style"] == "cap")
-	_show("Hat_goggles", hat["style"] == "pith_goggles")
-	_show("Hat_goggles_bridge", hat["style"] == "pith_goggles")
+	_show("Hat_cap_visor", not imported_hat and hat["style"] == "cap")
+	_show("Hat_cap_logo", not imported_hat and hat["style"] == "cap")
+	_show("Hat_goggles", not imported_hat and hat["style"] == "pith_goggles")
+	_show("Hat_goggles_bridge", not imported_hat and hat["style"] == "pith_goggles")
 	var style: String = look["shirt"]
 	if not supports_wardrobe_item(shirt):
 		style = CosmeticDB.DEFAULT_LOOK["shirt"]
@@ -896,8 +968,12 @@ func _turn_bones(axis_global: Vector3, angles: Dictionary) -> void:
 var _scarf_motion := Vector3.ZERO
 var _scarf_velocity := Vector3.ZERO
 var _scarf_phase := 0.0
+var _support_arm_positions: Dictionary = {}
 
 func animate(anim: int, a0: float, a1: float, dt: float, holding := false, look_yaw := 0.0, sprint := false, vertical_speed := 0.0) -> void:
+	for bone: int in _support_arm_positions:
+		_skel.set_bone_pose_position(bone, _support_arm_positions[bone])
+	_support_arm_positions.clear()
 	_blink -= dt
 	var blink_s := 1.0
 	if _blink < 0.0:
@@ -1415,38 +1491,12 @@ func clear_of_torso(point: Vector3, side: int, margin := 0.07) -> Vector3:
 	local.z = radial.y * rz
 	return global_transform * local
 
-func pose_carried_grip(contacts: Dictionary, delta: float) -> void:
-	if not _skel:
-		return
-	_skel.force_update_all_bone_transforms()
-	for side: int in [1, -1]:
-		if not contacts.has(side):
-			continue
-		var suffix: String = _right if side > 0 else _left
-		var arm: int = rig_bone("upper_arm." + suffix)
-		var forearm: int = rig_bone("forearm." + suffix)
-		var hand: int = rig_bone("hand." + suffix)
-		if mini(arm, mini(forearm, hand)) < 0:
-			continue
-		var shoulder_at: Vector3 = _skel.to_global(_skel.get_bone_global_pose(arm).origin)
-		var elbow_at: Vector3 = _skel.to_global(_skel.get_bone_global_pose(forearm).origin)
-		var hand_at: Vector3 = _skel.to_global(_skel.get_bone_global_pose(hand).origin)
-		var entry: Variant = contacts[side]
-		var target: Vector3 = (entry as HandHold).palm_point() if entry is HandHold else (entry as Array)[0]
-		var reach: float = shoulder_at.distance_to(elbow_at) + elbow_at.distance_to(hand_at)
-		if to_local(target).z > -0.06 or shoulder_at.distance_to(target) > reach * 1.18:
-			contacts.erase(side)
-			_grip_points.erase(side)
-			_grip_blend.erase(side)
-	pose_grip(contacts, delta)
-
-
-func pose_item_grip(contacts: Dictionary, delta: float, avoid_torso: bool, steady_elbows: bool) -> void:
+func pose_item_grip(contacts: Dictionary, delta: float, avoid_torso: bool, steady_elbows: bool, support_load: bool = false) -> void:
 	for side: int in contacts:
 		var uses_handle: bool = contacts[side] is HandHold
 		_grip_blend[side] = 0.0 if uses_handle else 1.0
 		_hold_blend[side] = 1.0 if uses_handle else 0.0
-	pose_grip(contacts, delta, avoid_torso, steady_elbows)
+	pose_grip(contacts, delta, avoid_torso, steady_elbows, true, support_load)
 
 func remember_throw_grip(contacts: Dictionary) -> void:
 	_throw_grip.clear()
@@ -1491,7 +1541,7 @@ func pose_prop_release(elapsed: float, duration: float) -> void:
 
 ## Apply grip targets after the normal locomotion pose. The solve preserves bone lengths.
 ## A side may carry a surface contact (an Array) or a HandHold around part of an item.
-func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true, steady_elbows: bool = false, shaft_grip: bool = true) -> void:
+func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true, steady_elbows: bool = false, shaft_grip: bool = true, support_load: bool = false) -> void:
 	if not _skel:
 		return
 	var closed: Array = []
@@ -1512,7 +1562,7 @@ func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true, ste
 		var weight := move_toward(float(_grip_blend.get(side, 0.0)), 0.0 if contact.is_empty() else 1.0, delta * 9.0)
 		_grip_blend[side] = weight
 		if weight > 0.0 and not (contact.is_empty() and previous.is_empty()):
-			_solve_grip_arm(suffix, side, contact if not contact.is_empty() else previous, weight)
+			_solve_grip_arm(suffix, side, contact if not contact.is_empty() else previous, weight, support_load)
 		var grip_curl := float(_grip_points.get(side, [null, null, 0.0])[2])
 		var wraps: float = weight if not contact.is_empty() and contact.size() > 5 else 0.0
 		_pose_digits(suffix, lerpf(_rest_finger_curl, grip_curl, weight), wraps)
@@ -1522,7 +1572,7 @@ func pose_grip(contacts: Dictionary, delta: float, avoid_torso: bool = true, ste
 		var hold_weight: float = move_toward(float(_hold_blend.get(side, 0.0)), 1.0 if hold else 0.0, delta * 9.0)
 		_hold_blend[side] = hold_weight
 		if hold_weight > 0.0 and _holds.has(side):
-			closed.append_array(_pose_hold(suffix, side, _holds[side], hold_weight, closed, delta if steady_elbows else 0.0, shaft_grip))
+			closed.append_array(_pose_hold(suffix, side, _holds[side], hold_weight, closed, delta if steady_elbows else 0.0, shaft_grip, support_load))
 		elif hold_weight <= 0.0:
 			_holds.erase(side)
 
@@ -1596,7 +1646,19 @@ func _wrist_goal(suffix: String, contact: Array, wrist: Transform3D) -> Array:
 			aim -= finger_direction * palm_offset
 	return [aim, normal, finger_direction]
 
-func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -> void:
+## Extend the toy arms by just the missing reach, distributing it across both segments.
+## The unmodified lengths are restored before the next base animation pose.
+func _extend_support_arm(lower: int, hand: int, length: float, distance: float) -> float:
+	var ratio: float = clampf((distance + 0.006) / length, 1.0, 1.6)
+	if ratio > 1.0:
+		for bone: int in [lower, hand]:
+			var original: Vector3 = _support_arm_positions.get(bone, _skel.get_bone_pose_position(bone))
+			_support_arm_positions[bone] = original
+			_skel.set_bone_pose_position(bone, original * ratio)
+		_skel.force_update_all_bone_transforms()
+	return ratio
+
+func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float, support_load: bool) -> void:
 	var upper: int = rig_bone("upper_arm." + suffix)
 	var lower: int = rig_bone("forearm." + suffix)
 	var hand: int = rig_bone("hand." + suffix)
@@ -1621,6 +1683,12 @@ func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -
 	if direction.is_zero_approx():
 		return
 	var dragging: bool = contact.size() > 4 and contact[4]
+	if support_load and not contact.is_empty():
+		var ratio: float = _extend_support_arm(lower, hand, upper_length + lower_length, toward.length())
+		elbow = _skel.get_bone_global_pose(lower)
+		wrist = _skel.get_bone_global_pose(hand)
+		upper_length *= ratio
+		lower_length *= ratio
 	var minimum := absf(upper_length - lower_length) + 0.002
 	var maximum := upper_length + lower_length - 0.002
 	if dragging:
@@ -1632,6 +1700,10 @@ func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -
 	var across := (to_skeleton.basis * (global_basis * Vector3(side * 0.56, -1.0, 0.18))).normalized()
 	if dragging:
 		across = (to_skeleton.basis * (global_basis * Vector3(side * 0.71, -0.34, -0.38))).normalized()
+	elif handle_grip and finger_direction.dot(global_basis.y.normalized()) > 0.7:
+		# A hand steadying a load overhead, fingers up its side, keeps the elbow out wide to
+		# its side and a little down, the forearm standing beside the head.
+		across = (to_skeleton.basis * (global_basis * Vector3(side, -0.35, 0.0))).normalized()
 	elif handle_grip:
 		across = across.lerp(-finger_direction, 0.36).normalized()
 	var axis := (across - direction * across.dot(direction)).normalized()
@@ -1639,8 +1711,10 @@ func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -
 		return
 	var projection := (upper_length * upper_length + distance * distance - lower_length * lower_length) / (2.0 * distance)
 	var bend := sqrt(maxf(0.0, upper_length * upper_length - projection * projection))
-	var joint := shoulder.origin + direction * projection + axis * bend
 	var end := shoulder.origin + direction * distance
+	if handle_grip and not dragging:
+		axis = _relaxed_elbow(suffix, side, axis, direction, shoulder.origin + direction * projection, bend, end, Basis(finger_direction.cross(normal), finger_direction, normal))
+	var joint := shoulder.origin + direction * projection + axis * bend
 	if dragging:
 		var old_upper := (elbow.origin - shoulder.origin).normalized()
 		var new_upper := (joint - shoulder.origin).normalized()
@@ -1674,7 +1748,100 @@ func _solve_grip_arm(suffix: String, side: int, contact: Array, weight: float) -
 		var twist := 0.0 if desired.length_squared() < 0.0001 else inherited.z.signed_angle_to(desired, wrist_axis)
 		_set_bone_basis(hand, Basis(wrist_axis, sin(twist) * 0.43) * inherited, weight)
 	elif not palm_normal.is_zero_approx():
-		_set_bone_basis(hand, Basis(palm_axis.cross(palm_normal), palm_axis, palm_normal), weight)
+		# The forearm turns to face the palm the right way, as a real one does; the wrist
+		# itself only bends.
+		var hand_basis := Basis(palm_axis.cross(palm_normal), palm_axis, palm_normal)
+		var forearm: Basis = _skel.get_bone_global_pose(lower).basis.orthonormalized()
+		var rest: Quaternion = _skel.get_bone_rest(hand).basis.get_rotation_quaternion()
+		var relative: Quaternion = (rest.inverse() * (forearm.inverse() * hand_basis).get_rotation_quaternion()).normalized()
+		_set_bone_basis(lower, forearm * Basis(Vector3.UP, wrapf(2.0 * atan2(relative.y, relative.w), -PI, PI)), weight)
+		_skel.force_update_all_bone_transforms()
+		_set_bone_basis(hand, _wrist_within_limits(suffix, hand_basis), weight)
+
+## How far a wrist bends past its natural range (1 at the limit) when the forearm runs along
+## `forearm_dir` and the hand takes `hand_basis` (skeleton space), the forearm free to turn
+## so the wrist never twists. The palm faces the hand's -Z and the thumb lies to one side
+## along X: about 75° toward the palm, 65° back, 20° toward the thumb and 35° away.
+func _wrist_strain(suffix: String, forearm_dir: Vector3, hand_basis: Basis) -> float:
+	var hand: int = rig_bone("hand." + suffix)
+	var lower: int = rig_bone("forearm." + suffix)
+	var thumb: int = rig_bone("thumb.01." + suffix)
+	if mini(hand, lower) < 0:
+		return 0.0
+	var rest: Transform3D = _skel.get_bone_global_rest(hand).orthonormalized()
+	var neutral: Vector3 = (rest.basis.inverse() * (rest.origin - _skel.get_bone_global_rest(lower).origin)).normalized()
+	var thumb_side: float = signf((rest.affine_inverse() * _skel.get_bone_global_rest(thumb).origin).x) if thumb >= 0 else 1.0
+	var seen: Vector3 = (hand_basis.orthonormalized().inverse() * forearm_dir).normalized()
+	var flex: float = asin(clampf(seen.z, -1.0, 1.0)) - asin(clampf(neutral.z, -1.0, 1.0))
+	var toward_thumb: float = (asin(clampf(seen.x, -1.0, 1.0)) - asin(clampf(neutral.x, -1.0, 1.0))) * -thumb_side
+	var flex_limit: float = deg_to_rad(75.0 if flex > 0.0 else 65.0)
+	var side_limit: float = deg_to_rad(20.0 if toward_thumb > 0.0 else 35.0)
+	return Vector2(flex / flex_limit, toward_thumb / side_limit).length()
+
+## `hand_basis` (skeleton space) as far as a wrist on the posed forearm can take it. The
+## forearm makes the turn of the palm; whatever turn it could not make the wrist adds only up
+## to MAX_WRIST_TWIST, and the wrist bends no further than _wrist_strain allows.
+func _wrist_within_limits(suffix: String, hand_basis: Basis) -> Basis:
+	var hand: int = rig_bone("hand." + suffix)
+	var lower: int = rig_bone("forearm." + suffix)
+	if mini(hand, lower) < 0:
+		return hand_basis
+	var forearm: Transform3D = _skel.get_bone_global_pose(lower)
+	var frame: Basis = forearm.basis.orthonormalized() * _skel.get_bone_rest(hand).basis.orthonormalized()
+	var relative: Quaternion = (frame.inverse() * hand_basis.orthonormalized()).get_rotation_quaternion()
+	var twist := Quaternion(0.0, relative.y, 0.0, relative.w)
+	if twist.length_squared() > 0.000001:
+		twist = twist.normalized()
+		var angle: float = wrapf(2.0 * atan2(twist.y, twist.w), -PI, PI)
+		relative = relative * twist.inverse() * Quaternion(Vector3.UP, clampf(angle, -MAX_WRIST_TWIST, MAX_WRIST_TWIST))
+	var along: Vector3 = (_skel.get_bone_global_pose(hand).origin - forearm.origin).normalized()
+	return _within_wrist_range(suffix, along, frame * Basis(relative))
+
+## How far a wrist itself turns about the forearm: the forearm bones make the rest.
+const MAX_WRIST_TWIST: float = 0.26
+
+## `hand_basis` (skeleton space) turned toward the forearm, along `forearm_dir`, just enough
+## that the wrist bends no further than it can. An arm at full length short of its hold
+## points the hand at it instead of kinking the wrist to lay the palm on.
+func _within_wrist_range(suffix: String, forearm_dir: Vector3, hand_basis: Basis) -> Basis:
+	if _wrist_strain(suffix, forearm_dir, hand_basis) <= 1.0:
+		return hand_basis
+	var hand: int = rig_bone("hand." + suffix)
+	var rest: Transform3D = _skel.get_bone_global_rest(hand).orthonormalized()
+	var neutral: Vector3 = (rest.basis.inverse() * (rest.origin - _skel.get_bone_global_rest(rig_bone("forearm." + suffix)).origin)).normalized()
+	var seen: Vector3 = (hand_basis.orthonormalized().inverse() * forearm_dir).normalized()
+	var bent: Quaternion = hand_basis.orthonormalized().get_rotation_quaternion()
+	var straight: Quaternion = (hand_basis.orthonormalized() * Basis(Quaternion(neutral, seen))).get_rotation_quaternion()
+	var low: float = 0.0
+	var high: float = 1.0
+	for _step: int in 8:
+		var middle: float = (low + high) * 0.5
+		if _wrist_strain(suffix, forearm_dir, Basis(bent.slerp(straight, middle))) > 1.0:
+			low = middle
+		else:
+			high = middle
+	return Basis(bent.slerp(straight, high))
+
+## The elbow swings round the shoulder-to-wrist line, from `axis` (toward the elbow, skeleton
+## space), to where the wrist bends least toward the hand's `hand_basis`: a real arm turns
+## the elbow out or down rather than kink the wrist. It keeps near `axis`, never tucks in
+## across the body and stays below the shoulder line, so a forearm raised to the face comes
+## up from below.
+func _relaxed_elbow(suffix: String, side: int, axis: Vector3, direction: Vector3, center: Vector3, radius: float, end: Vector3, hand_basis: Basis) -> Vector3:
+	var turn: Basis = _skel.global_basis.orthonormalized().inverse()
+	var outward: Vector3 = (turn * (global_basis * Vector3(side, 0.0, 0.0))).normalized()
+	var up: Vector3 = (turn * global_basis.y).normalized()
+	var best: Vector3 = axis
+	var lowest: float = INF
+	for step: int in range(-6, 7):
+		var swing: float = step * deg_to_rad(15.0)
+		var candidate: Vector3 = axis.rotated(direction, swing)
+		var strain: float = _wrist_strain(suffix, (end - (center + candidate * radius)).normalized(), hand_basis)
+		var cost: float = maxf(0.0, strain - 1.0) * 3.0 + strain * 0.1 + absf(swing) / PI * 0.6 			+ maxf(0.0, -candidate.dot(outward) - 0.2) * 2.0 + maxf(0.0, candidate.dot(up) + 0.2) * 4.0
+		if cost < lowest:
+			lowest = cost
+			best = candidate
+	return best
 
 func _aim_bone(index: int, current: Basis, from: Vector3, to: Vector3, weight: float) -> void:
 	if not from.is_zero_approx() and not to.is_zero_approx():
@@ -1840,7 +2007,7 @@ static func _fist_palm(fist: Dictionary, hold: HandHold) -> Vector3:
 ## Hold one hand on an item: slide it where the arm reaches, lay the fist on the hold, then
 ## close every finger joint on the item. Returns the finger capsules [from, to, radius] in
 ## world space, which a second hand closes over instead of passing through.
-func _pose_hold(suffix: String, side: int, hold: HandHold, weight: float, obstacles: Array, elbow_delta: float, shaft_grip: bool) -> Array:
+func _pose_hold(suffix: String, side: int, hold: HandHold, weight: float, obstacles: Array, elbow_delta: float, shaft_grip: bool, support_load: bool) -> Array:
 	if _fist(suffix).is_empty() or mini(rig_bone("upper_arm." + suffix), rig_bone("forearm." + suffix)) < 0:
 		return []
 	_skel.force_update_all_bone_transforms()
@@ -1850,7 +2017,7 @@ func _pose_hold(suffix: String, side: int, hold: HandHold, weight: float, obstac
 		var choice: Array = _shaft_hand_pose(suffix, side, reached, obstacles, elbow_delta)
 		reached = choice[0]
 		elbow_axis = choice[1]
-	_reach_wrist(suffix, side, _hold_wrist(suffix, reached, obstacles), weight, elbow_delta, elbow_axis)
+	_reach_wrist(suffix, side, _hold_wrist(suffix, reached, obstacles), weight, elbow_delta, elbow_axis, support_load)
 	return _close_hand(suffix, reached, weight, obstacles)
 
 ## Choose both the palm's place around a shaft and the elbow that supports it.
@@ -1972,7 +2139,7 @@ func _reachable_hold(suffix: String, hold: HandHold, obstacles: Array) -> HandHo
 ## Bring the wrist to `wrist` (world). The elbow goes where the forearm runs on into the hand,
 ## so the wrist stays nearly straight, leaning down and out like a resting arm; the forearm
 ## then rolls with the hand, as a real forearm does, and the wrist only bends.
-func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float, elbow_delta: float, planned_elbow: Vector3) -> void:
+func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float, elbow_delta: float, planned_elbow: Vector3, support_load: bool = false) -> void:
 	var upper: int = rig_bone("upper_arm." + suffix)
 	var lower: int = rig_bone("forearm." + suffix)
 	var hand: int = rig_bone("hand." + suffix)
@@ -1987,6 +2154,12 @@ func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float, 
 		return
 	var goal: Vector3 = to_skeleton * wrist.origin
 	var hand_basis: Basis = turn * wrist.basis
+	if support_load:
+		var ratio: float = _extend_support_arm(lower, hand, upper_length + lower_length, shoulder.origin.distance_to(goal))
+		elbow = _skel.get_bone_global_pose(lower)
+		palm = _skel.get_bone_global_pose(hand)
+		upper_length *= ratio
+		lower_length *= ratio
 	var reach: Array = _arm_circle(shoulder.origin, goal, upper_length, lower_length)
 	if reach.is_empty():
 		return
@@ -2005,8 +2178,9 @@ func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float, 
 	elif steady_elbows and not resting_axis.is_zero_approx():
 		var bend_turn: float = resting_axis.signed_angle_to(axis, direction)
 		axis = resting_axis.rotated(direction, _limited_arm_roll(bend_turn, deg_to_rad(36.0)))
+	axis = _relaxed_elbow(suffix, side, axis, direction, elbow_center, bend_radius, end, hand_basis)
 	if not planned_elbow.is_zero_approx():
-		axis = planned_elbow
+		axis = _relaxed_elbow(suffix, side, planned_elbow, direction, elbow_center, bend_radius, end, hand_basis)
 	elif steady_elbows:
 		var last_axis: Vector3 = _elbow_axes.get(side, axis)
 		last_axis = last_axis.slide(direction).normalized()
@@ -2029,7 +2203,7 @@ func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float, 
 	var forearm: Basis = _skel.get_bone_global_pose(lower).basis.orthonormalized()
 	var relative: Quaternion = (rest.inverse() * (forearm.inverse() * hand_basis).get_rotation_quaternion()).normalized()
 	var twist: float = wrapf(2.0 * atan2(relative.y, relative.w), -PI, PI)
-	var forearm_roll: float = _limited_arm_roll(twist, deg_to_rad(45.0)) if steady_elbows else clampf(twist, -2.4, 2.4)
+	var forearm_roll: float = _limited_arm_roll(twist, deg_to_rad(85.0)) if steady_elbows else twist
 	var roll_axis: Vector3 = Vector3.UP
 	if steady_elbows:
 		var previous_roll: float = _forearm_rolls.get(side, forearm_roll)
@@ -2040,7 +2214,7 @@ func _reach_wrist(suffix: String, side: int, wrist: Transform3D, weight: float, 
 		roll_axis = (forearm.inverse() * arm_span).normalized()
 	_set_bone_basis(lower, forearm * Basis(roll_axis, forearm_roll), weight)
 	_skel.force_update_all_bone_transforms()
-	_set_bone_basis(hand, hand_basis, weight)
+	_set_bone_basis(hand, _wrist_within_limits(suffix, hand_basis), weight)
 
 static func _arm_circle(shoulder: Vector3, wrist: Vector3, upper: float, lower: float) -> Array:
 	var toward: Vector3 = wrist - shoulder

@@ -10,6 +10,7 @@ up to the finish on a mesa shelf.
 """
 from math import cos, exp, floor, hypot, pi, sin
 from pathlib import Path
+import sys
 from random import Random
 
 import bmesh
@@ -18,6 +19,9 @@ from mathutils import Vector
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import route_camp  # noqa: E402
+
 NAME = "desert_shortcut"
 BANK = 1.6
 QUICKSAND = 1.45
@@ -29,6 +33,10 @@ GORGE = -23.6
 GORGE_FLOOR = -1.0
 STEP = -31.5
 STEP_RISE = 1.8
+# Camps: the start camp, then one beside each checkpoint, its fire toward the nearer wall.
+CAMPS = [("StartCamp", 3.4, 13.4, 1.0)] + [
+    (name, x + (1.9 if x > 0 else -1.9), z, 1.0 if x > 0 else -1.0)
+    for name, x, z in (('NearBank', 2.2, -1.2), ('FarBank', -2.0, -15.2), ('GorgeCamp', 2.4, -28.2))]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.context.preferences.filepaths.save_version = 0
 
@@ -409,23 +417,13 @@ size = Vector3(6.3, 3.8, 4.0)
         height = ground(x, z) if y is None else y
         add(name, "Marker3D", parent, (f"position = Vector3({x:.3f}, {height:.3f}, {z:.3f})", *fields))
 
-    def sign(name, text, x, z, lift=1.7):
-        add(name, "Label3D", fields=(f"position = Vector3({x}, {ground(x, z) + lift:.3f}, {z})",
-            "billboard = 1", f'text = "{text}"', "font_size = 44", "pixel_size = 0.0048",
-            "outline_size = 10", "modulate = Color(1, 0.78, 0.4, 1)"))
-
     marker("Start", *START)
-    marker("Equipment", 2.7, 13.2)
     marker("Recovery", 0, 0, y=-7.0)
     marker("Rest", 2.2, -1.2)
     x, z = FINISH
     add("Finish", "Area3D", fields=(f"position = Vector3({x}, {ground(x,z):.3f}, {z})",
         "collision_layer = 0", "collision_mask = 0", "monitoring = false", "monitorable = false"))
     add("Volume", "CollisionShape3D", "Finish", ("position = Vector3(0, 1.2, 0)", 'shape = SubResource("FinishVolume")'))
-    add("Sign", "Label3D", "Finish", ("position = Vector3(0, 1.8, 0)", "billboard = 1",
-        'text = "ФІНІШ"', "font_size = 56", "pixel_size = 0.0055", "outline_size = 10"))
-    sign("QuicksandSign", "ОБЕРЕЖНО: СИПУЧІ ПІСКИ", -1.4, -0.9)
-    sign("GorgeSign", "ОБЕРЕЖНО: РОЗЛОМ", -1.2, GORGE + 2.9)
     add("WetGround")
     # Same contract as the jungle marsh: a thick, slow surface you sink into.
     marker("Quicksand", 0.0, (NEAR + FAR) * 0.5, "WetGround", QUICKSAND, (
@@ -435,11 +433,10 @@ size = Vector3(6.3, 3.8, 4.0)
     add("Checkpoints")
     for name, x, z in (("NearBank", 2.2, -1.2), ("FarBank", -2.0, -15.2), ("GorgeCamp", 2.4, -28.2)):
         marker(name, x, z, "Checkpoints", fields=("metadata/radius = 1.9",))
-        add("Marker", "Label3D", f"Checkpoints/{name}", ("position = Vector3(0, 1.0, 0)", "billboard = 1",
-            'text = "МІСЦЕ ЗБОРУ"', "font_size = 36", "pixel_size = 0.0044", "outline_size = 8",
-            "modulate = Color(1, 0.85, 0.45, 1)"))
         marker("Medkit", 0.83, 0.32, f"Checkpoints/{name}",
                ground(x + 0.83, z + 0.32) - ground(x, z), fields=('metadata/item = "medkit"',))
+
+    route_camp.nodes(add, marker, ground, CAMPS)
 
     def plant(name, model, x, z, scale, yaw, parent="Jungle", collision="", y=None):
         fields = [f"rotation = Vector3(0, {yaw:.4f}, 0)", f"scale = Vector3({scale}, {scale}, {scale})",
@@ -450,6 +447,7 @@ size = Vector3(6.3, 3.8, 4.0)
 
     # The runtime dresses the level from the node named "Jungle"; here it holds desert dressing.
     add("Jungle")
+    route_camp.dressing(plant, CAMPS, FINISH, ground)
     # A small oasis at the start camp and a pair of palms over the far camp.
     for name, model, x, z, size, yaw in (
         ("OasisPalmA", "PalmTree_1", -5.6, 10.6, 1.05, 0.4),

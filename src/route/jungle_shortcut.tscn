@@ -86,9 +86,6 @@ material_override = SubResource("Marsh")
 [node name="Start" type="Marker3D" parent="."]
 position = Vector3(0.100, -0.104, 11.800)
 
-[node name="Equipment" type="Marker3D" parent="."]
-position = Vector3(2.700, -0.014, 13.000)
-
 [node name="Recovery" type="Marker3D" parent="."]
 position = Vector3(0.000, -7.000, 0.000)
 
@@ -105,23 +102,6 @@ monitorable = false
 [node name="Volume" type="CollisionShape3D" parent="Finish"]
 position = Vector3(0, 1.2, 0)
 shape = SubResource("FinishVolume")
-
-[node name="Sign" type="Label3D" parent="Finish"]
-position = Vector3(0, 1.8, 0)
-billboard = 1
-text = "ФІНІШ"
-font_size = 56
-pixel_size = 0.0055
-outline_size = 10
-
-[node name="GorgeSign" type="Label3D" parent="."]
-position = Vector3(-1.2, 4.060, -20.700000000000003)
-billboard = 1
-text = "ОБЕРЕЖНО: УЩЕЛИНА"
-font_size = 44
-pixel_size = 0.0048
-outline_size = 10
-modulate = Color(1, 0.78, 0.4, 1)
 
 [node name="WetGround" type="Node3D" parent="."]
 
@@ -140,15 +120,6 @@ metadata/mud_depth = 0.44
 position = Vector3(2.150, 2.549, -1.400)
 metadata/radius = 1.9
 
-[node name="Marker" type="Label3D" parent="Checkpoints/NearBank"]
-position = Vector3(0, 1.0, 0)
-billboard = 1
-text = "МІСЦЕ ЗБОРУ"
-font_size = 36
-pixel_size = 0.0044
-outline_size = 8
-modulate = Color(1, 0.85, 0.45, 1)
-
 [node name="Medkit" type="Marker3D" parent="Checkpoints/NearBank"]
 position = Vector3(0.830, -0.007, 0.320)
 metadata/item = "medkit"
@@ -156,15 +127,6 @@ metadata/item = "medkit"
 [node name="FarBank" type="Marker3D" parent="Checkpoints"]
 position = Vector3(-2.100, 2.109, -12.830)
 metadata/radius = 1.9
-
-[node name="Marker" type="Label3D" parent="Checkpoints/FarBank"]
-position = Vector3(0, 1.0, 0)
-billboard = 1
-text = "МІСЦЕ ЗБОРУ"
-font_size = 36
-pixel_size = 0.0044
-outline_size = 8
-modulate = Color(1, 0.85, 0.45, 1)
 
 [node name="Medkit" type="Marker3D" parent="Checkpoints/FarBank"]
 position = Vector3(0.830, 0.240, 0.320)
@@ -174,20 +136,250 @@ metadata/item = "medkit"
 position = Vector3(2.400, 2.559, -28.200)
 metadata/radius = 1.9
 
-[node name="Marker" type="Label3D" parent="Checkpoints/GorgeCamp"]
-position = Vector3(0, 1.0, 0)
-billboard = 1
-text = "МІСЦЕ ЗБОРУ"
-font_size = 36
-pixel_size = 0.0044
-outline_size = 8
-modulate = Color(1, 0.85, 0.45, 1)
-
 [node name="Medkit" type="Marker3D" parent="Checkpoints/GorgeCamp"]
 position = Vector3(0.830, -0.014, 0.320)
 metadata/item = "medkit"
 
+[node name="Equipment" type="Node3D" parent="."]
+
+[node name="StartCamp" type="Node3D" parent="Equipment"]
+
+[node name="Slot0" type="Marker3D" parent="Equipment/StartCamp"]
+position = Vector3(4.490, 0.098, 11.905)
+rotation = Vector3(0, 2.5116, 0)
+
+[node name="Slot1" type="Marker3D" parent="Equipment/StartCamp"]
+position = Vector3(4.490, 0.068, 14.895)
+rotation = Vector3(0, 0.6300, 0)
+
+[node name="Slot2" type="Marker3D" parent="Equipment/StartCamp"]
+position = Vector3(3.786, 0.086, 11.591)
+rotation = Vector3(0, 2.9316, 0)
+
+[node name="Slot3" type="Marker3D" parent="Equipment/StartCamp"]
+position = Vector3(3.786, 0.340, 15.209)
+rotation = Vector3(0, 0.2100, 0)
+
+[node name="Slot4" type="Marker3D" parent="Equipment/StartCamp"]
+position = Vector3(3.014, 0.018, 11.591)
+rotation = Vector3(0, -2.9316, 0)
+
+[node name="Slot5" type="Marker3D" parent="Equipment/StartCamp"]
+position = Vector3(3.014, 0.457, 15.209)
+rotation = Vector3(0, -0.2100, 0)
+
+[node name="Slot6" type="Marker3D" parent="Equipment/StartCamp"]
+position = Vector3(2.310, -0.048, 11.905)
+rotation = Vector3(0, -2.5116, 0)
+
+[node name="Slot7" type="Marker3D" parent="Equipment/StartCamp"]
+position = Vector3(2.310, 0.301, 14.895)
+rotation = Vector3(0, -0.6300, 0)
+
+[node name="NearBank" type="Node3D" parent="Equipment"]
+
+[node name="Slot0" type="Marker3D" parent="Equipment/NearBank"]
+position = Vector3(4.436, 2.663, -3.209)
+rotation = Vector3(0, 2.9316, 0)
+
+[node name="Slot1" type="Marker3D" parent="Equipment/NearBank"]
+position = Vector3(4.436, 2.496, 0.409)
+rotation = Vector3(0, 0.2100, 0)
+
+[node name="Slot2" type="Marker3D" parent="Equipment/NearBank"]
+position = Vector3(3.664, 2.613, -3.209)
+rotation = Vector3(0, -2.9316, 0)
+
+[node name="Slot3" type="Marker3D" parent="Equipment/NearBank"]
+position = Vector3(3.664, 2.522, 0.409)
+rotation = Vector3(0, -0.2100, 0)
+
+[node name="FarBank" type="Node3D" parent="Equipment"]
+
+[node name="Slot0" type="Marker3D" parent="Equipment/FarBank"]
+position = Vector3(-4.386, 2.524, -14.639)
+rotation = Vector3(0, -2.9316, 0)
+
+[node name="Slot1" type="Marker3D" parent="Equipment/FarBank"]
+position = Vector3(-4.386, 2.463, -11.021)
+rotation = Vector3(0, -0.2100, 0)
+
+[node name="Slot2" type="Marker3D" parent="Equipment/FarBank"]
+position = Vector3(-3.614, 2.473, -14.639)
+rotation = Vector3(0, 2.9316, 0)
+
+[node name="Slot3" type="Marker3D" parent="Equipment/FarBank"]
+position = Vector3(-3.614, 2.518, -11.021)
+rotation = Vector3(0, 0.2100, 0)
+
+[node name="GorgeCamp" type="Node3D" parent="Equipment"]
+
+[node name="Slot0" type="Marker3D" parent="Equipment/GorgeCamp"]
+position = Vector3(4.686, 2.476, -30.009)
+rotation = Vector3(0, 2.9316, 0)
+
+[node name="Slot1" type="Marker3D" parent="Equipment/GorgeCamp"]
+position = Vector3(4.686, 2.692, -26.391)
+rotation = Vector3(0, 0.2100, 0)
+
+[node name="Slot2" type="Marker3D" parent="Equipment/GorgeCamp"]
+position = Vector3(3.914, 2.520, -30.009)
+rotation = Vector3(0, -2.9316, 0)
+
+[node name="Slot3" type="Marker3D" parent="Equipment/GorgeCamp"]
+position = Vector3(3.914, 2.640, -26.391)
+rotation = Vector3(0, -0.2100, 0)
+
+[node name="Campfires" type="Node3D" parent="."]
+
+[node name="StartCamp" type="Marker3D" parent="Campfires"]
+position = Vector3(3.400, -0.016, 13.400)
+metadata/radius = 2.6
+metadata/heal_per_second = 8.0
+metadata/revive_distance = 1.4
+metadata/revive_health = 0.42
+
+[node name="Glow" type="OmniLight3D" parent="Campfires/StartCamp"]
+position = Vector3(0, 0.7, 0)
+light_color = Color(1, 0.62, 0.3, 1)
+light_energy = 1.8
+omni_range = 6.5
+omni_attenuation = 1.4
+
+[node name="NearBank" type="Marker3D" parent="Campfires"]
+position = Vector3(4.050, 2.505, -1.400)
+metadata/radius = 2.6
+metadata/heal_per_second = 8.0
+metadata/revive_distance = 1.4
+metadata/revive_health = 0.42
+
+[node name="Glow" type="OmniLight3D" parent="Campfires/NearBank"]
+position = Vector3(0, 0.7, 0)
+light_color = Color(1, 0.62, 0.3, 1)
+light_energy = 1.8
+omni_range = 6.5
+omni_attenuation = 1.4
+
+[node name="FarBank" type="Marker3D" parent="Campfires"]
+position = Vector3(-4.000, 2.406, -12.830)
+metadata/radius = 2.6
+metadata/heal_per_second = 8.0
+metadata/revive_distance = 1.4
+metadata/revive_health = 0.42
+
+[node name="Glow" type="OmniLight3D" parent="Campfires/FarBank"]
+position = Vector3(0, 0.7, 0)
+light_color = Color(1, 0.62, 0.3, 1)
+light_energy = 1.8
+omni_range = 6.5
+omni_attenuation = 1.4
+
+[node name="GorgeCamp" type="Marker3D" parent="Campfires"]
+position = Vector3(4.300, 2.597, -28.200)
+metadata/radius = 2.6
+metadata/heal_per_second = 8.0
+metadata/revive_distance = 1.4
+metadata/revive_health = 0.42
+
+[node name="Glow" type="OmniLight3D" parent="Campfires/GorgeCamp"]
+position = Vector3(0, 0.7, 0)
+light_color = Color(1, 0.62, 0.3, 1)
+light_energy = 1.8
+omni_range = 6.5
+omni_attenuation = 1.4
+
 [node name="Jungle" type="Node3D" parent="."]
+
+[node name="StartCampFire" type="Marker3D" parent="Jungle"]
+position = Vector3(3.400, -0.056, 13.400)
+rotation = Vector3(0, 0.0000, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Bonfire_Fire"
+metadata/collision = "solid"
+
+[node name="StartCampTent0" type="Marker3D" parent="Jungle"]
+position = Vector3(6.300, -0.017, 11.800)
+rotation = Vector3(0, 2.0750, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Tent"
+metadata/collision = "solid"
+
+[node name="StartCampTent1" type="Marker3D" parent="Jungle"]
+position = Vector3(6.100, 0.483, 15.400)
+rotation = Vector3(0, 0.9332, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Tent"
+metadata/collision = "solid"
+
+[node name="NearBankFire" type="Marker3D" parent="Jungle"]
+position = Vector3(4.050, 2.465, -1.400)
+rotation = Vector3(0, 0.0000, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Bonfire_Fire"
+metadata/collision = "solid"
+
+[node name="NearBankTent0" type="Marker3D" parent="Jungle"]
+position = Vector3(6.950, 2.275, -3.000)
+rotation = Vector3(0, 2.0750, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Tent"
+metadata/collision = "solid"
+
+[node name="NearBankTent1" type="Marker3D" parent="Jungle"]
+position = Vector3(6.750, 2.727, 0.600)
+rotation = Vector3(0, 0.9332, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Tent"
+metadata/collision = "solid"
+
+[node name="FarBankFire" type="Marker3D" parent="Jungle"]
+position = Vector3(-4.000, 2.366, -12.830)
+rotation = Vector3(0, 0.0000, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Bonfire_Fire"
+metadata/collision = "solid"
+
+[node name="FarBankTent0" type="Marker3D" parent="Jungle"]
+position = Vector3(-6.900, 3.192, -14.430)
+rotation = Vector3(0, 4.2082, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Tent"
+metadata/collision = "solid"
+
+[node name="FarBankTent1" type="Marker3D" parent="Jungle"]
+position = Vector3(-6.700, 1.736, -10.830)
+rotation = Vector3(0, 5.3499, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Tent"
+metadata/collision = "solid"
+
+[node name="GorgeCampFire" type="Marker3D" parent="Jungle"]
+position = Vector3(4.300, 2.557, -28.200)
+rotation = Vector3(0, 0.0000, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Bonfire_Fire"
+metadata/collision = "solid"
+
+[node name="GorgeCampTent0" type="Marker3D" parent="Jungle"]
+position = Vector3(7.200, 2.446, -29.800)
+rotation = Vector3(0, 2.0750, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Tent"
+metadata/collision = "solid"
+
+[node name="GorgeCampTent1" type="Marker3D" parent="Jungle"]
+position = Vector3(7.000, 2.291, -26.200)
+rotation = Vector3(0, 0.9332, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "Tent"
+metadata/collision = "solid"
+
+[node name="FinishArch" type="Marker3D" parent="Jungle"]
+position = Vector3(0.400, 4.350, -38.600)
+rotation = Vector3(0, 0.0000, 0)
+scale = Vector3(1.0, 1.0, 1.0)
+metadata/model = "finish_arch"
+metadata/collision = "solid"
 
 [node name="OldFig" type="Marker3D" parent="Jungle"]
 position = Vector3(-5.900, -0.145, 7.300)

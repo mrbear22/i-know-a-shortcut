@@ -8,7 +8,6 @@ const DEFAULT_LOOK := {"body": "man1", "hat": "pith", "bandana": "red", "shirt":
 
 const CONCEPT_LOOKS := [
 	{"body":"man1", "hat":"pith", "bandana":"red", "shirt":"khaki", "pants":"green_shorts", "glasses":"none"},
-	{"body":"man1_fitted", "hat":"none", "bandana":"none", "shirt":"tank", "pants":"bare_shorts", "glasses":"none"},
 	{"body":"man5", "hat":"ranger", "bandana":"green", "shirt":"field_safari", "pants":"dark", "glasses":"none"},
 	{"body":"man3", "hat":"pith_goggles", "bandana":"blue", "shirt":"vest", "pants":"green_shorts", "glasses":"none"},
 	{"body":"man4", "hat":"bucket", "bandana":"white", "shirt":"yellow", "pants":"brown_shorts", "glasses":"round"},

@@ -94,36 +94,59 @@ func recover_course(floor_y: float, held: Dictionary) -> void:
 			body.linear_velocity = Vector3.ZERO
 			body.angular_velocity = Vector3.ZERO
 
-func load_equipment(origin: Transform3D, loadout: Dictionary) -> void:
-	var keys: PackedStringArray = []
-	var bodies: Array[RigidBody3D] = []
-	var sizes: Array = []
-	var flat: Array = []
+## Lays the team's gear on the ground at the camps under `camps`. Each camp is a node whose
+## Marker3D children are ground slots: an item lies along its slot's -Z axis. The first unit of
+## every item waits at the first camp; further units are spread over the later camps in turn.
+func load_equipment(camps: Node, loadout: Dictionary) -> void:
+	var sites: Array[Array] = []
+	for camp: Node in camps.get_children():
+		var slots: Array[Marker3D] = []
+		for slot: Node in camp.get_children():
+			if slot is Marker3D:
+				slots.append(slot)
+		if not slots.is_empty():
+			sites.append([slots, []])
+	if sites.is_empty():
+		return
+	var turn := 0
 	for id in loadout:
 		var def := Content.definition("item", id)
 		if def.is_empty() or not ItemDB.is_gear(id) or def.get("use", "") == "vehicle":
 			continue
-		# Identical surplus units travel as a single stack once the bed is crowded.
+		# Identical surplus units travel as a single stack once the camps are crowded.
 		var count := TeamRules.quantity(loadout[id])
 		for unit in mini(count, 5):
 			var key := "gear/%s/%d" % [id, unit]
-			var mass: float = float(def.get("mass", 1.0))
-			var body: RigidBody3D = _spawn_equipment(key, id, origin, count - 4 if unit == 4 else 1, mass)
-			keys.append(key)
-			bodies.append(body)
-			sizes.append(ExpeditionGrip.dimensions(body))
-			flat.append(RouteWeapons.mode_for(id) in [RouteWeapons.Mode.AIM, RouteWeapons.Mode.SWING])
-	if bodies.is_empty():
-		return
-	# The stall stands where the old pile was, centred on that area.
-	var rack := GearRack.new()
-	add_child(rack)
-	rack.global_transform = Transform3D(origin.basis, origin * Vector3(1.32, 0.0, 0.72))
-	var poses: Array = rack.arrange(sizes, flat)
-	for index in bodies.size():
-		var body: RigidBody3D = bodies[index]
-		body.global_transform = rack.global_transform * (poses[index] as Transform3D)
-		_equipment_spawns[keys[index]] = body.global_transform
+			var site := 0
+			if unit > 0 and sites.size() > 1:
+				site = 1 + turn % (sites.size() - 1)
+				turn += 1
+			var slots: Array[Marker3D] = sites[site][0]
+			var body: RigidBody3D = _spawn_equipment(key, id, slots[0].global_transform, count - 4 if unit == 4 else 1, float(def.get("mass", 1.0)))
+			sites[site][1].append([key, body])
+	for site: Array in sites:
+		var slots: Array[Marker3D] = site[0]
+		var stacked: Array[float] = []
+		stacked.resize(slots.size())
+		stacked.fill(0.0)
+		for index: int in site[1].size():
+			var key: String = site[1][index][0]
+			var body: RigidBody3D = site[1][index][1]
+			var slot: int = index % slots.size()
+			var extent: Vector3 = ExpeditionGrip.dimensions(body)
+			# Gear lies on the ground: a tall bundle tips over, a long one lies on its side.
+			var basis := Basis.IDENTITY
+			var height := extent.y
+			if extent.y > maxf(extent.x, extent.z) * 2.0:
+				basis = Basis(Vector3.RIGHT, PI * 0.5)
+				height = extent.z
+			elif extent.z > extent.x * 3.0 and extent.y > extent.x * 1.5:
+				basis = Basis(Vector3.BACK, PI * 0.5)
+				height = extent.x
+			var at: Transform3D = slots[slot].global_transform
+			body.global_transform = Transform3D(at.basis * basis, at.origin + Vector3.UP * (stacked[slot] + height * 0.5 + 0.02))
+			stacked[slot] += height + 0.02
+			_equipment_spawns[key] = body.global_transform
 
 func load_checkpoint_supplies(checkpoints: Node3D) -> void:
 	if not checkpoints:

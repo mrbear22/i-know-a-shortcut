@@ -6,15 +6,15 @@ const CORE: String = "core"
 const BUILTIN_ROOT: String = "res://content/packs"
 const MOD_ROOT: String = "user://mods"
 const KINDS: Array[String] = ["sound", "item", "contract", "prop", "rig", "body", "level", "moment", "hat", "bandana", "shirt", "pants", "glasses", "skin"]
-const MELEE_FIELDS: Array[String] = ["damage", "hands", "grip", "support_grip", "shaft_x", "axial", "swing_pitch", "cutting_edge", "hit_sound"]
+const MELEE_FIELDS: Array[String] = ["damage", "hands", "grip", "support_grip", "shaft_x", "axial", "swing_pitch", "swing_yaw", "cutting_edge", "hit_sound"]
 const FIREARM_FIELDS: Array[String] = ["damage", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload"]
 const MODEL_FIELDS: Array[String] = ["model_layout", "model_scale", "model_length", "model_size", "model_rotation", "hold_position", "hold_rotation"]
 const OVERRIDES: Dictionary = {
-	"item": ["name", "desc", "price", "fans", "mass", "charges", "zoom_max", "stab", "damage", "hands", "grip", "support_grip", "shaft_x", "axial", "swing_pitch", "cutting_edge", "hit_sound", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload", "model_layout", "model_scale", "model_length", "model_size", "model_rotation", "hold_position", "hold_rotation"],
+	"item": ["name", "desc", "price", "fans", "mass", "charges", "zoom_max", "stab", "damage", "hands", "grip", "support_grip", "shaft_x", "axial", "swing_pitch", "swing_yaw", "cutting_edge", "hit_sound", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload", "model_layout", "model_scale", "model_length", "model_size", "model_rotation", "hold_position", "hold_rotation"],
 	"contract": ["name", "desc", "client", "reward", "fans", "req_fans"],
 	"moment": ["name", "money", "fans", "limit"],
 	"sound": ["files", "loop"],
-	"body": ["name", "fans", "capsule_height", "scale", "yaw", "clavicle", "rig"],
+	"body": ["name", "fans", "capsule_height", "mass", "scale", "yaw", "clavicle", "rig"],
 }
 const COLOR_FIELDS: Dictionary = {
 	"hat": ["color", "band"], "bandana": ["color", "dots"], "shirt": ["color", "trim"],
@@ -221,7 +221,7 @@ func _install(pack_id: String, folder: String, entries: Array, requires: Diction
 			if kind == "item":
 				data["model_template"] = data.get("model_template", base_id)
 		if entry.has("model"):
-			if kind not in ["body", "item", "prop"]:
+			if kind not in ["body", "item", "prop", "hat"]:
 				return "Unexpected model in " + id
 			var path: String = _asset_path(folder, entry["model"], ["glb", "fbx"])
 			var asset: Dictionary = _load_model(path, staged_models)
@@ -298,6 +298,16 @@ func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, 
 			return "Missing level scene"
 		data["scene"] = scene
 		data["sha256"] = _file_digest(scene)
+		var music: Variant = data.get("music", [])
+		if not music is Array or (music as Array).size() > 16:
+			return "Level music must be a list of up to sixteen MP3 files"
+		var tracks: Array[String] = []
+		for track: Variant in music:
+			var path: String = _asset_path(folder, track, ["mp3"])
+			if path.is_empty() or not FileAccess.file_exists(path):
+				return "Missing level music %s" % str(track)
+			tracks.append(path)
+		data["music"] = tracks
 		return ""
 	if kind == "rig":
 		if data.has("partner_motion"):
@@ -386,6 +396,10 @@ func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, 
 				data[key] = Color.html(data[key])
 		if kind in ["hat", "glasses"] and not data.get("style") is String:
 			return "Expected a style"
+		if kind == "hat" and data.has("seat"):
+			var seat: Variant = data["seat"]
+			if not _valid_value(0.0, seat) or float(seat) < 0.12 or float(seat) > 0.48:
+				return "Expected a hat seat between 0.12 and 0.48"
 		if kind == "shirt" and not data.get("vest") is bool:
 			return "Expected a vest flag"
 		if kind == "pants" and (not data.get("shorts") is bool or not data.get("footwear") is String):
@@ -402,8 +416,9 @@ func _validate_weapon(data: Dictionary) -> String:
 			return "Expected support_grip farther along a two-handed handle"
 		if (data.has("shaft_x") and not _valid_value(0.0, data["shaft_x"])) or not data.get("axial", false) is bool or not data.get("hit_sound", "") is String:
 			return "Invalid melee shaft_x, axial or hit_sound"
-		if not _valid_value(0.0, data.get("swing_pitch", 0.0)) or float(data.get("swing_pitch", 0.0)) > 70.0:
-			return "Expected a melee swing_pitch between 0 and 70 degrees"
+		for key: String in ["swing_pitch", "swing_yaw"]:
+			if not _valid_value(0.0, data.get(key, 0.0)) or float(data.get(key, 0.0)) > 70.0:
+				return "Expected a melee %s between 0 and 70 degrees" % key
 		if data.has("cutting_edge") and data["cutting_edge"] not in ["left", "right"]:
 			return "Expected melee cutting_edge to be left or right"
 		data["hands"] = int(data["hands"])

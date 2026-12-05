@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://dlyhs77c0wnlw"
+path="res://.godot/imported/Topher Mohr Alexa Elena - The Chase.mp3-a9d2d1cf3254fc686d82a1d0c372baf2.mp3str"
+
+[deps]
+
+source_file="res://assets/music/Topher Mohr Alexa Elena - The Chase.mp3"
+dest_files=["res://.godot/imported/Topher Mohr Alexa Elena - The Chase.mp3-a9d2d1cf3254fc686d82a1d0c372baf2.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

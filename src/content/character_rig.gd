@@ -9,7 +9,7 @@ const REQUIRED: Array[String] = [
 const ROLES: Array[String] = ["walk", "idle", "hit", "slap", "throw"]
 
 static func valid_body(scene: PackedScene, body: Dictionary, rig: Dictionary) -> bool:
-	if not scene or not _number(body.get("scale"), 0.1, 10.0) or not _number(body.get("yaw"), -360.0, 360.0) or not _number(body.get("capsule_height"), 0.62, 5.0) or not body.get("clavicle") is bool:
+	if not scene or not _number(body.get("scale"), 0.1, 10.0) or not _number(body.get("yaw"), -360.0, 360.0) or not _number(body.get("capsule_height"), 0.62, 5.0) or not _number(body.get("mass", 70.0), 20.0, 250.0) or not body.get("clavicle") is bool:
 		return false
 	var instance: Node = scene.instantiate()
 	var skeletons: Array[Node] = instance.find_children("*", "Skeleton3D", true, false)

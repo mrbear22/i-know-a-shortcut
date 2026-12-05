@@ -1,0 +1,7 @@
+Low Poly Banana by Andrew Sink
+https://sketchfab.com/3d-models/low-poly-banana-ce5f751cf8044affaef94d79f0057f5d
+
+Licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+
+Changes: smoothed the shading and adjusted the orientation and scale.

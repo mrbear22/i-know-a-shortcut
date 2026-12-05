@@ -1,0 +1,15 @@
+Lowpoly Cowboy Hat by kolorn
+https://sketchfab.com/3d-models/lowpoly-cowboy-hat-549b7ff3d35240a4b3c271b50a961eb0
+
+Black hat by assetfactory
+https://sketchfab.com/3d-models/black-hat-fc27ccf5b0bb486a999bb7e206edf06d
+
+Detective hat by Sousinho
+https://sketchfab.com/3d-models/detective-hat-97c5519088c7497e8e56455035d347cd
+
+The three supplied models carry the Sketchfab Standard License:
+https://sketchfab.com/licenses
+
+Game adaptations reduce mesh and texture density, soften shading, and normalize the fit.
+The ranger variant is based on Detective hat. The pith helmets, bucket hats, and cap
+are based on Black hat, with new shapes and finishes for the game's wardrobe.

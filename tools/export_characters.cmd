@@ -12,6 +12,8 @@ if not defined BLENDER (
   pause
   exit /b 1
 )
+"%BLENDER%" -b "art\characters\man1_boot_fitting.blend" --python-exit-code 1 -P tools\blender\export_fitted_explorer.py
+if errorlevel 1 exit /b 1
 for %%f in (art\characters\*_hats.blend) do (
   call :export "%%f" "%%~nf"
   if errorlevel 1 exit /b 1

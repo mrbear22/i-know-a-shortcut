@@ -1,0 +1,8 @@
+Binoculars by Suushimi
+https://sketchfab.com/3d-models/binoculars-194aa47f854d4d9983dcd57ee581bea2
+
+Licensed under Creative Commons Attribution-NonCommercial 4.0 International.
+https://creativecommons.org/licenses/by-nc/4.0/
+
+Changes: removed the neck strap, its lugs and band and the tethered lens caps, turned
+and scaled the model, and added grip sockets (tools/blender/export_binoculars.py).

@@ -6,6 +6,8 @@ The first level uses `art/route/jungle_shortcut.blend`. Run `blender -b --python
 
 The desert canyon level uses `art/route/desert_shortcut.blend`. Run `blender -b --python-exit-code 1 -P tools/blender/export_desert_shortcut.py` to rebuild it the same way.
 
+The winter pass level uses `art/route/winter_shortcut.blend`. Run `blender -b --python-exit-code 1 -P tools/blender/export_winter_shortcut.py` to rebuild it the same way.
+
 Run `blender -b --python-exit-code 1 -P tools/blender/export_phone.py` to rebuild the phone source in `art/items/` and export its GLB and its right-hand socket for filming upright.
 
 Put recorded sound sources in `assets/sounds/guns/` and `assets/sounds/objects/`. Then run `python tools/audio/cut_sounds.py` (requires ffmpeg) to cut them into normalised clips in `assets/sounds/gameplay/`. Register each clip as a `sound` entry in the pack manifest and reimport in Godot.
@@ -43,8 +45,10 @@ Edit the partner throw and pull body curves in `art/characters/partner_motion.bl
 
 Edit a source matching `art/characters/*_hats.blend` and run `tools/export_characters.cmd` to export the corresponding GLBs and reimport them in Godot. The exporter uses `BLENDER` or searches the standard Steam and Program Files locations. Register a new body and its rig in the pack manifest.
 
-Export the fitted explorer with `blender -b art/characters/man1_boot_fitting.blend --python-exit-code 1 -P tools/blender/export_fitted_explorer.py`. The exporter retains the fitted tank top and shorts and adapts the existing Man 1 wardrobe to the fitted rig.
+Export the fitted explorer with `blender -b art/characters/man1_boot_fitting.blend --python-exit-code 1 -P tools/blender/export_fitted_explorer.py`. The game registers it as `man1`. The exporter retains the fitted tank top and shorts and adapts the wardrobe from `archive/characters/man1-legacy/export/man1.glb` to the fitted rig.
 
-Run `blender -b INPUT.blend --python-exit-code 1 -P tools/blender/clean_character_surfaces.py -- man1 OUTPUT.blend` on an original wardrobe-ready source to rebuild the fragmented torso and author four-digit hands. The index, middle, little finger and thumb use their existing rig chains. Pass the corresponding body ID for the other characters. Then run `blender -b art/characters/man1_hats.blend --python-exit-code 1 -P tools/blender/finish_hand_details.py` on each `*_hats.blend` to replace everything past the forearm with the final wrist, square palm, fingers, side-set thumb and palm creases. It also moves the digit bones to match, and running it again rebuilds the same hand. The separate eye and brow meshes bind to `eye.L`, `eye.R`, `brow.L`, and `brow.R` under `head`.
+Rebuild the headwear from its source GLBs with `blender -b --python-exit-code 1 -P tools/blender/export_headwear.py -- PATH_TO_HAT_SOURCES`. Each hat model uses the origin as the center of its crown opening, with its X and Z dimensions expressed in units of head width and depth. The wardrobe fits it to the selected character and attaches it to the head bone.
+
+Run `blender -b INPUT.blend --python-exit-code 1 -P tools/blender/clean_character_surfaces.py -- BODY_ID OUTPUT.blend` on an original wardrobe-ready source to rebuild the fragmented torso and author four-digit hands. The index, middle, little finger and thumb use their existing rig chains. Then run `blender -b INPUT.blend --python-exit-code 1 -P tools/blender/finish_hand_details.py` on the resulting file to replace everything past the forearm with the final wrist, square palm, fingers, side-set thumb and palm creases. It also moves the digit bones to match, and running it again rebuilds the same hand. The separate eye and brow meshes bind to `eye.L`, `eye.R`, `brow.L`, and `brow.R` under `head`.
 
 `python tools/blender/export_character_motion.py SOURCE.glb OUTPUT.json` converts the standard UAL2 clips. The shipped input is `Unreal-Godot/UAL2_Standard.glb` inside the UAL2 Standard archive in `assets/free/`. For another selection, add `--mapping MAPPING.json` with `clips` mapping Blender clip names to output keys and, optionally, `bones` mapping source bone names to logical rig joints. The converter requires NumPy. Point the rig entry at the output and bind its roles using the [rig contract](architecture/authoring.md#character-rigs-and-clips).

@@ -7,7 +7,7 @@ const START_STATE := {
 	"views": 0,
 	"day": 1,
 	"next_level": 1,
-	"owned": {"camera": 1, "tape_std": 3, "binoculars": 1, "banana": 2, "medkit": 1, "knife": 1, "revolver": 1},
+	"owned": {"camera": 1, "binoculars": 1, "medkit": 1, "knife": 1, "revolver": 1},
 	"loadout": {},
 	"unavailable_loadout": {},
 	"contract": "",
@@ -47,9 +47,8 @@ static func restore(saved: Dictionary) -> Dictionary:
 		owned[id] = quantity(owned[id])
 		if id is String and owned[id] > 0:
 			present[ItemDB.behavior(id)] = true
-	for pair in [["camera", "camera"], ["tape", "tape_std"]]:
-		if not present.has(pair[0]):
-			owned[pair[1]] = 1
+	if not present.has("camera"):
+		owned["camera"] = 1
 	for id in loadout.keys():
 		if not id is String or not ItemDB.is_gear(id):
 			if id is String and quantity(owned.get(id)) > 0 and Content.definition("item", id).is_empty():
