@@ -20,6 +20,8 @@ A melee item can set `swing_pitch` in degrees to adjust its neutral pitch while 
 
 A two-handed melee item can set `support_grip` in metres from the handle end, farther along the handle than `grip`. The support hand can slide a short distance toward the primary hand.
 
+A `channel` entry is a programme for the house TV: a `name` and a `video`, an Ogg Theora `.ogv` file beside the manifest (built-in packs may reference project files). The TV switches through the channels in ID order and then the crew's level-run recordings. The video's digest is part of the content fingerprint.
+
 A `sound` entry lists one to sixteen recorded variants in `files` and an optional `loop` flag. Bundled packs reference imported project files. Mods place WAV, MP3 or OGG files beside the manifest. Gameplay plays a sound by its ID and falls back to the synthesised bank only for cues without a recording.
 
 A `level` entry declares a `name`, a stage `number` and a `scene`. Levels are scenes and may ship only in built-in packs. A campaign stage uses the levels with that number, otherwise those of the last stage before it. Levels that share a stage form a pool: the run seed picks one, so every peer loads the same map. An optional `music` list names up to sixteen MP3 tracks; the level plays them one after another from a track the run seed picks, and without one the journey theme loops.

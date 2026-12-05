@@ -1,7 +1,8 @@
 extends Node
 ## A session opens on the gathering screen; the host starts the campaign from there. New
-## campaigns begin at the first level, and the camp is reached only after a finished route.
-## Main always exists on every peer, so cross-scene RPCs (lobby poses, clips, route end) live here.
+## campaigns begin at the first level, and the crew's house (the lobby) is reached only after a
+## finished route. Main always exists on every peer, so cross-scene RPCs (lobby poses, the house
+## TV, clips, route end) live here.
 
 const Navigator := preload("res://src/ui/route_navigator.gd")
 const Clips := preload("res://src/route/expedition_camera.gd")
@@ -26,6 +27,11 @@ var _navigation: Navigator
 var _navigation_seed: int = 0
 var _gathering: bool = false
 var _payout: Dictionary = {}
+## The house TV, owned by the host: {programme, position (seconds), paused}. Every peer keeps
+## the last state it received and when (`_tv_received`, ticks in msec) to continue from it.
+var tv_state: Dictionary = {"programme": "", "position": 0.0, "paused": false}
+var _tv_received: int = 0
+var _tv_resync: float = 0.0
 
 func _ready() -> void:
 	ui_layer = CanvasLayer.new()
@@ -110,12 +116,14 @@ func _disconnected() -> void:
 	show_main_menu()
 	screen.set_status("З’єднання з хостом втрачено.")
 
-## The team's camp: a walkable 3D lobby that replaces the menu while in a session.
+## The crew's house: a walkable 3D lobby that replaces the menu while in a session.
 @rpc("authority", "reliable")
 func _show_team() -> void:
 	_navigation = null
 	_set_screen(null)
 	_remove_lobby()
+	if Net.is_server():
+		_tv_tune()
 	lobby = preload("res://src/lobby/lobby.gd").new()
 	lobby.name = "Lobby"
 	add_child(lobby)
@@ -179,6 +187,74 @@ func _lobby_pose(pose: Array) -> void:
 	if Net.players.has(peer) and is_instance_valid(lobby) and pose.size() == 4:
 		lobby.remote_pose(peer, pose)
 
+# ---------------------------------------------------------------- house TV
+## The shared TV state as it is at this moment on this peer.
+func tv_now() -> Dictionary:
+	var state: Dictionary = tv_state.duplicate()
+	if not bool(state["paused"]):
+		state["position"] = float(state["position"]) + (Time.get_ticks_msec() - _tv_received) / 1000.0
+	return state
+
+## Any peer: "next" switches to the next programme, "pause" pauses or resumes it. The host
+## applies it and every peer, late joiners included, sees the same programme at the same time.
+func tv_command(action: String) -> void:
+	if Net.is_server():
+		_tv_apply(action)
+	elif Net.online():
+		_tv_request.rpc_id(1, action)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _tv_request(action: String) -> void:
+	if Net.is_server() and Net.players.has(multiplayer.get_remote_sender_id()) and is_instance_valid(lobby):
+		_tv_apply(action)
+
+func _tv_apply(action: String) -> void:
+	var state: Dictionary = tv_now()
+	match action:
+		"next":
+			var list: PackedStringArray = HouseTV.programmes()
+			if list.is_empty():
+				return
+			state = {"programme": list[(list.find(str(state["programme"])) + 1) % list.size()], "position": 0.0, "paused": false}
+		"pause":
+			state["paused"] = not bool(state["paused"])
+		_:
+			return
+	_tv_publish(state)
+
+## Host: keeps the current programme if it still exists, otherwise tunes to the first one.
+func _tv_tune() -> void:
+	var list: PackedStringArray = HouseTV.programmes()
+	if list.has(str(tv_state["programme"])) or list.is_empty():
+		return
+	_tv_publish({"programme": list[0], "position": 0.0, "paused": false})
+
+func _tv_publish(state: Dictionary) -> void:
+	_tv_send(state)
+	if Net.online() and Net.players.size() > 1:
+		_tv_send.rpc(state)
+
+@rpc("authority", "call_remote", "reliable")
+func _tv_send(state: Dictionary) -> void:
+	if not state.get("programme") is String or not (state.get("position") is float or state.get("position") is int) or not state.get("paused") is bool:
+		return
+	var position: float = float(state["position"])
+	if not is_finite(position):
+		return
+	tv_state = {"programme": state["programme"], "position": maxf(position, 0.0), "paused": state["paused"]}
+	_tv_received = Time.get_ticks_msec()
+	if is_instance_valid(lobby):
+		lobby.show_tv(tv_state)
+
+func _process(delta: float) -> void:
+	# Host: the crew's clocks drift apart slowly, so the TV state is restated now and then.
+	if not Net.is_server() or not is_instance_valid(lobby) or Net.players.size() < 2:
+		return
+	_tv_resync -= delta
+	if _tv_resync <= 0.0:
+		_tv_resync = 12.0
+		_tv_send.rpc(tv_now())
+
 # ---------------------------------------------------------------- expedition
 func _start_navigation(kind: String, seed_value: int = 0) -> void:
 	_show_navigation.rpc(kind, seed_value, 0.0)
@@ -229,6 +305,7 @@ func _sync_journey(peer: int) -> void:
 		_show_party.rpc_id(peer)
 	else:
 		_show_team.rpc_id(peer)
+		_tv_send.rpc_id(peer, tv_now())
 
 @rpc("authority", "reliable")
 func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> void:
@@ -360,7 +437,7 @@ func _store_shared_clip(clip: Variant) -> void:
 
 func _refresh_screen_clip() -> void:
 	if is_instance_valid(lobby):
-		lobby.refresh_tv()
+		lobby.show_tv(tv_now())
 
 func _remove_journey() -> void:
 	_pending_report.clear()

@@ -1,21 +1,32 @@
 extends Node3D
-## The crew's camp between expeditions: a small clearing everyone walks around in.
-## Each peer simulates only its own walker and shares the pose through Main (cosmetic, so no
-## host authority). Camp objects open the team panels: the TV plays expedition recordings, the
-## task board, the gear store, the radio shop, the mirror, and the signpost where the host departs.
+## The crew's house between expeditions: one room everyone walks around in, authored in
+## Blender (tools/blender/export_house.py). Each peer simulates only its own walker and shares
+## the pose through Main (cosmetic, so no host authority). House objects open the team panels:
+## the wardrobe, the shop counter, the task board and the gear store; the door is where the host
+## sets off. The TV is shared: the host owns what it shows (Main.tv_state).
 
-const SPAWN := Vector3(0.0, 0.1, 4.6)
+const HOUSE := "res://assets/lobby/house.glb"
 const RADIUS := 13.5
+const CAMERA_DISTANCE := 3.1
+const PROMPTS := {
+	"tv": "Телевізор",
+	"wardrobe": "Шафа: змінити вбрання",
+	"door": "Двері: вирушити в експедицію",
+	"shop": "Крамничка",
+	"gear": "Склад спорядження",
+	"board": "Дошка завдань",
+}
+const SIGNS := {"shop": "КРАМНИЧКА", "board": "ЗАВДАННЯ", "door": "ВИХІД", "gear": "СКЛАД"}
 const SEND_INTERVAL := 1.0 / 15.0
 const REACH := 2.4
 
-var _assets: RouteTerrain
-var _tv: ClipScreen
+var _spawn := Vector3(0.0, 0.1, 2.9)
+var _tv: HouseTV
 var _bodies := {}     # peer -> CharacterBody3D
 var _targets := {}    # remote peer -> [position, yaw, anim, speed]
 var _movement := ExpeditionMovement.new()
 var _camera: ExpeditionView
-## Camera starts behind the walker looking into camp (towards the fire at the origin).
+## Camera starts behind the walker looking across the room towards the TV wall (-Z).
 var _yaw := 0.0
 var _pitch := -0.22
 var _send_in := 0.0
@@ -35,10 +46,8 @@ var _menu: Control
 func _ready() -> void:
 	# Before anything is built, so every prop is drawn where it was placed.
 	SmoothMotion.enable(get_tree())
-	_assets = RouteTerrain.new(RoutePlan.new(1642), 0.0)
-	add_child(_assets)
 	_build_world()
-	_build_camp()
+	_build_house()
 	if DisplayServer.get_name() != "headless":
 		_camera = ExpeditionView.new()
 		# Placed every rendered frame from the interpolated walker.
@@ -56,169 +65,81 @@ func _ready() -> void:
 		main.panel_closed.connect(_on_panel_closed)
 	_sync_players()
 	_refresh_hud()
+	if main and main.has_method("tv_now"):
+		show_tv(main.tv_now())
 	_capture(true)
 
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	SmoothMotion.disable(get_tree())
 
-# ---------------------------------------------------------------- world
+# ---------------------------------------------------------------- house
 func _build_world() -> void:
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color("687e65")
+	e.background_color = Color("2b2219")
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color("d8d6ac")
-	e.ambient_light_energy = 0.55
-	e.fog_enabled = true
-	e.fog_density = 0.022
-	e.fog_light_color = Color("758f67")
+	e.ambient_light_color = Color("f1d9b4")
+	e.ambient_light_energy = 0.62
+	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.ssao_enabled = true
+	e.glow_enabled = true
+	e.glow_intensity = 0.35
 	env.environment = e
 	add_child(env)
+	# daylight through the windows
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color("ffe2ac")
-	sun.light_energy = 1.3
-	sun.rotation_degrees = Vector3(-42, -31, 0)
-	sun.shadow_enabled = true
+	sun.light_color = Color("ffe8c0")
+	sun.light_energy = 0.55
+	sun.rotation_degrees = Vector3(-35, -28, 0)
 	add_child(sun)
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for p in [Vector3(-70, 0, -70), Vector3(70, 0, -70), Vector3(70, 0, 70),
-			Vector3(-70, 0, -70), Vector3(70, 0, 70), Vector3(-70, 0, 70)]:
-		surface.set_color(Color("66683e").srgb_to_linear())
-		surface.set_uv(Vector2(p.x, p.z))
-		surface.add_vertex(p)
-	surface.generate_normals()
-	var ground := MeshInstance3D.new()
-	ground.mesh = surface.commit()
-	ground.material_override = _assets._terrain_material
-	add_child(ground)
-	var floor_body := StaticBody3D.new()
-	var floor_shape := CollisionShape3D.new()
-	floor_shape.shape = WorldBoundaryShape3D.new()
-	floor_body.add_child(floor_shape)
-	add_child(floor_body)
 
-func _build_camp() -> void:
-	# fire pit with log benches in the middle
-	_prop("Bonfire_Fire", Vector3(0, 0, 0), 0.8, 0.0)
-	_prop("Pot", Vector3(0.7, 0, 0.5), 1.0, 0.4)
-	var fire := OmniLight3D.new()
-	fire.light_color = Color("ffb062")
-	fire.light_energy = 1.6
-	fire.omni_range = 7.0
-	fire.position = Vector3(0, 0.8, 0)
-	add_child(fire)
-	for i in 3:
-		var angle := PI * 0.25 + i * TAU / 3.0
-		var at := Vector3(cos(angle), 0, sin(angle)) * 2.4
-		var log := MK.part(self, MK.cyl(0.22, 0.24, 2.0, 10), Color("6b4a2d"), at + Vector3.UP * 0.22, Vector3(0, -rad_to_deg(angle), 90))
-		log.rotation = Vector3(0, -angle + PI * 0.5, PI * 0.5)
-	_block(Vector3(0, 0.4, 0), Vector3(1.2, 0.8, 1.2))
-	# tent and wardrobe mirror
-	_prop("Tent", Vector3(-6.2, 0, -3.6), 1.35, 0.5)
-	_block(Vector3(-6.2, 1.0, -3.6), Vector3(3.2, 2.0, 3.0), 0.5)
-	var mirror := Node3D.new()
-	mirror.position = Vector3(-3.6, 0, -5.6)
-	mirror.rotation.y = 0.35
-	add_child(mirror)
-	MK.part(mirror, MK.box(Vector3(0.9, 1.9, 0.08)), Color("5c4128"), Vector3(0, 1.0, 0))
-	var glass := MeshInstance3D.new()
-	var glass_quad := QuadMesh.new()
-	glass_quad.size = Vector2(0.72, 1.7)
-	glass.mesh = glass_quad
-	glass.position = Vector3(0, 1.0, 0.05)
-	var glass_mat := StandardMaterial3D.new()
-	glass_mat.albedo_color = Color("b9d3d6")
-	glass_mat.metallic = 0.9
-	glass_mat.roughness = 0.08
-	glass.material_override = glass_mat
-	mirror.add_child(glass)
-	_spot("mirror", mirror.position + Vector3(0, 0, 0.6).rotated(Vector3.UP, 0.35), "Гардероб")
-	# TV with the expedition recordings
-	_tv = ClipScreen.new(true)
-	_tv.position = Vector3(5.6, 0, -3.4)
-	_tv.rotation.y = -0.55
-	add_child(_tv)
-	_block(_tv.position + Vector3(0, 1.1, 0), Vector3(2.6, 2.2, 0.9), -0.55)
-	_spot("tv", _tv.position + Vector3(0, 0, 1.6).rotated(Vector3.UP, -0.55), "Наступний запис")
-	# radio shop on a crate table
-	var table := Vector3(7.4, 0, 1.2)
-	MK.part(self, MK.box(Vector3(1.4, 0.75, 0.9)), Color("7a5a36"), table + Vector3.UP * 0.375)
-	_prop("Radio", table + Vector3.UP * 0.75, 0.95, -1.2)
-	_block(table + Vector3.UP * 0.4, Vector3(1.4, 0.8, 0.9))
-	_spot("shop", table + Vector3(-1.2, 0, 0), "Магазин (замовити по радіо)")
-	# gear store: crates, backpack and fuel next to the tent
-	var store := Vector3(-7.2, 0, 1.8)
-	for i in 3:
-		MK.part(self, MK.box(Vector3(0.8, 0.6, 0.6)), Color("8a6a3e").darkened(0.08 * i), store + Vector3(i * 0.3 - 0.3, 0.3 + (0.6 if i == 2 else 0.0), (i % 2) * 0.7 - 0.35), Vector3(0, i * 17.0, 0))
-	_prop("Backpack", store + Vector3(1.0, 0, 0.9), 1.0, 0.6)
-	_prop("GasCan", store + Vector3(-0.8, 0, 1.1), 0.9, 0.3)
-	_block(store + Vector3(0, 0.6, 0), Vector3(1.6, 1.2, 1.6))
-	_spot("gear", store + Vector3(1.4, 0, 0.2), "Склад спорядження")
-	# task board
-	var board := Node3D.new()
-	board.position = Vector3(-0.4, 0, -7.0)
-	add_child(board)
-	for x in [-1.1, 1.1]:
-		MK.part(board, MK.box(Vector3(0.14, 2.3, 0.14)), Color("5a3f26"), Vector3(x, 1.15, 0))
-	MK.part(board, MK.box(Vector3(2.5, 1.35, 0.1)), Color("9c7a4e"), Vector3(0, 1.55, 0))
-	var paper := [Color("efe6cc"), Color("f3dcc0"), Color("e3eecd"), Color("efe6cc")]
-	for i in 4:
-		MK.part(board, MK.box(Vector3(0.5, 0.62, 0.02)), paper[i], Vector3(-0.85 + i * 0.57, 1.5 + (0.08 if i % 2 else -0.06), 0.06), Vector3(0, 0, (i - 1.5) * 3.0))
-	var board_title := _sign_label("ЗАВДАННЯ", Vector3(0, 2.4, 0.07), 64)
-	board.add_child(board_title)
-	_block(board.position + Vector3(0, 1.2, 0), Vector3(2.6, 2.4, 0.3))
-	_spot("board", board.position + Vector3(0, 0, 1.3), "Дошка завдань")
-	# signpost out of camp, where the host departs
-	var post := Node3D.new()
-	post.position = Vector3(1.8, 0, 9.6)
-	post.rotation.y = 0.2
-	add_child(post)
-	MK.part(post, MK.box(Vector3(0.16, 2.4, 0.16)), Color("5a3f26"), Vector3(0, 1.2, 0))
-	MK.part(post, MK.box(Vector3(1.7, 0.42, 0.08)), Color("c98b3c"), Vector3(0.6, 1.95, 0))
-	post.add_child(_sign_label("ДО ДЖУНГЛІВ →", Vector3(0.6, 1.95, 0.05), 44))
-	var back_label := _sign_label("ДО ДЖУНГЛІВ →", Vector3(0.6, 1.95, -0.05), 44)
-	back_label.rotation.y = PI
-	post.add_child(back_label)
-	_block(post.position + Vector3(0, 1.2, 0), Vector3(0.3, 2.4, 0.3))
-	_spot("depart", post.position + Vector3(0, 0, -1.2), "Вирушити в експедицію")
-	# the clearing: trees and bushes in a ring, a gap towards the signpost
-	for i in 26:
-		var angle := float(i) * TAU / 26.0
-		var gap := absf(wrapf(angle - PI * 0.47, -PI, PI)) < 0.28
-		if gap:
-			continue
-		var r := RADIUS + 2.4 + (i % 3) * 1.3
-		var at := Vector3(cos(angle) * r, 0, sin(angle) * r)
-		_prop("PalmTree_1" if i % 3 == 0 else "CommonTree_4", at, 0.95 + (i % 4) * 0.12, i * 1.7)
-		_prop("Bush_2" if i % 2 else "Plant_5", at * 0.9, 1.1 + (i % 3) * 0.25, angle)
-		if i % 4 == 1:
-			_prop("Rock_Moss_3", at * 0.84, 0.9, angle)
+## The house model carries the room, its collision and named empties: `Spawn`, `TVScreen`,
+## `Spot_<id>` where a walker uses something, `Sign_<id>` for a label and `Lamp_*` lights.
+func _build_house() -> void:
+	var house := (load(HOUSE) as PackedScene).instantiate() as Node3D
+	house.name = "House"
+	add_child(house)
+	for node in house.find_children("*", "Node3D", true, false):
+		var id := String(node.name)
+		var at: Vector3 = (node as Node3D).global_position
+		if id == "Spawn":
+			_spawn = at
+		elif id == "TVScreen":
+			var extras: Dictionary = node.get_meta("extras", {})
+			_tv = HouseTV.new(Vector2(float(extras.get("ScreenWidth", 1.76)), float(extras.get("ScreenHeight", 0.99))))
+			_tv.name = "TV"
+			add_child(_tv)
+			_tv.global_transform = (node as Node3D).global_transform
+		elif id.begins_with("Spot_"):
+			var spot := id.trim_prefix("Spot_")
+			if PROMPTS.has(spot):
+				_spot(spot, at, PROMPTS[spot])
+		elif id.begins_with("Sign_"):
+			var sign := id.trim_prefix("Sign_")
+			if SIGNS.has(sign):
+				var label := _sign_label(SIGNS[sign], Vector3.ZERO, 64)
+				label.modulate = Color("fff1d2")
+				label.outline_size = 12
+				label.outline_modulate = Color("3a2716")
+				add_child(label)
+				label.global_transform = (node as Node3D).global_transform
+				label.position += label.global_transform.basis.z * 0.02
+		elif id.begins_with("Lamp_"):
+			var lamp := OmniLight3D.new()
+			lamp.light_color = Color("ffc98a")
+			lamp.light_energy = 1.5
+			lamp.omni_range = 7.5
+			lamp.omni_attenuation = 1.2
+			lamp.shadow_enabled = id == "Lamp_0"
+			add_child(lamp)
+			lamp.global_position = at
 
-func _prop(model_id: String, at: Vector3, size: float, yaw: float) -> void:
-	var root := Node3D.new()
-	add_child(root)
-	root.position = at
-	root.scale = Vector3.ONE * size
-	root.rotation.y = yaw
-	for part in _assets._asset(model_id):
-		var mesh := MeshInstance3D.new()
-		mesh.mesh = part[0]
-		root.add_child(mesh)
-		mesh.transform = part[1]
-
-func _block(center: Vector3, size: Vector3, yaw := 0.0) -> void:
-	var body := StaticBody3D.new()
-	body.position = center
-	body.rotation.y = yaw
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = size
-	shape.shape = box
-	body.add_child(shape)
-	add_child(body)
+## The shared TV state from Main (already advanced to now).
+func show_tv(state: Dictionary) -> void:
+	if _tv:
+		_tv.show_state(state)
 
 func _sign_label(text: String, at: Vector3, size: int) -> Label3D:
 	var l := Label3D.new()
@@ -237,7 +158,18 @@ func _spot(id: String, at: Vector3, prompt: String) -> void:
 # ---------------------------------------------------------------- crew
 func _sync_players() -> void:
 	for peer in Net.players:
-		if not _bodies.has(peer):
+		var look: Dictionary = Net.players[peer].get("look", {})
+		if _bodies.has(peer) and _bodies[peer].get_meta("look", {}) != look:
+			# A new outfit from the wardrobe: rebuild the walker where it stands.
+			var old: CharacterBody3D = _bodies[peer]
+			_bodies.erase(peer)
+			old.name = "RetiredWalker"
+			old.queue_free()
+			_add_walker(peer)
+			_bodies[peer].position = old.position
+			_bodies[peer].rotation.y = old.rotation.y
+			_bodies[peer].reset_physics_interpolation()
+		elif not _bodies.has(peer):
 			_add_walker(peer)
 	for peer in _bodies.keys():
 		if not Net.players.has(peer):
@@ -252,6 +184,7 @@ func _add_walker(peer: int) -> void:
 	body.collision_mask = 1
 	body.floor_snap_length = 0.3
 	var look: Dictionary = Net.players[peer].get("look", {})
+	body.set_meta("look", look.duplicate())
 	var height := float(CosmeticDB.get_def("body", look.get("body", "")).get("capsule_height", 1.65))
 	body.set_meta("eye_height", height - 0.2)
 	var shape := CollisionShape3D.new()
@@ -280,7 +213,7 @@ func _add_walker(peer: int) -> void:
 	body.set_meta("tag", tag)
 	add_child(body)
 	var slot := _bodies.size()
-	body.position = SPAWN + Vector3((slot % 3 - 1) * 1.1, 0, (slot / 3) * 1.1)
+	body.position = _spawn + Vector3((slot % 3 - 1) * 1.1, 0, -(slot / 3) * 1.1)
 	_bodies[peer] = body
 	Voice.anchor(peer, body)
 
@@ -330,7 +263,7 @@ func walk(body: CharacterBody3D, input: Vector3, sprint: bool, delta: float) -> 
 		flat = flat.limit_length(RADIUS)
 		body.position = Vector3(flat.x, body.position.y, flat.y)
 	if body.position.y < -2.0:
-		body.position = SPAWN
+		body.position = _spawn
 		body.reset_physics_interpolation()
 
 func _anim_for(body: CharacterBody3D, speed: float, running: bool) -> int:
@@ -359,7 +292,7 @@ func _process(delta: float) -> void:
 	if body and _camera:
 		var eye := body.get_global_transform_interpolated().origin + Vector3.UP * float(body.get_meta("eye_height", 1.45))
 		var speed_m := Vector2(body.velocity.x, body.velocity.z).length()
-		_camera.follow(eye - Vector3.UP * 0.2, eye, _yaw, _pitch, 4.4, false, speed_m, _movement.running, body.is_on_floor(), delta)
+		_camera.follow(eye - Vector3.UP * 0.2, eye, _yaw, _pitch, CAMERA_DISTANCE, false, speed_m, _movement.running, body.is_on_floor(), delta)
 	_update_prompt(body)
 	if _notice_for > 0.0:
 		_notice_for -= delta
@@ -379,9 +312,9 @@ func _update_prompt(body: CharacterBody3D) -> void:
 		if spot[0] == _nearest:
 			text = "E  " + spot[2]
 			if _nearest == "tv" and _tv:
-				text += " · " + _tv.clip_label()
-			elif _nearest == "depart" and not Net.is_server():
-				text = "Вирушити може лише хост"
+				text = "%s\nE  Наступний канал    R  %s" % [HouseTV.title(_tv.programme()), "Продовжити" if _tv.paused() else "Пауза"]
+			elif _nearest == "door" and not Net.is_server():
+				text = "Вирушити в експедицію може лише хост"
 	_prompt.text = text
 	_prompt.visible = not text.is_empty() and _controls_active()
 
@@ -390,27 +323,24 @@ func interact(id: String) -> void:
 	var main := get_parent()
 	match id:
 		"tv":
-			if _tv:
-				_tv.next_clip()
+			main.tv_command("next")
+		"tv_pause":
+			main.tv_command("pause")
 		"board":
 			main.open_panel(preload("res://src/ui/tasks_board.gd").new())
 		"gear":
 			main.open_panel(preload("res://src/ui/gear_panel.gd").new())
 		"shop":
 			main.open_panel(preload("res://src/ui/shop.gd").new())
-		"mirror":
+		"wardrobe":
 			main.open_panel(preload("res://src/ui/wardrobe.gd").new())
-		"depart":
+		"door":
 			if Net.is_server():
 				main.open_panel(preload("res://src/ui/depart_panel.gd").new())
 			else:
 				_show_notice("Вирушити в експедицію може лише хост.")
 	if is_instance_valid(main.panel):
 		_capture(false)
-
-func refresh_tv() -> void:
-	if _tv:
-		_tv.refresh()
 
 func _controls_active() -> bool:
 	var main := get_parent()
@@ -434,6 +364,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event.physical_keycode == KEY_E and _controls_active() and not _nearest.is_empty():
 			interact(_nearest)
+		elif event.physical_keycode == KEY_R and _controls_active() and _nearest == "tv":
+			interact("tv_pause")
 		elif event.physical_keycode == KEY_SPACE and _controls_active():
 			_movement.queued_jump = 0.1
 
@@ -528,7 +460,7 @@ func _build_menu(root: Control) -> void:
 	center.add_child(card)
 	var v := UIK.vbox(12)
 	card.add_child(v)
-	var title := UIK.label("Табір", 34, UIK.INK, true)
+	var title := UIK.label("Наша хата", 34, UIK.INK, true)
 	title.add_theme_font_override("font", UIK.display())
 	v.add_child(title)
 	var main := get_parent()
@@ -536,7 +468,7 @@ func _build_menu(root: Control) -> void:
 	v.add_child(UIK.button("Налаштування", func(): main.open_panel(preload("res://src/ui/settings_panel.gd").new()), 340))
 	if Net.can_invite():
 		v.add_child(UIK.button("Запросити друзів", Callable(main, "invite_friends"), 340))
-	var leave :=UIK.button("Закрити табір (усі вийдуть)" if Net.is_server() else "Вийти в головне меню", func(): main.quit_to_menu(), 340)
+	var leave :=UIK.button("Закрити хату (усі вийдуть)" if Net.is_server() else "Вийти в головне меню", func(): main.quit_to_menu(), 340)
 	v.add_child(leave)
 
 func _shadowed(label: Label) -> Label:
