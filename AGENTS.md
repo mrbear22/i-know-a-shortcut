@@ -10,6 +10,8 @@ The game has a custom engine built on Godot. These rules define the target archi
 
 Read only the guides relevant to the task. In chat, `audit` or `$architecture-audit` starts the read-only workflow in [AUDIT.md](AUDIT.md). Exclude `archive/` and `.godot/` from routine inspection.
 
+Use [`$shortcut-development`](.agents/skills/shortcut-development/SKILL.md) before implementing a feature, fix or refactor in the game or its development tools.
+
 | Task | Guide |
 | --- | --- |
 | Packs, mods, items, and interactions | [Content and mods](docs/architecture/content.md) |
