@@ -1,35 +1,23 @@
 class_name RouteTerrain extends Node3D
 
-const CHUNK := 81.0
-const CHUNKS := 40
-const HORIZON_CHUNKS := 4
-const SCATTER_CELL := 18.0
-const GRASS_RANGE := 73.0
-const TREE_MODELS := ["CommonTree_2", "CommonTree_4", "PalmTree_1", "PalmTree_3", "Willow_2"]
+const CHUNK: float = 81.0
+const CHUNKS: int = 40
+const HORIZON_CHUNKS: int = 4
+const SCATTER_CELL: float = 18.0
+const GRASS_RANGE: float = 73.0
 const HORIZON_COLUMNS := [36.0, 42.0, 51.0, 64.0, 82.0, 109.0, 143.0, 180.0, 225.0, 285.0]
 const SECTIONS := [-36.0, -31.0, -26.0, -21.0, -17.0, -13.0, -9.0, -6.0, -3.6, -2.4, -1.35, -0.96, -0.5, 0.0, 0.5, 0.96, 1.35, 2.4, 3.6, 6.0, 9.0, 13.0, 17.0, 21.0, 23.3, 24.42, 25.07, 26.0, 28.5, 31.0, 36.0]
-const HEIGHTS := {
-	"PalmTree_1": 8.5, "PalmTree_3": 7.0, "CommonTree_2": 9.5, "CommonTree_4": 11.0,
-	"Willow_2": 7.0, "Bush_1": 1.25, "BushBerries_2": 1.0, "Plant_2": 1.2, "Plant_4": 1.5,
-	"Rock_3": 2.5, "Rock_Moss_4": 1.7, "Grass_2": 0.42, "Lilypad": 0.08, "WoodLog": 0.55, "TreeStump": 1.0, "Tent": 1.55, "Bonfire_Fire": 0.75,
-	"Rock_1": 1.0, "Rock_2": 1.0, "Rock_4": 1.0, "Rock_5": 1.0, "Rock_6": 1.0, "Rock_7": 1.0,
-	"Rock_Moss_1": 1.0, "Rock_Moss_3": 1.0, "Rock_Moss_5": 1.0, "Rock_Moss_6": 1.0, "Rock_Moss_7": 1.0,
-	"Plant_1": 0.9, "Plant_3": 1.28, "Plant_5": 1.35, "Bush_2": 1.15, "Flowers": 0.35,
-	"WoodLog_Moss": 0.53, "TreeStump_Moss": 0.76,
-	"Shovel": 1.0, "Axe": 1.0, "Torch": 1.0, "PropaneTank": 1.0, "Raft_Paddle": 1.0,
-	"FirstAidKit_Hard": 0.31, "GasCan": 0.49, "Radio": 0.38, "Pot": 0.24, "WaterBottle_2": 0.33, "Backpack": 0.60,
-}
 var plan: RoutePlan
-var density := 1.0
-var _chunks := {}
-var _ground_grids := {}
-var _ground_bodies := {}
-var _horizon := {}
+var density: float = 1.0
+var _chunks: Dictionary = {}
+var _ground_grids: Dictionary = {}
+var _ground_bodies: Dictionary = {}
+var _horizon: Dictionary = {}
 var _horizon_noise := FastNoiseLite.new()
-var _assets := {}
-var _jungle_meshes := {}
+var _assets: Dictionary = {}
+var _jungle_meshes: Dictionary = {}
 var _terrain_material: ShaderMaterial
-var _tree_materials := {}
+var _tree_materials: Dictionary = {}
 var _trunk_shapes: Dictionary = {}
 var _solid_shapes: Dictionary = {}
 
@@ -47,10 +35,10 @@ func _init(route: RoutePlan, visual_density: float = 1.0) -> void:
 func stream(s: float, occupied := PackedFloat32Array(), view_at := NAN) -> void:
 	if is_finite(plan.flat_y):
 		return
-	var center := clampi(floori(s / CHUNK), 0, CHUNKS - 1)
+	var center: int = clampi(floori(s / CHUNK), 0, CHUNKS - 1)
 	var view := center if is_nan(view_at) else clampi(floori(view_at/CHUNK),0,CHUNKS-1)
-	var visible := {}
-	var support := {}
+	var visible: Dictionary = {}
+	var support: Dictionary = {}
 	for index in range(maxi(0, center-2), mini(CHUNKS, center+4)):
 		support[index] = true
 		visible[index] = true
@@ -58,7 +46,7 @@ func stream(s: float, occupied := PackedFloat32Array(), view_at := NAN) -> void:
 		visible[index] = true
 		support[index] = true
 	for progress in occupied:
-		var index := clampi(floori(progress / CHUNK), 0, CHUNKS - 1)
+		var index: int = clampi(floori(progress / CHUNK), 0, CHUNKS - 1)
 		for near in range(maxi(0,index-1),mini(CHUNKS,index+2)):
 			support[near] = true
 	for index in support:
@@ -94,7 +82,7 @@ func _stream_horizon(center: int) -> void:
 			_horizon.erase(index)
 
 func _build_horizon(index: int) -> Node3D:
-	var root := Node3D.new()
+	var root: Node3D = Node3D.new()
 	root.name = "Horizon%d" % index
 	add_child(root)
 	var cap := index < 0 or index >= CHUNKS
@@ -113,19 +101,19 @@ func _build_horizon(index: int) -> Node3D:
 	var from := index * CHUNK
 	var stride := columns.size()
 	var rows: Array[float] = []
-	var vertices := PackedVector3Array()
+	var vertices: PackedVector3Array = PackedVector3Array()
 	for row in steps + 1:
 		var s := from + CHUNK * row / steps
 		rows.append(s)
-		var end_s := clampf(s, 0.0, RoutePlan.LENGTH)
+		var end_s: float = clampf(s, 0.0, RoutePlan.LENGTH)
 		for x in columns:
-			var distance := maxf(absf(x) - RoutePlan.WIDTH, absf(s - end_s))
+			var distance: float = maxf(absf(x) - RoutePlan.WIDTH, absf(s - end_s))
 			var edge_color := plan.color(end_s, clampf(x, -RoutePlan.WIDTH, RoutePlan.WIDTH))
 			var color := edge_color.lerp(Color("49634b"), smoothstep(1.0, 140.0, distance))
 			color.a = 0.0
 			surface.set_color(color.srgb_to_linear())
 			surface.set_uv(Vector2(x,s))
-			var vertex := _horizon_point(s, x)
+			var vertex: Vector3 = _horizon_point(s, x)
 			vertices.append(vertex)
 			surface.add_vertex(vertex)
 	for row in steps:
@@ -136,15 +124,15 @@ func _build_horizon(index: int) -> Node3D:
 			for corner in [i, i + stride + 1, i + 1, i, i + stride, i + stride + 1]:
 				surface.add_index(corner)
 	surface.generate_normals()
-	var backdrop := MeshInstance3D.new()
+	var backdrop: MeshInstance3D = MeshInstance3D.new()
 	backdrop.mesh = surface.commit()
 	backdrop.material_override = _terrain_material
 	backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(backdrop)
 
-	var rng := RandomNumberGenerator.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = hash([plan.seed_value, index, "horizon"])
-	var points := {}
+	var points: Dictionary = {}
 	for row in range(4, int(CHUNK), 9):
 		for band in range(-7, 8):
 			if not cap and band == 0:
@@ -166,11 +154,11 @@ func _build_horizon(index: int) -> Node3D:
 	return root
 
 func _horizon_point(s: float, x: float) -> Vector3:
-	var end_s := clampf(s, 0.0, RoutePlan.LENGTH)
-	var edge_x := clampf(x, -RoutePlan.WIDTH, RoutePlan.WIDTH)
+	var end_s: float = clampf(s, 0.0, RoutePlan.LENGTH)
+	var edge_x: float = clampf(x, -RoutePlan.WIDTH, RoutePlan.WIDTH)
 	var world_x := plan.center_x(end_s) + x
-	var d := maxf(absf(x - edge_x), absf(s - end_s))
-	var fade := smoothstep(0.0, 36.0, d)
+	var d: float = maxf(absf(x - edge_x), absf(s - end_s))
+	var fade: float = smoothstep(0.0, 36.0, d)
 	var hills := _horizon_noise.get_noise_2d(world_x * 0.76, s * 0.9) * 21.0
 	var ridges := absf(_horizon_noise.get_noise_2d(world_x * 0.48 + 470.0, s * 0.55)) * 35.0
 	var basin := _vista(s, x) * (1.0 - smoothstep(52.0, 135.0, d))
@@ -190,12 +178,12 @@ func _build_ground_collision(index: int) -> void:
 	for i in 55:
 		rows.append(lerpf(from, to, i / 54.0))
 	var section := plan.segments[plan.index_at(from + 0.1)]
-	var challenge_at := float(section["obstacle_at"])
+	var challenge_at: float = float(section["obstacle_at"])
 	for offset in [-8.5, -6.0, -4.5, -3.5, -2.7, -2.25, -1.0, 0.0, 1.0, 2.25, 2.7, 3.5, 4.5, 6.0, 8.5]:
 		var sample := challenge_at + float(offset)
 		if sample > from and sample < to:
 			rows.append(sample)
-	var branch_at := float(section["branch_at"])
+	var branch_at: float = float(section["branch_at"])
 	if plan.side_gap(section) > 0.0:
 		for offset in [-3.0,-2.1,-1.55,-0.7,0.0,0.7,1.55,2.1,3.0]:
 			var sample := branch_at + float(offset)
@@ -206,13 +194,13 @@ func _build_ground_collision(index: int) -> void:
 	for row in rows:
 		if clean_rows.is_empty() or row - clean_rows.back() > 0.0001:
 			clean_rows.append(row)
-	var vertices := PackedVector3Array()
+	var vertices: PackedVector3Array = PackedVector3Array()
 	for distance in clean_rows:
 		for lateral in SECTIONS:
 			vertices.append(plan.point(distance,lateral))
 	_ground_grids[index] = [clean_rows, SECTIONS, vertices]
 	var stride := SECTIONS.size()
-	var faces := PackedVector3Array()
+	var faces: PackedVector3Array = PackedVector3Array()
 	for row in range(clean_rows.size()-1):
 		for col in range(stride-1):
 			var a := row * stride + col
@@ -221,12 +209,12 @@ func _build_ground_collision(index: int) -> void:
 			var c := d+1
 			for corner in [a,c,b,a,d,c]:
 				faces.append(vertices[corner])
-	var shape := ConcavePolygonShape3D.new()
+	var shape: ConcavePolygonShape3D = ConcavePolygonShape3D.new()
 	shape.set_faces(faces)
 	shape.backface_collision = true
-	var collider := CollisionShape3D.new()
+	var collider: CollisionShape3D = CollisionShape3D.new()
 	collider.shape = shape
-	var body := StaticBody3D.new()
+	var body: StaticBody3D = StaticBody3D.new()
 	body.name = "TerrainCollision%d" % index
 	body.collision_layer = 1
 	body.collision_mask = 0
@@ -235,7 +223,7 @@ func _build_ground_collision(index: int) -> void:
 	_ground_bodies[index] = body
 
 func _build(index: int) -> Node3D:
-	var root := Node3D.new()
+	var root: Node3D = Node3D.new()
 	root.name = "Chunk%d" % index
 	add_child(root)
 	var from := index * CHUNK
@@ -244,8 +232,8 @@ func _build(index: int) -> Node3D:
 	var rows: Array = grid[0]
 	var vertices: PackedVector3Array = grid[2]
 	var section := plan.segments[plan.index_at(from+0.1)]
-	var challenge_at := float(section["obstacle_at"])
-	var branch_at := float(section["branch_at"])
+	var challenge_at: float = float(section["obstacle_at"])
+	var branch_at: float = float(section["branch_at"])
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var stride := SECTIONS.size()
@@ -256,7 +244,7 @@ func _build(index: int) -> Node3D:
 			var d := a + stride
 			var c := d + 1
 			for corner in [a, c, b, a, d, c]:
-				var point := Vector2(SECTIONS[corner % stride],rows[floori(float(corner) / stride)])
+				var point: Vector2 = Vector2(SECTIONS[corner % stride],rows[floori(float(corner) / stride)])
 				var color := plan.color(point.y,point.x).srgb_to_linear()
 				color.a = plan.wetness(point.y,point.x)
 				surface.set_color(color)
@@ -264,12 +252,12 @@ func _build(index: int) -> Node3D:
 				surface.add_vertex(vertices[corner])
 	surface.generate_normals()
 	var mesh := surface.commit()
-	var ground := MeshInstance3D.new()
+	var ground: MeshInstance3D = MeshInstance3D.new()
 	ground.mesh = mesh
 	ground.material_override = _terrain_material
 	root.add_child(ground)
 	_scatter(root, index, from, to, section, grid)
-	var roadside_trees := {}
+	var roadside_trees: Dictionary = {}
 	for row in range(9, 78, 13):
 		var at := from + row
 		var side := -1.0 if (row + index) % 2 else 1.0
@@ -280,7 +268,7 @@ func _build(index: int) -> Node3D:
 	if challenge_at >= from and challenge_at < to and section["id"] not in ["arrival", "exit"]:
 		_landmark(root, section)
 	if branch_at >= from and branch_at < to:
-		var side := float(section["side"])
+		var side: float = float(section["side"])
 		var gap := plan.side_gap(section)
 		var s := branch_at + (5.2 if gap > 0.0 else 0.0)
 		var offset := plan.branch_width(s, section) * side
@@ -292,7 +280,7 @@ func _build(index: int) -> Node3D:
 				_campsite(root, point)
 			_:
 				_shelter(root, point, index % 2 == 0)
-		var stash := {}
+		var stash: Dictionary = {}
 		_plant(stash, "Radio", s-0.4, offset+0.8, 0.9, 0.25)
 		_plant(stash, "GasCan", s+0.9, offset-1.1, 0.9, -0.6)
 		_plant(stash, "Backpack", s+1.4, offset+1.1, 1.15, 1.1)
@@ -300,7 +288,7 @@ func _build(index: int) -> Node3D:
 		_render_scatter(root,stash)
 
 	var checkpoint := floori(from / RoutePlan.SEGMENT) + 1
-	var checkpoint_at := RouteRescue.checkpoint_s(checkpoint)
+	var checkpoint_at: float = RouteRescue.checkpoint_s(checkpoint)
 	if checkpoint < plan.segments.size() and checkpoint_at >= from and checkpoint_at < to:
 		_checkpoint_camp(root, checkpoint)
 
@@ -312,14 +300,17 @@ func _build(index: int) -> Node3D:
 	_render_scatter(root, roadside_trees, true, grid)
 	return root
 
-func _asset(id: String) -> Array:
+func model_parts(id: String) -> Array:
 	if _assets.has(id):
 		return _assets[id]
-	var scene: PackedScene = Content.prop(id.to_lower())
+	var data: Dictionary = Content.definition("prop", id.to_lower())
+	var scene: PackedScene = Content.model(data.get("glb", ""))
+	var tree: bool = data.has("trunk_radius")
+	var fit_height: float = float(data.get("fit_height", 0.0))
 	var parts: Array = []
 	if scene:
 		var root := scene.instantiate() as Node3D
-		var bounds := AABB()
+		var bounds: AABB = AABB()
 		for node in root.find_children("*", "MeshInstance3D", true, false):
 			var mesh_node := node as MeshInstance3D
 			if not mesh_node.mesh:
@@ -331,31 +322,31 @@ func _asset(id: String) -> Array:
 				parent = parent.get_parent() as Node3D
 			var box := transform * mesh_node.get_aabb()
 			bounds = box if parts.is_empty() else bounds.merge(box)
-			var mesh := _paint_tree(mesh_node.mesh) if id in TREE_MODELS else mesh_node.mesh
-			var trunk: ConcavePolygonShape3D = _collision_mesh(mesh_node.mesh, true) if id in TREE_MODELS else null
+			var mesh := _paint_tree(mesh_node.mesh) if tree else mesh_node.mesh
+			var trunk: ConcavePolygonShape3D = _collision_mesh(mesh_node.mesh, true) if tree else null
 			parts.append([mesh, transform, trunk])
 		root.free()
-		if not parts.is_empty() and HEIGHTS.has(id):
-			var scale_factor := float(HEIGHTS[id]) / maxf(bounds.size.y, 0.01)
+		if not parts.is_empty() and fit_height > 0.0:
+			var scale_factor: float = fit_height / maxf(bounds.size.y, 0.01)
 			# The authored tree origin is at the trunk; an asymmetric crown can put
 			# its bounding-box center metres away from the actual foot of the tree.
-			var center := Vector3.ZERO if id in TREE_MODELS else bounds.get_center()
-			var normalize := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * scale_factor), -Vector3(center.x, bounds.position.y, center.z) * scale_factor)
+			var center := Vector3.ZERO if tree else bounds.get_center()
+			var normalize: Transform3D = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * scale_factor), -Vector3(center.x, bounds.position.y, center.z) * scale_factor)
 			for part in parts:
 				part[1] = normalize * part[1]
 	_assets[id] = parts
 	return parts
 
 func ground_surface_y(position: Vector3) -> float:
-	var height := ground_sample_y(position)
+	var height: float = ground_sample_y(position)
 	return position.y if is_nan(height) else height
 
 func ground_sample_y(position: Vector3) -> float:
-	var index := clampi(floori(-position.z / CHUNK),0,CHUNKS-1)
+	var index: int = clampi(floori(-position.z / CHUNK),0,CHUNKS-1)
 	return _sample_grid(position,_ground_grids[index]) if _ground_grids.has(index) else NAN
 
 func _ground_height(position: Vector3, grid: Array) -> float:
-	var height := _sample_grid(position,grid)
+	var height: float = _sample_grid(position,grid)
 	return position.y if is_nan(height) else height
 
 # Intersect the triangles in plan view, where each row has the same world Z.
@@ -367,14 +358,14 @@ func _sample_grid(position: Vector3, grid: Array) -> float:
 	var distance := -position.z
 	if distance < float(rows.front()) or distance > float(rows.back()):
 		return NAN
-	var row := clampi(rows.bsearch(distance)-1,0,rows.size()-2)
-	var t := inverse_lerp(rows[row],rows[row+1],distance)
+	var row: int = clampi(rows.bsearch(distance)-1,0,rows.size()-2)
+	var t: float = inverse_lerp(rows[row],rows[row+1],distance)
 	var offset := row*stride
 	var left := vertices[offset].lerp(vertices[offset+stride],t)
 	var right := vertices[offset+stride-1].lerp(vertices[offset+2*stride-1],t)
 	if position.x < left.x or position.x > right.x:
 		return NAN
-	var lo := 0
+	var lo: int = 0
 	var hi := stride-1
 	while hi-lo > 1:
 		var column := (lo+hi) >> 1
@@ -400,7 +391,7 @@ func dress_authored(dressing: Node3D, render: bool) -> void:
 			if model.is_empty():
 				continue
 			if not collision.is_empty():
-				for part: Array in _asset(model):
+				for part: Array in model_parts(model):
 					var shape: ConcavePolygonShape3D = part[2] if collision == "trunk" else _collision_mesh(part[0], false)
 					_attach_solid(dressing, placement.transform * (part[1] as Transform3D), shape)
 			if render:
@@ -470,7 +461,7 @@ func _paint_tree(mesh: Mesh) -> Mesh:
 			continue
 		var name := source.resource_name
 		if not _tree_materials.has(name):
-			var brush := ShaderMaterial.new()
+			var brush: ShaderMaterial = ShaderMaterial.new()
 			brush.shader = preload("res://src/route/route_tree.gdshader")
 			brush.set_shader_parameter("brush_masks", preload("res://assets/route/ground_brush_masks.png"))
 			brush.set_shader_parameter("pigment", source.albedo_color)
@@ -480,17 +471,20 @@ func _paint_tree(mesh: Mesh) -> Mesh:
 	return painted
 
 func _scatter(root: Node3D, index: int, from: float, to: float, section: Dictionary, grid: Array) -> void:
-	var rng := RandomNumberGenerator.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = hash([int(section["seed"]), index])
 	var selections: Array = RoutePlan.THEMES[section["id"]]["plants"]
-	var points := {}
+	var points: Dictionary = {}
+	var tall_models: Dictionary[String, bool] = {}
+	for id: String in selections:
+		tall_models[id] = float(Content.definition("prop", id.to_lower()).get("fit_height", 0.0)) > 3.0
 	for row in range(2, int(to - from), 4):
 		for slot in range(-32, 33, 4):
 			var s := from + row + rng.randf_range(-1.35, 1.35)
 			var x := float(slot) + rng.randf_range(-1.15, 1.15)
 			var choice := rng.randf()
 			var id: String = selections[rng.randi_range(0, selections.size() - 1)]
-			var tall := float(HEIGHTS[id]) > 3.0
+			var tall: bool = tall_models[id]
 			var scale_factor := rng.randf_range(0.72, 1.3)
 			var yaw := rng.randf_range(0.0, TAU)
 			var branch := plan.branch_width(s, section) * float(section["side"])
@@ -508,14 +502,14 @@ func _scatter(root: Node3D, index: int, from: float, to: float, section: Diction
 			points[id].append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * scale_factor), plan.point(s, x)))
 	_jungle_layers(points, rng, from, to, section)
 	_render_scatter(root, points, true, grid)
-	var grass := {}
+	var grass: Dictionary = {}
 	_ground_grass(grass, index, from, to, section)
 	_render_scatter(root, grass, false)
 
 func _ground_grass(points: Dictionary, index: int, from: float, to: float, section: Dictionary) -> void:
-	var rng := RandomNumberGenerator.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = hash([plan.seed_value, index, "grass"])
-	var obstacle := float(section["obstacle_at"])
+	var obstacle: float = float(section["obstacle_at"])
 	var wet: bool = section["challenge"] in ["traction", "bridge", "ford"]
 	var water_level := plan.grade(obstacle) + 0.23
 	for row in range(1, int(to - from)):
@@ -527,8 +521,8 @@ func _ground_grass(points: Dictionary, index: int, from: float, to: float, secti
 			if wet and absf(s - obstacle) < 9.7 and plan.height(s, x) < water_level:
 				continue
 			var branch := plan.branch_width(s, section) * float(section["side"])
-			var track := minf(absf(x), absf(x - branch))
-			var growth := smoothstep(1.05, 3.1, track)
+			var track: float = minf(absf(x), absf(x - branch))
+			var growth: float = smoothstep(1.05, 3.1, track)
 			var patch := 0.79 + 0.16*sin(s*0.18+x*0.52) + 0.11*cos(s*0.42-x*0.37)
 			if rng.randf() > clampf(density * patch * lerpf(0.16,1.19,growth),0.0,1.0):
 				continue
@@ -540,39 +534,41 @@ func _ground_grass(points: Dictionary, index: int, from: float, to: float, secti
 			points["JungleGrass"].append(Transform3D(basis,point))
 
 func _render_scatter(root: Node3D, points: Dictionary, shadows: bool = true, grid: Array = []) -> void:
-	for id in points:
-		var cells := {}
+	for id: String in points:
+		var data: Dictionary = Content.definition("prop", id.to_lower())
+		var trunk_radius: float = float(data.get("trunk_radius", 0.0))
+		var cells: Dictionary = {}
 		for placement: Transform3D in points[id]:
-			if id in TREE_MODELS and not grid.is_empty():
+			if trunk_radius > 0.0 and not grid.is_empty():
 				var trunk_scale := placement.basis.y.length()
-				var ground := _ground_height(placement.origin, grid)
+				var ground: float = _ground_height(placement.origin, grid)
 				var support := ground
 				for offset in [Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]:
 					support = minf(support,_ground_height(placement.origin + offset*0.35*trunk_scale,grid))
 				var s := -placement.origin.z
-				var lateral := absf(placement.origin.x - plan.center_x(s))
+				var lateral: float = absf(placement.origin.x - plan.center_x(s))
 				var section: Dictionary = plan.segments[plan.index_at(s)]
-				var crossing := float(section["obstacle_at"])
+				var crossing: float = float(section["obstacle_at"])
 				var flooded: bool = section["challenge"] in ["ford","traction"] and absf(s-crossing) < 8.0 and lateral < 27.0
 				if flooded and (support < plan.grade(crossing)+0.26 or ground-support > 0.52):
 					continue
 				placement.origin.y = support - 0.28 * trunk_scale
 				if shadows:
-					_tree_collider(root, placement, id, trunk_scale)
+					_tree_collider(root, placement, trunk_radius * trunk_scale, float(data["fit_height"]) * trunk_scale * 0.56)
 			var at := placement.origin
-			var cell := Vector2i(floori(at.x / SCATTER_CELL),floori(at.z / SCATTER_CELL))
+			var cell: Vector2i = Vector2i(floori(at.x / SCATTER_CELL),floori(at.z / SCATTER_CELL))
 			if not cells.has(cell):
 				cells[cell] = []
 			cells[cell].append(placement)
 		for part in _scatter_parts(id):
 			for placements: Array in cells.values():
-				var instances := MultiMesh.new()
+				var instances: MultiMesh = MultiMesh.new()
 				instances.transform_format = MultiMesh.TRANSFORM_3D
 				instances.mesh = part[0]
 				instances.instance_count = placements.size()
 				for i in instances.instance_count:
 					instances.set_instance_transform(i, placements[i] * part[1])
-				var batch := MultiMeshInstance3D.new()
+				var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
 				batch.multimesh = instances
 				if not shadows:
 					batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -582,14 +578,14 @@ func _render_scatter(root: Node3D, points: Dictionary, shadows: bool = true, gri
 					batch.extra_cull_margin = 0.22
 				root.add_child(batch)
 
-func _tree_collider(root: Node3D, placement: Transform3D, id: String, scale_factor: float) -> void:
-	var trunk := CylinderShape3D.new()
-	trunk.radius = (0.19 if id.begins_with("Palm") else 0.39) * scale_factor
-	trunk.height = float(HEIGHTS[id]) * scale_factor * 0.56
-	var shape := CollisionShape3D.new()
+func _tree_collider(root: Node3D, placement: Transform3D, radius: float, height: float) -> void:
+	var trunk: CylinderShape3D = CylinderShape3D.new()
+	trunk.radius = radius
+	trunk.height = height
+	var shape: CollisionShape3D = CollisionShape3D.new()
 	shape.shape = trunk
 	shape.position.y = trunk.height * 0.5
-	var body := StaticBody3D.new()
+	var body: StaticBody3D = StaticBody3D.new()
 	body.collision_layer = 16
 	body.collision_mask = 0
 	root.add_child(body)
@@ -597,8 +593,8 @@ func _tree_collider(root: Node3D, placement: Transform3D, id: String, scale_fact
 	body.add_child(shape)
 
 func _jungle_layers(points: Dictionary, rng: RandomNumberGenerator, from: float, to: float, section: Dictionary) -> void:
-	var cover := float(RoutePlan.THEMES[section["id"]].get("jungle_cover", 0.78))
-	var obstacle := float(section["obstacle_at"])
+	var cover: float = float(RoutePlan.THEMES[section["id"]].get("jungle_cover", 0.78))
+	var obstacle: float = float(section["obstacle_at"])
 	var crossing: bool = section["challenge"] in ["bridge", "traction", "ford"]
 	for row in range(1, int(to - from), 2):
 		for side in [-1.0, 1.0]:
@@ -651,7 +647,7 @@ func _plant(points: Dictionary, id: String, s: float, x: float, size: float, yaw
 
 func _scatter_parts(id: String) -> Array:
 	if id not in ["Fern", "Lianas", "JungleGrass"]:
-		return _asset(id)
+		return model_parts(id)
 	if not _jungle_meshes.has(id):
 		var surface := SurfaceTool.new()
 		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -664,11 +660,11 @@ func _scatter_parts(id: String) -> Array:
 				_blades(surface)
 		surface.generate_normals()
 		if id == "JungleGrass":
-			var wind := ShaderMaterial.new()
+			var wind: ShaderMaterial = ShaderMaterial.new()
 			wind.shader = preload("res://src/route/route_grass.gdshader")
 			surface.set_material(wind)
 		else:
-			var material := StandardMaterial3D.new()
+			var material: StandardMaterial3D = StandardMaterial3D.new()
 			material.vertex_color_use_as_albedo = true
 			material.cull_mode = BaseMaterial3D.CULL_DISABLED
 			surface.set_material(material)
@@ -692,7 +688,7 @@ func _fern(surface: SurfaceTool) -> void:
 
 func _lianas(surface: SurfaceTool) -> void:
 	for strand in 5:
-		var start := Vector3(sin(strand * 2.1) * 1.1, 8.4 - strand * 0.35, cos(strand * 2.1) * 1.3)
+		var start: Vector3 = Vector3(sin(strand * 2.1) * 1.1, 8.4 - strand * 0.35, cos(strand * 2.1) * 1.3)
 		var previous := start
 		for step in range(1, 15):
 			var current := start + Vector3(sin(step * 0.6 + strand) * 0.16, -step * (0.26 + strand * 0.065), cos(step * 0.5) * 0.13)
@@ -730,7 +726,7 @@ func _landmark(root: Node3D, section: Dictionary) -> void:
 	_render_scatter(root, landmarks.models)
 
 func _shelter(root: Node3D, position: Vector3, intact: bool) -> void:
-	var wood := Color("74513b")
+	var wood: Color = Color("74513b")
 	for corner in [Vector3(-2, 1, -1.4), Vector3(2, 1, -1.4), Vector3(-2, 1, 1.4), Vector3(2, 1, 1.4)]:
 		MK.part(root, MK.box(Vector3(0.2, 2.5, 0.2)), wood, position + corner)
 	for row in (7 if intact else 4):
@@ -738,7 +734,7 @@ func _shelter(root: Node3D, position: Vector3, intact: bool) -> void:
 	MK.part(root, MK.box(Vector3(4.2, 0.12, 3.1)), wood, position + Vector3.UP * 0.04)
 
 func _lookout(root: Node3D, position: Vector3) -> void:
-	var timber := Color("997959")
+	var timber: Color = Color("997959")
 	for i in 11:
 		MK.part(root, MK.box(Vector3(3.6, 0.17, 0.28)), timber.lightened((i % 3) * 0.035), position + Vector3(0, 0.13, i * 0.28 - 1.4))
 	for z in [-1.48, 1.48]:
@@ -748,11 +744,11 @@ func _lookout(root: Node3D, position: Vector3) -> void:
 
 func _checkpoint_camp(root: Node3D, index: int) -> void:
 	RouteRescue.build_checkpoint(root, plan, index)
-	var s := RouteRescue.checkpoint_s(index)
-	var side := RouteRescue.camp_side(plan, index)
-	var rng := RandomNumberGenerator.new()
+	var s: float = RouteRescue.checkpoint_s(index)
+	var side: float = RouteRescue.camp_side(plan, index)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = hash([plan.seed_value, index, "camp"])
-	var decoration := {}
+	var decoration: Dictionary = {}
 	var fire_scene := plan.point(s + 2.7, side * 11.6)
 	_plant(decoration, "Bonfire_Fire", s + 2.7, side * 11.6, 1.0, 0.0)
 	for tent in (2 if index == 0 or index % 3 == 0 else 1):
@@ -778,7 +774,7 @@ func _checkpoint_camp(root: Node3D, index: int) -> void:
 		var x := side * (10.1 + i * 0.34)
 		var at := plan.point(s - 2.55 + i * 0.31, x) + Vector3.UP * 0.24
 		MK.part(root, MK.box(Vector3(0.51, 0.48, 0.49)), Color("96704c").darkened(i * 0.08), at, Vector3(0, i * 14, 0))
-	var warmth := OmniLight3D.new()
+	var warmth: OmniLight3D = OmniLight3D.new()
 	warmth.light_color = Color("ffb266")
 	warmth.light_energy = 0.76
 	warmth.omni_range = 4.6
@@ -790,5 +786,5 @@ func _campsite(root: Node3D, position: Vector3) -> void:
 		var angle := TAU * i / 7.0
 		var pos := position + Vector3(cos(angle) * 0.47, 0.09, sin(angle) * 0.47)
 		MK.part(root, MK.sphere(0.19, 0.2, 6), Color("66655a"), pos)
-	var tent := MK.part(root, MK.prism(Vector3(2.4, 1.7, 2.8)), Color("a7875f"), position + Vector3(2, 0.81, -1.17))
+	var tent: MeshInstance3D = MK.part(root, MK.prism(Vector3(2.4, 1.7, 2.8)), Color("a7875f"), position + Vector3(2, 0.81, -1.17))
 	tent.rotation.y = 0.42

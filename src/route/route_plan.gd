@@ -1,14 +1,14 @@
 class_name RoutePlan extends RefCounted
 ## Coordinates: longitudinal metres from camp; lateral metres from the road center.
-const LENGTH := 3240.0
-const SEGMENT := 324.0
-const WIDTH := 36.0
-const ROAD_HALF := 2.25
-const FALLS_X := 24.9
-const FALLS_HEIGHT := 5.35
-const RIVER_SURFACE := 0.15
-const RIVER_HALF_WIDTH := 6.1
-const THEMES := {
+const LENGTH: float = 3240.0
+const SEGMENT: float = 324.0
+const WIDTH: float = 36.0
+const ROAD_HALF: float = 2.25
+const FALLS_X: float = 24.9
+const FALLS_HEIGHT: float = 5.35
+const RIVER_SURFACE: float = 0.15
+const RIVER_HALF_WIDTH: float = 6.1
+const THEMES: Dictionary = {
 	"arrival": {"challenge": "bridge", "jungle_cover": 0.9, "title": "Стартовий табір", "edge": 2.0, "palette": ["567343", "aa855a"], "plants": ["CommonTree_2", "Bush_1", "Grass_2"]},
 	"canopy": {"jungle_cover": 1.4, "title": "Густі джунглі", "edge": 7.5, "palette": ["42653b", "996b45"], "plants": ["PalmTree_1", "CommonTree_4", "Plant_2", "Plant_4"], "challenge": "debris"},
 	"bog": {"jungle_cover": 0.93, "title": "Торф'яна низина", "edge": 1.5, "palette": ["535641", "725243"], "plants": ["Willow_2", "Lilypad", "Grass_2", "Rock_Moss_4", "WoodLog_Moss", "Plant_3"], "challenge": "traction", "wet": true},
@@ -36,7 +36,7 @@ func _init(run_seed: int, floor_height: float = NAN) -> void:
 		return
 	_noise.seed = run_seed
 	_noise.frequency = 0.041
-	var rng := RandomNumberGenerator.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = run_seed
 	_phase = rng.randf_range(0.0, TAU)
 	var pool := ["canopy", "bog", "rapids", "ravine", "ridge", "ruins", "grove", "bluffs"]
@@ -105,23 +105,23 @@ func side_gap(section: Dictionary) -> float:
 func height(s: float, lateral: float) -> float:
 	if is_finite(flat_y):
 		return flat_y
-	var index := index_at(s)
+	var index: int = index_at(s)
 	var section := segments[index]
 	var theme: Dictionary = THEMES[section["id"]]
-	var edge := float(theme["edge"])
+	var edge: float = float(theme["edge"])
 	var local := s - float(section["start"])
 	if local < 32.0 and index > 0:
 		edge = lerpf(float(THEMES[segments[index - 1]["id"]]["edge"]), edge, smoothstep(-32.0, 32.0, local))
 	elif local > SEGMENT - 32.0 and index + 1 < segments.size():
 		edge = lerpf(edge, float(THEMES[segments[index + 1]["id"]]["edge"]), smoothstep(-32.0, 32.0, local - SEGMENT))
 	var distance := s - float(section["obstacle_at"])
-	var d := absf(distance)
+	var d: float = absf(distance)
 	var river_worksite: bool = section["challenge"] in ["bridge", "traction", "ford"]
 	var outside_worksite := smoothstep(9.0, 29.0, d) if river_worksite else 1.0
-	var shoulder := smoothstep(ROAD_HALF, 8.0, absf(lateral))
-	var flank := smoothstep(ROAD_HALF, 33.0, absf(lateral))
+	var shoulder: float = smoothstep(ROAD_HALF, 8.0, absf(lateral))
+	var flank: float = smoothstep(ROAD_HALF, 33.0, absf(lateral))
 	var shelf := sin(s * 0.019 + _phase) + 0.55 * sin(s * 0.044 - _phase)
-	var bias := clampf(shelf * signf(lateral), -1.0, 1.0)
+	var bias: float = clampf(shelf * signf(lateral), -1.0, 1.0)
 	var world_x := center_x(s) + lateral
 	var crags := _noise.get_noise_2d(world_x * 1.6, s * 1.4)
 	var ridges := sin(world_x * 0.39 + s * 0.075) * 1.3
@@ -139,20 +139,20 @@ func height(s: float, lateral: float) -> float:
 		var branch_shelf := grade(s) + sin(s * 0.14 + _phase) * 0.37 + absf(branch) * 0.036
 		h = lerpf(h, branch_shelf, 1.0 - smoothstep(1.2, 4.2, absf(lateral - branch)))
 	if section["id"] in ["ridge", "bluffs", "ravine"]:
-		var lookout_distance := absf(s - float(section["branch_at"]))
+		var lookout_distance: float = absf(s - float(section["branch_at"]))
 		var outward := lateral * float(section["side"])
 		var overlook := (1.0 - smoothstep(4.0, 24.0, lookout_distance)) * smoothstep(9.0, 23.0, outward)
 		var ledge := grade(s) + 4.2 - 0.17 * maxf(0.0, outward - 24.0)
 		h = lerpf(h, ledge, overlook)
-	var gap := side_gap(section)
+	var gap: float = side_gap(section)
 	if gap > 0.0:
-		var along := absf(s - float(section["branch_at"]))
-		var across := absf(lateral - branch)
+		var along: float = absf(s - float(section["branch_at"]))
+		var across: float = absf(lateral - branch)
 		h -= 2.10 * (1.0-smoothstep(gap,gap+0.65,along)) * (1.0-smoothstep(2.25,4.5,across))
 
 	# A small campsite terrace belongs to the slope. The jeep corridor is outside its blend.
 	if section["id"] != "exit":
-		var camp_distance := absf(local - (SEGMENT - 37.0) - 2.0)
+		var camp_distance: float = absf(local - (SEGMENT - 37.0) - 2.0)
 		if section["id"] == "arrival" and local < 26.0:
 			camp_distance = absf(local - 16.0)
 		if camp_distance < 11.0:
@@ -164,7 +164,7 @@ func height(s: float, lateral: float) -> float:
 		"bridge":
 			h -= 4.1 * (1.0 - smoothstep(2.25, 2.7, d)) * (1.0 - smoothstep(7.0, 17.0, absf(lateral)))
 		"traction":
-			var bank := smoothstep(3.1, 6.2, absf(lateral))
+			var bank: float = smoothstep(3.1, 6.2, absf(lateral))
 			var islands := 0.53 * sin(lateral * 0.83 + distance * 0.48) + 0.31 * cos(lateral * 0.57 - distance * 0.91)
 			var pools := (1.0 - smoothstep(6.8, 10.8, d)) * (1.0 - smoothstep(10.0, 18.0, absf(lateral)))
 			h -= 0.55 * (1.0 - smoothstep(3.5, 8.0, d)) * (1.0 - smoothstep(3.0, 14.0, absf(lateral)))
@@ -173,7 +173,7 @@ func height(s: float, lateral: float) -> float:
 			h -= 0.65 * (1.0 - smoothstep(2.0, 8.5, d)) * (1.0 - smoothstep(6.0, 25.0, absf(lateral)))
 			var gorge := (1.0-smoothstep(3.4, 9.6, d)) * smoothstep(9.0, 15.0, lateral)
 			if gorge > 0.0:
-				var rim := smoothstep(FALLS_X - 0.48, FALLS_X + 0.17, lateral)
+				var rim: float = smoothstep(FALLS_X - 0.48, FALLS_X + 0.17, lateral)
 				var riverbed := grade(float(section["obstacle_at"])) + lerpf(-0.91, FALLS_HEIGHT - 0.14, rim)
 				riverbed += smoothstep(2.14, 5.8, d) * (0.37 + absf(crags) * 1.4)
 				h = lerpf(h, riverbed, gorge)
@@ -194,10 +194,10 @@ func current_at(world: Vector3) -> float:
 	var section := segments[index_at(s)]
 	if section["challenge"] != "ford":
 		return 0.0
-	var at := float(section["obstacle_at"])
-	var distance := absf(s - at)
+	var at: float = float(section["obstacle_at"])
+	var distance: float = absf(s - at)
 	var lateral := world.x - center_x(s)
-	var level := grade(at)
+	var level: float = grade(at)
 	if lateral >= FALLS_X and lateral < 34.2 and distance < 2.15 and absf(world.y - level - FALLS_HEIGHT) < 0.45:
 		return 3.4
 	if distance >= 4.1 or absf(lateral) > FALLS_X or world.y > level + RIVER_SURFACE - 0.11 or world.y < level - 1.6:
@@ -213,12 +213,12 @@ func wetness(s: float, lateral: float) -> float:
 	var section := segments[index_at(s)]
 	if section["challenge"] not in ["traction", "ford", "bridge"]:
 		return 0.0
-	var distance := absf(s - float(section["obstacle_at"]))
+	var distance: float = absf(s - float(section["obstacle_at"]))
 	return (1.0 - smoothstep(2.0, 11.0, distance)) * (1.0 - smoothstep(18.0, 35.0, absf(lateral)))
 
 func color(s: float, x: float) -> Color:
-	var i := index_at(s)
-	var main := _theme_color(i, s, x)
+	var i: int = index_at(s)
+	var main: Color = _theme_color(i, s, x)
 	var local := s - float(segments[i]["start"])
 	if local < 24.0 and i > 0:
 		main = _theme_color(i - 1, s, x).lerp(main, smoothstep(-24.0, 24.0, local))
@@ -229,19 +229,19 @@ func color(s: float, x: float) -> Color:
 func _theme_color(index: int, s: float, x: float) -> Color:
 	var section := segments[index]
 	var palette: Array = THEMES[section["id"]]["palette"]
-	var ground := Color(palette[0])
+	var ground: Color = Color(palette[0])
 	var dirt := Color(palette[1]).lerp(ground, 0.48)
 	var shift := _noise.get_noise_2d(s * 2.3, 9.1) * 0.36
 	var tire_track := 1.0 - smoothstep(0.08, 0.36, absf(absf(x + shift) - 0.86))
-	var damp_patch := smoothstep(-0.54, 0.31, _noise.get_noise_2d(x * 4.0, s * 2.7))
+	var damp_patch: float = smoothstep(-0.54, 0.31, _noise.get_noise_2d(x * 4.0, s * 2.7))
 	var trace := tire_track * (0.26 + damp_patch * 0.64)
 	var worn_ground := (1.0 - smoothstep(1.3, 2.15, absf(x + shift))) * damp_patch * 0.21
 	var branch := branch_width(s, section) * float(section["side"])
-	var footpath := 0.0
+	var footpath: float = 0.0
 	if absf(branch) > ROAD_HALF:
 		footpath = (1.0 - smoothstep(0.22, 1.06, absf(x - branch))) * (0.21 + damp_patch * 0.34)
 	var color_value := ground.lerp(dirt, maxf(trace, maxf(worn_ground, footpath)))
-	var at := float(section["obstacle_at"])
+	var at: float = float(section["obstacle_at"])
 	if section["challenge"] in ["bridge", "ford", "traction"]:
 		var wetness := (1.0 - smoothstep(3.0, 10.0, absf(s - at))) * (1.0 - smoothstep(7.0, 19.0, absf(x)))
 		color_value = color_value.lerp(Color("554c3a") if section["challenge"] == "traction" else Color("536763"), wetness * 0.86)

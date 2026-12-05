@@ -121,7 +121,7 @@ func _footer() -> Control:
 	row.add_child(_status)
 	row.add_child(UIK.button("Вийти в меню", Callable(main, "confirm_leave"), 170))
 	if Net.is_server():
-		var start: Button = UIK.primary(UIK.button("Почати експедицію", Callable(main, "begin_campaign"), 280))
+		var start: Button = UIK.primary(UIK.button("До штабу", Callable(main, "begin_campaign"), 280))
 		start.custom_minimum_size.y = 56
 		start.add_theme_font_override("font", UIK.display())
 		start.add_theme_font_size_override("font_size", 24)

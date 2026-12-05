@@ -1,63 +1,67 @@
 class_name RouteVehicle extends CharacterBody3D
 
-const TOP_SPEED := 4.65
+const TOP_SPEED: float = 4.65
 const GEAR_LIMITS := {-1: 2.8, 0: 0.0, 1: 4.65, 2: 8.5, 3: 13.0}
-const PARTS := {
-	"hood": ["Капот",Vector3(2.43,0.29,0.78),6.0,Vector3.ZERO,48.0],
-	"wheel_fl": ["Переднє ліве колесо",Vector3(0.57,1.21,1.21),8.0,Vector3.ZERO,66.0],
-	"wheel_fr": ["Переднє праве колесо",Vector3(0.57,1.21,1.21),8.0,Vector3.ZERO,66.0],
-	"wheel_rl": ["Заднє ліве колесо",Vector3(0.57,1.21,1.21),8.0,Vector3.ZERO,66.0],
-	"wheel_rr": ["Заднє праве колесо",Vector3(0.57,1.21,1.21),8.0,Vector3.ZERO,66.0],
-	"door_0": ["Передні ліві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
-	"door_1": ["Передні праві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
-	"door_2": ["Задні ліві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
-	"door_3": ["Задні праві двері",Vector3(0.15,0.47,0.88),5.0,Vector3(0,0,0.44),46.0],
-}
+var size: Vector3
+var seat_order: Array[int] = []
+var _seats: Array[Transform3D] = []
+var _parts: Dictionary
+var _rig: Dictionary
 var missing_parts: Array[String] = []
-var _part_meshes := {}
-var _part_damage := {}
-var gear := 1:
+var _part_meshes: Dictionary = {}
+var _part_damage: Dictionary = {}
+var gear: int = 1:
 	set(value):
 		gear = value
 		if _gear_display:
 			_gear_display.text = "R" if gear < 0 else ("N" if gear == 0 else str(gear))
 var _gear_display: Label3D
-var falling_speed := 0.0
-const SIZE := Vector3(2.48, 1.89, 4.39)
-const CABIN_CAPACITY := 6
-const SEAT_ORDER := [0, 1, 3, 4, 2, 5]
-const SEATS := [Vector3(-0.64,1.11,-0.24), Vector3(0.64,1.11,-0.24), Vector3(0,1.11,-0.24),
-	Vector3(1.13,1.67,1.54), Vector3(-1.13,1.67,1.54), Vector3(0,1.11,0.48)]
-var progress := 5.0
-var speed := 0.0
-var lateral := 0.0
+var falling_speed: float = 0.0
+var progress: float = 5.0
+var speed: float = 0.0
+var lateral: float = 0.0
 var blocking_body: Object
-var impact := Vector3.ZERO
-var glass_broken := false
+var impact: Vector3 = Vector3.ZERO
+var glass_broken: bool = false
 var _glass: MeshInstance3D
 var _glass_shape: CollisionShape3D
-var _last_velocity := Vector3.ZERO
+var _last_velocity: Vector3 = Vector3.ZERO
 var _door_pivots: Array[Node3D] = []
 var _door_colliders: Array[CollisionShape3D] = []
-var cabin_motion := Vector3.ZERO
+var cabin_motion: Vector3 = Vector3.ZERO
 var _visual: Node3D
 var _chassis: CollisionShape3D
 var _rear_wheels: Array[Node3D] = []
 var _front_wheels: Array[Node3D] = []
-var _last_wheel_position := Vector3.ZERO
-var _wheel_position_known := false
+var _last_wheel_position: Vector3 = Vector3.ZERO
+var _wheel_position_known: bool = false
 var _bed: AnimatableBody3D
-const BED_CENTER := Vector3(0.0, 1.49, 1.49)
-const BED_LAYER := 4
-const CARGO_LAYER := 8
+var _bed_center: Vector3
+const BED_LAYER: int = 4
+const CARGO_LAYER: int = 8
 const FINISH := preload("res://src/route/route_vehicle_finish.gdshader")
 const BRUSH_MASKS := preload("res://assets/route/ground_brush_masks.png")
 static var _finishes: Dictionary = {}
 
-static func _finish(paint: Color, grime: float, rubber := false) -> ShaderMaterial:
+func _init(rig_id: String = "jeep") -> void:
+	_rig = Content.definition("vehicle_rig", rig_id)
+	if rig_id != "jeep":
+		_rig.merge(Content.definition("vehicle_rig", "jeep"), false)
+	size = _vector(_rig["size"])
+	_bed_center = _vector(_rig["bed"])
+	for slot: float in _rig["seat_order"]:
+		seat_order.append(int(slot))
+	for seat: Dictionary in _rig["seats"]:
+		_seats.append(Transform3D(Basis(Vector3.UP, deg_to_rad(float(seat["yaw"]))), _vector(seat["position"])))
+	_parts = _rig["parts"]
+
+static func _vector(values: Array) -> Vector3:
+	return Vector3(values[0], values[1], values[2])
+
+static func _finish(paint: Color, grime: float, rubber: bool = false) -> ShaderMaterial:
 	var key := [paint, grime, rubber]
 	if not _finishes.has(key):
-		var material := ShaderMaterial.new()
+		var material: ShaderMaterial = ShaderMaterial.new()
 		material.shader = FINISH
 		material.set_shader_parameter("brush_masks", BRUSH_MASKS)
 		material.set_shader_parameter("paint", paint)
@@ -67,13 +71,14 @@ static func _finish(paint: Color, grime: float, rubber := false) -> ShaderMateri
 	return _finishes[key]
 
 func _panel(parent: Node3D, size: Vector3, paint: Color, at: Vector3, grime: float) -> MeshInstance3D:
-	var mesh := MK.part(parent, MK.box(size), paint, at)
+	var mesh: MeshInstance3D = MK.part(parent, MK.box(size), paint, at)
 	mesh.material_override = _finish(paint, grime)
-	mesh.set_instance_shader_parameter("variation", (at.x * 0.27 + at.z * 0.19))
+	if DisplayServer.get_name() != "headless":
+		mesh.set_instance_shader_parameter("variation", (at.x * 0.27 + at.z * 0.19))
 	return mesh
 
 func _mount_wheel(parent: Node3D, side: float) -> void:
-	var scene: PackedScene = Content.prop("jeep_wheel")
+	var scene: PackedScene = Content.prop(_rig["wheel_model"])
 	if not scene:
 		return
 	var art := scene.instantiate() as Node3D
@@ -89,14 +94,15 @@ func _mount_wheel(parent: Node3D, side: float) -> void:
 				0.30 if steel else 0.52, not steel))
 
 func _build_body(paint: Color, dark: Color) -> void:
-	var scene: PackedScene = Content.prop("jeep_body")
+	var scene: PackedScene = Content.prop(_rig["body_model"])
 	if not scene:
 		return
 	var body := scene.instantiate() as Node3D
 	_visual.add_child(body)
 	for child in body.find_children("*", "MeshInstance3D", true, false):
-		var mesh := child as MeshInstance3D
-		if mesh.name == "OriginalHood":
+		var mesh: MeshInstance3D = child as MeshInstance3D
+		var hood: bool = mesh.name == _rig["hood_mesh"]
+		if hood:
 			_part_meshes["hood"] = mesh
 		for surface in mesh.mesh.get_surface_count():
 			var material_name := mesh.mesh.surface_get_material(surface).resource_name
@@ -108,39 +114,39 @@ func _build_body(paint: Color, dark: Color) -> void:
 				"DarkSteel":
 					mesh.set_surface_override_material(surface, _finish(dark, 0.24))
 				_:
-					var grime := 0.02 if mesh.name == "OriginalHood" else 0.24
+					var grime: float = 0.02 if hood else 0.24
 					mesh.set_surface_override_material(surface, _finish(paint, grime))
 
 func _ready() -> void:
 	collision_layer = 0
 	collision_mask = 19
 	_chassis = CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = SIZE
+	var box: BoxShape3D = BoxShape3D.new()
+	box.size = size
 	_chassis.shape = box
-	_chassis.position = Vector3(0, 1.01, 0.0)
+	_chassis.position = _vector(_rig["chassis"])
 	add_child(_chassis)
 	_visual = Node3D.new()
 	add_child(_visual)
-	var paint := Color("be953e")
-	var dark := Color("414344")
+	var paint: Color = Color("be953e")
+	var dark: Color = Color("414344")
 	_build_body(paint, dark)
-	_glass = MK.part(_visual, MK.box(Vector3(2.23, 0.78, 0.028)), Color("83b6ad"), Vector3(0, 2.53, -0.72))
-	var glass := StandardMaterial3D.new()
+	var windshield: Dictionary = _rig["windshield"]
+	var windshield_size: Vector3 = _vector(windshield["size"])
+	_glass = MK.part(_visual, MK.box(windshield_size), Color("83b6ad"), _vector(windshield["position"]))
+	var glass: StandardMaterial3D = StandardMaterial3D.new()
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass.albedo_color = Color(0.63, 0.81, 0.79, 0.16)
 	_glass.material_override = glass
-	_glass.rotation_degrees.x = 13.0
-	for side in [-1.0, 1.0]:
-		for z in [-1.416, 1.410]:
-			var wheel := MK.pivot(_visual, Vector3(side * 1.26, 0.585, z))
-			var part := ("wheel_f" if z < 0.0 else "wheel_r") + ("l" if side < 0.0 else "r")
-			_part_meshes[part] = wheel
-			_mount_wheel(wheel, side)
-			if z < 0.0:
-				_front_wheels.append(wheel)
-			else:
-				_rear_wheels.append(wheel)
+	_glass.rotation_degrees.x = float(windshield["pitch"])
+	for part: String in ["wheel_fl", "wheel_rl", "wheel_fr", "wheel_rr"]:
+		var wheel: Node3D = MK.pivot(_visual, _vector(_parts[part]["pivot"]))
+		_part_meshes[part] = wheel
+		_mount_wheel(wheel, -1.0 if part.ends_with("l") else 1.0)
+		if part.begins_with("wheel_f"):
+			_front_wheels.append(wheel)
+		else:
+			_rear_wheels.append(wheel)
 
 	_gear_display = _dash_label("1",Vector3(-0.39,1.43,-1.01),34)
 	_dash_label("W / S   газ / гальмо\nA / D   кермо\nZ / X   передачі",Vector3(-0.68,1.45,-1.01),16)
@@ -151,26 +157,27 @@ func _ready() -> void:
 	_bed.collision_mask = 0
 	_bed.sync_to_physics = false
 	add_child(_bed)
-	_bed_box(Vector3(2.04, 0.10, 1.33), BED_CENTER - Vector3.UP * 0.05)
-	for side in [-1.0, 1.0]:
-		_bed_box(Vector3(0.11, 0.35, 1.47), Vector3(side * 1.15, 1.73, BED_CENTER.z))
-	_bed_box(Vector3(2.38, 0.34, 0.12), Vector3(0, 1.73, 2.06))
-	_bed_box(Vector3(2.38, 0.32, 0.12), Vector3(0, 1.72, 0.89))
-	_glass_shape = _bed_box(Vector3(2.23, 0.78, 0.04), _glass.position)
+	for cargo: Dictionary in _rig["bed_boxes"]:
+		var position: Vector3 = _vector(cargo["position"]) if cargo.has("position") else _bed_center + _vector(cargo["offset"])
+		_bed_box(_vector(cargo["size"]), position)
+	windshield_size.z = float(windshield["collision_depth"])
+	_glass_shape = _bed_box(windshield_size, _glass.position)
 	_glass_shape.rotation = _glass.rotation
-	_bed_box(Vector3(2.32, 0.12, 1.70), Vector3(0, 1.40, 0.0))
 	for row in 2:
 		for side in [-1.0, 1.0]:
-			var hinge := Node3D.new()
+			var hinge: Node3D = Node3D.new()
 			_visual.add_child(hinge)
-			hinge.position = Vector3(side * 1.22, 1.47, -0.81 + row * 0.82)
-			var door := _panel(hinge, Vector3(0.07, 0.21, 0.88), paint, Vector3(0, 0, 0.44), 0.76)
-			door.set_instance_shader_parameter("variation", row * 0.38 + side * 0.23)
+			var id: String = "door_%d" % _door_pivots.size()
+			var mount: Vector3 = _vector(_parts[id]["mount"])
+			hinge.position = _vector(_parts[id]["pivot"])
+			var door: MeshInstance3D = _panel(hinge, Vector3(0.07, 0.21, 0.88), paint, mount, 0.76)
+			if DisplayServer.get_name() != "headless":
+				door.set_instance_shader_parameter("variation", row * 0.38 + side * 0.23)
 			_panel(hinge, Vector3(0.022,0.11,0.69), paint.lightened(0.07), Vector3(side * 0.044,-0.01,0.45), 0.69)
 			MK.part(hinge, MK.box(Vector3(0.097, 0.055, 0.13)), dark, Vector3(0, 0.13, 0.70))
-			_part_meshes["door_%d" % _door_pivots.size()] = hinge
+			_part_meshes[id] = hinge
 			_door_pivots.append(hinge)
-			_door_colliders.append(_bed_box(Vector3(0.08, 0.22, 0.87), hinge.position + Vector3(0, 0, 0.44)))
+			_door_colliders.append(_bed_box(Vector3(0.08, 0.22, 0.87), hinge.position + mount))
 
 func damage_parts(strike: Vector3) -> Array[String]:
 	var severity := strike.length()
@@ -191,7 +198,7 @@ func damage_parts(strike: Vector3) -> Array[String]:
 		if id in missing_parts:
 			continue
 		_part_damage[id] = float(_part_damage.get(id,0.0)) + severity*severity*float(candidates[id])
-		if _part_damage[id] >= float(PARTS[id][4]):
+		if _part_damage[id] >= float(_parts[id]["damage_limit"]):
 			torn.append(id)
 	return torn
 
@@ -205,10 +212,10 @@ func set_part_missing(id: String, missing: bool) -> void:
 
 func part_mount(id: String) -> Vector3:
 	var source: Node3D = _part_meshes[id]
-	return source.to_global(PARTS[id][3])
+	return source.to_global(_vector(_parts[id]["mount"]))
 
 func release_part(body: RigidBody3D, id: String, hit: Vector3, travel: Vector3) -> void:
-	var mount := part_mount(id)
+	var mount: Vector3 = part_mount(id)
 	var outward := ((mount - global_position) * Vector3(1, 0, 1)).normalized()
 	body.global_transform = Transform3D(_visual.global_basis, mount + outward * 0.32 + Vector3.UP * 0.18)
 	if not body.freeze:
@@ -216,7 +223,7 @@ func release_part(body: RigidBody3D, id: String, hit: Vector3, travel: Vector3) 
 		body.angular_velocity = _visual.global_basis * Vector3(5.5, 0.9, 1.8)
 	set_part_missing(id, true)
 
-static func wheel_crosses_player(from: Vector3, to: Vector3, feet: Vector3, center_height := 0.90) -> bool:
+static func wheel_crosses_player(from: Vector3, to: Vector3, feet: Vector3, center_height: float = 0.90) -> bool:
 	var core := feet + Vector3.UP * center_height
 	var nearest := Geometry3D.get_closest_point_to_segment(core, from, to)
 	var person := nearest
@@ -226,33 +233,34 @@ static func wheel_crosses_player(from: Vector3, to: Vector3, feet: Vector3, cent
 	return nearest.distance_squared_to(person) <= 0.59 * 0.59
 
 func make_loose_part(id: String, authority: bool) -> RigidBody3D:
-	var body := RigidBody3D.new()
-	var data: Array = PARTS[id]
-	body.mass = data[2]
+	var body: RigidBody3D = RigidBody3D.new()
+	var data: Dictionary = _parts[id]
+	body.mass = data["mass"]
 	body.collision_layer = 2
 	body.collision_mask = 15
 	body.continuous_cd = true
 	body.freeze = not authority
 	body.set_meta("kind","vehicle_part")
+	body.set_meta("part_name", data["name"])
 	body.set_meta("wheel", id.begins_with("wheel_"))
 	var source: Node3D = _part_meshes[id]
 	var visual := source.duplicate(0) as Node3D
 	visual.visible = true
-	visual.transform = Transform3D(Basis.IDENTITY,-(data[3] as Vector3))
-	var visual_root := Node3D.new()
+	visual.transform = Transform3D(Basis.IDENTITY, -_vector(data["mount"]))
+	var visual_root: Node3D = Node3D.new()
 	visual_root.name = "Visual"
 	visual_root.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	body.add_child(visual_root)
 	visual_root.add_child(visual)
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = data[1]
+	var shape: CollisionShape3D = CollisionShape3D.new()
+	var box: BoxShape3D = BoxShape3D.new()
+	box.size = _vector(data["size"])
 	shape.shape = box
 	body.add_child(shape)
 	return body
 
 func drive_condition() -> float:
-	var tires := 0
+	var tires: int = 0
 	for id in missing_parts:
 		tires += int(id.begins_with("wheel_"))
 	if tires >= 2:
@@ -260,7 +268,7 @@ func drive_condition() -> float:
 	return (0.39 if tires == 1 else 1.0) * (0.72 if "hood" in missing_parts else 1.0)
 
 func _dash_label(caption: String, at: Vector3, font: int) -> Label3D:
-	var label := Label3D.new()
+	var label: Label3D = Label3D.new()
 	label.text = caption
 	label.font_size = font
 	label.pixel_size = 0.0016
@@ -271,9 +279,9 @@ func _dash_label(caption: String, at: Vector3, font: int) -> Label3D:
 	return label
 
 func _bed_box(size: Vector3, at: Vector3) -> CollisionShape3D:
-	var bounds := BoxShape3D.new()
+	var bounds: BoxShape3D = BoxShape3D.new()
 	bounds.size = size
-	var shape := CollisionShape3D.new()
+	var shape: CollisionShape3D = CollisionShape3D.new()
 	shape.shape = bounds
 	_bed.add_child(shape)
 	shape.position = at
@@ -289,14 +297,17 @@ func animate_doors(open_doors: Array, delta: float) -> void:
 		if collision.disabled != (opened or missing):
 			collision.set_deferred("disabled", opened or missing)
 
-static func seat_yaw(slot: int) -> float:
-	return PI * 0.5 if slot == 3 else (-PI * 0.5 if slot == 4 else 0.0)
+func seat_yaw(slot: int) -> float:
+	return _seats[slot].basis.get_euler().y
+
+func seat_position(slot: int) -> Vector3:
+	return _seats[slot].origin
 
 func seat_pose(slot: int) -> Transform3D:
-	return _visual.global_transform * Transform3D(Basis(Vector3.UP, seat_yaw(slot)), SEATS[slot] + cabin_motion)
+	return _visual.global_transform * _seats[slot].translated(cabin_motion)
 
 func seat_eye(slot: int, eye_height: float) -> Vector3:
-	var seat := seat_pose(slot)
+	var seat: Transform3D = seat_pose(slot)
 	return seat * Vector3(0, clampf(eye_height - 0.11, 1.24, 1.70), -0.15)
 
 func steering_grip() -> Dictionary:
@@ -307,12 +318,12 @@ func steering_grip() -> Dictionary:
 
 func passenger_grip(slot: int) -> Dictionary:
 	if slot == 3 or slot == 4:
-		var at: Vector3 = SEATS[slot]
+		var at: Vector3 = seat_position(slot)
 		var side := 1 if at.x > 0.0 else -1
 		var rail := _visual.to_global(Vector3(side * 1.17, 1.975, at.z + 0.28))
 		var normal := (_visual.global_basis * Vector3(-side * 0.32, 0.95, 0.0)).normalized()
 		return {-side: [rail, normal, 0.91, 0.021]}
-	var pose := seat_pose(slot)
+	var pose: Transform3D = seat_pose(slot)
 	return {
 		-1: [pose * Vector3(-0.235, 0.58, -0.31), pose.basis.y, 0.19],
 		1: [pose * Vector3(0.235, 0.58, -0.31), pose.basis.y, 0.19],
@@ -333,7 +344,7 @@ func settle_cabin(delta: float) -> void:
 
 
 func in_bed(world: Vector3) -> bool:
-	var local := _bed.to_local(world) - BED_CENTER
+	var local := _bed.to_local(world) - _bed_center
 	return absf(local.x) < 1.16 and absf(local.z) < 0.68 and local.y > -0.12 and local.y < 0.87
 
 func loading_spot(world: Vector3) -> bool:
@@ -341,11 +352,11 @@ func loading_spot(world: Vector3) -> bool:
 	return absf(local.x) < 2.5 and local.z > 0.60 and local.z < 3.9
 
 func cargo_throw_target() -> Vector3:
-	return _bed.to_global(BED_CENTER + Vector3.UP * 0.32)
+	return _bed.to_global(_bed_center + Vector3.UP * 0.32)
 
 func load_cargo(item: RigidBody3D) -> void:
-	var side := clampf(to_local(item.position).x, -0.48, 0.48)
-	item.global_position = _bed.to_global(BED_CENTER + Vector3(side, 0.54, 0.0))
+	var side: float = clampf(to_local(item.position).x, -0.48, 0.48)
+	item.global_position = _bed.to_global(_bed_center + Vector3(side, 0.54, 0.0))
 	item.global_basis = _bed.global_basis
 	item.linear_velocity = -global_basis.z * speed
 	item.angular_velocity = Vector3.ZERO
@@ -358,11 +369,11 @@ func update_cargo(item: RigidBody3D) -> void:
 		if not in_bed(item.global_position):
 			return
 		item.collision_layer = CARGO_LAYER
-	var local := _bed.to_local(item.global_position) - BED_CENTER
+	var local := _bed.to_local(item.global_position) - _bed_center
 	if absf(local.x) > 1.30 or absf(local.z) > 0.93 or local.y < -0.23 or local.y > 1.0:
 		item.collision_layer = 2
 		return
-	var offset := Vector3(local.x, 0.0, local.z)
+	var offset: Vector3 = Vector3(local.x, 0.0, local.z)
 	var pull := -offset.limit_length(0.85) * 2.3
 	var relative := item.linear_velocity + global_basis.z * speed
 	var damping := Vector3(relative.x, 0.0, relative.z) * 1.35
@@ -428,7 +439,7 @@ func advance_to(target: Vector3, heading: float, lean: Vector2) -> bool:
 		var step := target - position
 		var travel := Vector3(step.x, 0.0, step.z).normalized()
 		var normal := collision.get_normal()
-		var approach := maxf(0.0, -travel.dot(normal))
+		var approach: float = maxf(0.0, -travel.dot(normal))
 		var prop := blocking_body as RigidBody3D
 		var resistance := clampf(prop.mass / 16.0, 0.19, 1.0) if prop else 1.0
 		impact = -normal * absf(speed) * approach * resistance

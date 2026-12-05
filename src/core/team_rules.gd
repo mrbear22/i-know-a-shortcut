@@ -1,6 +1,6 @@
 class_name TeamRules extends RefCounted
 
-const START_STATE := {
+const START_STATE: Dictionary = {
 	"team": "Дикі Кадри",
 	"money": 0,
 	"fans": 0,
@@ -42,7 +42,7 @@ static func restore(saved: Dictionary) -> Dictionary:
 	state["pending_gear"] = {}
 	var loadout: Dictionary = state["loadout"]
 	var unavailable: Dictionary = state["unavailable_loadout"]
-	var present := {}
+	var present: Dictionary = {}
 	for id in owned:
 		owned[id] = quantity(owned[id])
 		if id is String and owned[id] > 0:
@@ -66,7 +66,7 @@ static func restore(saved: Dictionary) -> Dictionary:
 	for id in owned:
 		if id is String and ItemDB.is_gear(id):
 			loadout[id] = mini(owned[id], quantity(loadout.get(id, owned[id])))
-	var eligible := ContractDB.available(state["fans"])
+	var eligible: Array = ContractDB.available(state["fans"])
 	state["offers"] = state["offers"].filter(func(id): return id in eligible)
 	if state["offers"].is_empty():
 		eligible.shuffle()
@@ -101,7 +101,7 @@ static func apply(state: Dictionary, command: String, args: Array) -> String:
 			var item := Content.definition("item", id)
 			if not item.get("shop", false) or state["fans"] < item.get("fans", 0):
 				return "Цей товар ще недоступний."
-			var price := int(item["price"])
+			var price: int = int(item["price"])
 			if state["money"] < price:
 				return "Недостатньо грошей."
 			if quantity(state["owned"].get(id)) >= 1000000:
@@ -133,7 +133,7 @@ static func finish_route(state: Dictionary, route: Dictionary) -> Dictionary:
 	var id: String = state.get("contract", "")
 	var task := Content.definition("contract", id) if not id.is_empty() else {}
 	var done := not task.is_empty() and ContractDB.met(task.get("need", {}), route)
-	var report := {
+	var report: Dictionary = {
 		"day": int(state["day"]),
 		"level": int(route.get("level", state["next_level"])),
 		"contract": id,
@@ -171,19 +171,9 @@ static func finish_route(state: Dictionary, route: Dictionary) -> Dictionary:
 	if done:
 		state["offers"] = []
 		state["contract"] = ""
-		var fresh := restore(state)
+		var fresh: Dictionary = restore(state)
 		state["offers"] = fresh["offers"]
 		state["contract"] = fresh["contract"]
 	return report
 
 ## One-line summary of a route report for notices.
-static func describe(report: Dictionary) -> String:
-	if report.is_empty():
-		return ""
-	var head := "Фінішу досягнуто" if report.get("finished", false) else "Експедиція повернулася"
-	var stats := "%d м · таборів: %d · відео: %d с" % [int(report.get("distance", 0)), int(report.get("camps", 0)), int(report.get("footage", 0))]
-	if str(report.get("name", "")).is_empty():
-		return "%s. %s." % [head, stats]
-	if report.get("done", false):
-		return "%s. Завдання «%s» виконано: +%s, +%d підписників. %s." % [head, report["name"], UIK.money(int(report["reward"])), int(report["fans"]), stats]
-	return "%s. Завдання «%s» не виконано. %s." % [head, report["name"], stats]

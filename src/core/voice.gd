@@ -10,14 +10,14 @@ signal speaking_changed(peer: int, speaking: bool)
 signal settings_changed
 signal packet_received(peer: int)
 
-const PATH := "user://voice.json"
-const BUS := "Voice"
+const PATH: String = "user://voice.json"
+const BUS: String = "Voice"
 const PTT_KEY := KEY_V
-const SILENCE_TIMEOUT := 0.3
-const PREBUFFER := 0.08
+const SILENCE_TIMEOUT: float = 0.3
+const PREBUFFER: float = 0.08
 const MODES := ["open", "ptt"]
 
-var settings := {
+var settings: Dictionary = {
 	"mode": "open",
 	"filter": true,
 	"sensitivity": 0.5,
@@ -26,20 +26,20 @@ var settings := {
 	"mic_muted": false,
 }
 var filter := VoiceFilter.new()
-var transmitting := false
+var transmitting: bool = false
 
 var _resampler: VoiceResampler
-var _capturing := false
-var _monitors := 0
-var _pcm := PackedFloat32Array()
-var _outgoing := PackedFloat32Array()
-var _speakers := {}   # peer -> {player, last}
-var _talking := {}    # peer -> true, includes this peer while transmitting
-var _muted := {}      # peer -> true for this session only: peer ids change on every join
-var _retry_at := 0.0
+var _capturing: bool = false
+var _monitors: int = 0
+var _pcm: PackedFloat32Array = PackedFloat32Array()
+var _outgoing: PackedFloat32Array = PackedFloat32Array()
+var _speakers: Dictionary = {}   # peer -> {player, last}
+var _talking: Dictionary = {}    # peer -> true, includes this peer while transmitting
+var _muted: Dictionary = {}      # peer -> true for this session only: peer ids change on every join
+var _retry_at: float = 0.0
 
 func _ready() -> void:
-	var saved := JsonStore.read(PATH)
+	var saved: Dictionary = JsonStore.read(PATH)
 	for key in settings:
 		if saved.has(key) and typeof(saved[key]) == typeof(settings[key]):
 			settings[key] = saved[key]
@@ -63,7 +63,7 @@ func _exit_tree() -> void:
 
 func save() -> void:
 	apply()
-	var error := JsonStore.write(PATH, settings)
+	var error: Error = JsonStore.write(PATH, settings)
 	if error != OK:
 		push_warning("Voice settings save failed: " + error_string(error))
 	settings_changed.emit()
@@ -100,7 +100,7 @@ func apply() -> void:
 	filter.enabled = bool(settings["filter"])
 	filter.sensitivity = clampf(float(settings["sensitivity"]), 0.0, 1.0)
 	AudioServer.set_bus_volume_db(AudioServer.get_bus_index(BUS), linear_to_db(clampf(float(settings["volume"]), 0.0, 2.0)))
-	var device := str(settings["device"])
+	var device: String = str(settings["device"])
 	if device in AudioServer.get_input_device_list() and AudioServer.get_input_device() != device:
 		AudioServer.set_input_device(device)
 		_resampler = null
@@ -165,9 +165,9 @@ func _voice(data: PackedByteArray) -> void:
 	packet_received.emit(peer)
 	if peer_muted(peer):
 		return
-	var speaker := _speaker(peer)
+	var speaker: Dictionary = _speaker(peer)
 	var player: Node = speaker["player"]
-	var frames := PackedVector2Array()
+	var frames: PackedVector2Array = PackedVector2Array()
 	if not player.playing:
 		# every phrase starts on a fresh generator with a little silence to absorb jitter
 		player.play()
@@ -205,7 +205,7 @@ func _set_talking(peer: int, talking: bool) -> void:
 func anchor(peer: int, node: Node3D) -> void:
 	if peer == Net.my_id():
 		return
-	var player := AudioStreamPlayer3D.new()
+	var player: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
 	player.unit_size = 7.0
 	player.max_distance = 70.0
 	player.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
@@ -222,7 +222,7 @@ func _detach(peer: int, player: Node) -> void:
 
 func _speaker(peer: int) -> Dictionary:
 	if not _speakers.has(peer):
-		var player := AudioStreamPlayer.new()
+		var player: AudioStreamPlayer = AudioStreamPlayer.new()
 		add_child(player)
 		_attach(peer, player)
 	return _speakers[peer]
@@ -232,7 +232,7 @@ func _attach(peer: int, player: Node) -> void:
 		var old: Node = _speakers[peer]["player"]
 		if is_instance_valid(old) and old != player and old.get_parent() == self:
 			old.queue_free()
-	var stream := AudioStreamGenerator.new()
+	var stream: AudioStreamGenerator = AudioStreamGenerator.new()
 	stream.mix_rate = VoiceCodec.RATE
 	stream.buffer_length = 0.5
 	player.stream = stream

@@ -3,7 +3,7 @@ class_name NarrationDB extends RefCounted
 ## {player} — involved crew member, {team} — channel name, {count} — a number, {species} — species name.
 ## Add lines freely; add new keys for new species/aspects/events ("aspect.<species>.<aspect>", "event.<type>.setup/after").
 
-const LINES := {
+const LINES: Dictionary = {
 	"intro": [
 		"Тропічні джунглі. Місце, де кожен звук — це історія, а кожна історія — це звук.",
 		"Тут, серед вічної зелені, життя триває так само, як і мільйони років тому. Спокійно. Розмірено. Поки що.",
@@ -95,7 +95,7 @@ const LINES := {
 
 ## Recorded narrator lines (assets/voice/nXX.mp3). VOICED_USE lists the LINES keys each one is
 ## used for; when a key has voiced lines, they are preferred over text-only ones.
-const VOICED := {
+const VOICED: Dictionary = {
 	"res://assets/voice/n01.mp3": "Джунглі — це місце, де кожен має свою роль. На жаль, наша команда досі не визначилася зі своєю.",
 	"res://assets/voice/n02.mp3": "У дикій природі терпіння — одна з найважливіших якостей. Особливо коли ти вже двадцять хвилин чекаєш, поки хтось перестане шуміти.",
 	"res://assets/voice/n03.mp3": "Дослідники обережно наближаються до невідомого. Принаймні, так було заплановано.",
@@ -117,7 +117,7 @@ const VOICED := {
 	"res://assets/voice/n19.mp3": "Ми стали свідками рідкісного явища — командної роботи. Щоправда, усі учасники команди працювали над втечею.",
 	"res://assets/voice/n20.mp3": "Експедиція добігає кінця. Наукова цінність отриманих матеріалів ще оцінюється. Моральний стан команди — ні.",
 }
-const VOICED_USE := {
+const VOICED_USE: Dictionary = {
 	"res://assets/voice/n01.mp3": ["intro"],
 	"res://assets/voice/n02.mp3": ["filler"],
 	"res://assets/voice/n03.mp3": ["intro", "event.fell_water.setup"],
@@ -140,8 +140,8 @@ const VOICED_USE := {
 	"res://assets/voice/n20.mp3": ["outro_good", "outro_chaos"],
 }
 
-static var _voiced_by_key := {}
-static var _file_by_text := {}
+static var _voiced_by_key: Dictionary = {}
+static var _file_by_text: Dictionary = {}
 
 static func _index() -> void:
 	if not _file_by_text.is_empty():

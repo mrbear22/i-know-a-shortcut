@@ -1,7 +1,7 @@
 class_name SettingsRow extends HBoxContainer
 ## One settings line: caption on the left, control on the right.
 
-const CAPTION_WIDTH := 280.0
+const CAPTION_WIDTH: float = 280.0
 
 ## Slider with its value printed next to it; read `slider` to connect signals.
 class ValueSlider extends HBoxContainer:
@@ -28,7 +28,7 @@ class ValueSlider extends HBoxContainer:
 
 func _init(caption: String, control: Control, hint := "") -> void:
 	add_theme_constant_override("separation", 16)
-	var label := UIK.label(caption, 18, UIK.INK, true)
+	var label: Label = UIK.label(caption, 18, UIK.INK, true)
 	label.custom_minimum_size.x = CAPTION_WIDTH
 	label.tooltip_text = hint
 	label.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -41,7 +41,7 @@ static func slider(lo: float, hi: float, step: float, value: float, format: Call
 	return ValueSlider.new(lo, hi, step, value, format)
 
 static func options(items: Array, selected: int) -> OptionButton:
-	var o := OptionButton.new()
+	var o: OptionButton = OptionButton.new()
 	for item in items:
 		o.add_item(str(item))
 	o.select(clampi(selected, 0, items.size() - 1))

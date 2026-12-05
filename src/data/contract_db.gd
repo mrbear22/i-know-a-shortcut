@@ -10,7 +10,7 @@ class_name ContractDB extends RefCounted
 ##   "intact": true        nobody was lost or left without health at the end
 
 static func available(fans: int) -> Array:
-	var out := []
+	var out: Array = []
 	for id in Content.ids("contract"):
 		if fans >= int(Content.definition("contract", id)["req_fans"]):
 			out.append(id)
@@ -41,7 +41,7 @@ static func met(need: Dictionary, report: Dictionary) -> bool:
 
 ## Short line listing what the task asks for, for the board.
 static func summary(need: Dictionary) -> String:
-	var parts := PackedStringArray()
+	var parts: PackedStringArray = PackedStringArray()
 	if need.get("finish", false):
 		parts.append("до кінця маршруту")
 	if need.has("distance"):

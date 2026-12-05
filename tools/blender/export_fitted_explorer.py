@@ -1,17 +1,22 @@
-"""Export the approved fitting scene as the game-ready man1_fitted body.
+"""Export Jacques's approved fitting scene as his game-ready body.
 
-blender -b art/characters/man1_boot_fitting.blend --python-exit-code 1 -P tools/blender/export_fitted_explorer.py
+blender -b art/characters/jacques.blend --python-exit-code 1 -P tools/blender/export_fitted_explorer.py [-- OUTPUT.glb]
 """
+import sys
 from pathlib import Path
 from bisect import bisect_right
+from math import atan2, ceil, cos, sin
+from runpy import run_path
 
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 
 
 ROOT = Path(__file__).resolve().parents[2]
-OUTPUT = ROOT / "assets" / "characters" / "man1_fitted.glb"
+OUTPUT = Path(sys.argv[sys.argv.index("--") + 1]) if "--" in sys.argv else ROOT / "assets" / "characters" / "jacques.glb"
 WARDROBE_SOURCE = ROOT / "archive" / "characters" / "man1-legacy" / "export" / "man1.glb"
 CENTER_X = -0.068
 PARTS = {
@@ -41,6 +46,46 @@ COVERED_SLEEVES = (
     range(RIGHT_ARM_START + SLEEVE_TUCK.stop, LEFT_ARM_START),
     range(LEFT_ARM_START + SLEEVE_TUCK.stop, 5184),
 )
+BODY_SOURCE = next(name for name, (_, part) in PARTS.items() if part == "body")
+TANK_SOURCE = next(name for name, (_, part) in PARTS.items() if part == "shirt")
+SHORTS_SOURCE = next(name for name, (_, part) in PARTS.items() if part == "shorts")
+# Shoulder, elbow and wrist of the right arm before centring.
+ARM_JOINTS = ((-.369, -.006, .853), (-.651, -.007, .842), (-.824, -.016, .847))
+# Sleeves continue the tank top's neckline and armholes, so a shirt never parts at the shoulder.
+SLEEVED_SHIRTS = ("Shirt", "Shirt_long")
+SHORT_SLEEVE_END = .435
+SLEEVE_EASE = .016
+SLEEVE_RING_SPACING = .045
+# Pieces that sit on a garment follow its new surface island by island.
+GARMENT_DETAILS = {
+    "Shirt_collar": "Shirt", "Shirt_placket": "Shirt", "Shirt_details": "Shirt", "Shirt_flowers": "Shirt",
+    "Shirt_tree": "Shirt", "Field_shirt_panel": "Shirt", "Jacket_zip": "Shirt_long", "Jacket_hood": "Shirt_long",
+    "Vest_details": "Vest", "Vest_binding_L": "Vest", "Vest_binding_R": "Vest",
+}
+SLEEVE_CUFFS = {"Shirt_cuffs": "Shirt", "Jacket_cuffs": "Shirt_long"}
+# Garments worn over the shirt: how far they stand off it and how widely each lift is shared.
+OVER_SHIRT = {"Vest": (.015, .045)}
+WEARABLES = run_path(str(Path(__file__).with_name("fit_explorer_wearables.py")))
+# Backpack straps cross the shoulder, pass outside the chest pockets and wrap under the arm into the pack.
+PACK_STRAPS = {"Pack_straps": ("Shirt",), "Pack_straps_vest": ("Shirt", "Vest")}
+STRAP_HALF_WIDTH = .017
+STRAP_THICKNESS = .008
+STRAP_GAP = .006
+STRAP_ROUTE = (
+    # x, z and the outward direction to the garment surface. None starts the ray on the body axis.
+    # The strap ends inside the pack, at the top and at the lower side.
+    (.19, .89, (0., 1., .6)),
+    (.24, None, (0., 0., 1.)),
+    (.25, .89, (0., -1., .5)),
+    (.255, .79, (0., -1., 0.)),
+    (.265, .70, (0., -1., 0.)),
+    (.30, .645, (.6, -1., 0.)),
+    (None, .632, (1., -.15, 0.)),
+    (None, .622, (1., .6, 0.)),
+    (.2, .615, (0., 1., 0.)),
+)
+# Directions that lay the strap on the back where it enters the pack.
+STRAP_PACK_ENDS = ((0., 1., .3), (0., 1., 0.))
 
 
 def smooth(start, end, value):
@@ -81,9 +126,7 @@ def build_rig():
         def at(point):
             return side_point(point, side)
 
-        shoulder = at((-.369, -.006, .853))
-        elbow = at((-.651, -.007, .842))
-        wrist = at((-.824, -.016, .847))
+        shoulder, elbow, wrist = (at(joint) for joint in ARM_JOINTS)
         palm = at((-.998, -.020, .850))
         bone("shoulder." + side, (0, 0, .852), shoulder, "chest")
         bone("upper_arm." + side, shoulder, elbow, "shoulder." + side)
@@ -286,11 +329,324 @@ def bind_weights(obj, rig, weights_at):
     deform.object = rig
 
 
+def canonical_mesh(name, evaluated=False):
+    source = bpy.data.objects[name]
+    if evaluated:
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object(source.evaluated_get(depsgraph), depsgraph=depsgraph)
+    else:
+        mesh = source.data.copy()
+    mesh.transform(Matrix.Translation(Vector((-CENTER_X, 0., 0.))) @ source.matrix_world)
+    return mesh
+
+
+def arm_axis(x):
+    """Centre of the arm cross-section at a distance x from the body's midline."""
+    joints = [side_point(joint, "L") for joint in ARM_JOINTS]
+    return Vector((x, remap(x, [(j.x, j.y) for j in joints]), remap(x, [(j.x, j.z) for j in joints])))
+
+
+def surface_radius(surface, x, angle):
+    """Distance from the arm axis to the outside of a surface, at x and an angle around the arm."""
+    centre = arm_axis(x)
+    direction = Vector((0., cos(angle), sin(angle)))
+    hit = surface.ray_cast(centre + direction * .6, -direction, .6)[0]
+    return (hit.yz - centre.yz).length if hit is not None else None
+
+
+def outward(point, normal):
+    """Turn a normal of a two-sided cloth shell away from the body."""
+    if abs(point.x) > .33:
+        inside = arm_axis(abs(point.x))
+        inside.x = point.x
+    else:
+        inside = Vector((point.x * .3, -.02, min(point.z, .8)))
+    return normal if normal.dot(point - inside) >= 0. else -normal
+
+
+def nearest_outside(host, point):
+    nearest, normal, _, _ = host.find_nearest(point)
+    return (None, None) if nearest is None else (nearest, outward(nearest, normal))
+
+
+def mesh_bvh(*meshes):
+    points, faces = [], []
+    for mesh in meshes:
+        faces.extend([len(points) + i for i in p.vertices] for p in mesh.polygons)
+        points.extend(v.co.copy() for v in mesh.vertices)
+    return BVHTree.FromPolygons(points, faces)
+
+
+def islands(mesh):
+    region = bmesh.new()
+    region.from_mesh(mesh)
+    seen = set()
+    for start in region.verts:
+        if start.index in seen:
+            continue
+        stack, found = [start], []
+        while stack:
+            vert = stack.pop()
+            if vert.index in seen:
+                continue
+            seen.add(vert.index)
+            found.append(vert.index)
+            stack.extend(edge.other_vert(vert) for edge in vert.link_edges)
+        yield found
+    region.free()
+
+
+def boundary_loops(region):
+    edges = {}
+    for edge in region.edges:
+        if edge.is_boundary:
+            for vert in edge.verts:
+                edges.setdefault(vert, []).append(edge.other_vert(vert))
+    seen = set()
+    for start in edges:
+        if start in seen:
+            continue
+        loop, previous, vert = [], None, start
+        while vert not in seen:
+            seen.add(vert)
+            loop.append(vert)
+            previous, vert = vert, next(v for v in edges[vert] if v != previous) if previous else edges[vert][0]
+        yield loop
+
+
+def build_sleeved_shirt(material, sleeve_end, arm):
+    """The tank top with each armhole drawn out into a sleeve around the fitted arm."""
+    cage = canonical_mesh(TANK_SOURCE)
+    region = bmesh.new()
+    region.from_mesh(cage)
+    bpy.data.meshes.remove(cage)
+    for face in region.faces:
+        face.material_index = 0
+    armholes = [loop for loop in boundary_loops(region) if abs(sum(v.co.x for v in loop) / len(loop)) > .15]
+    assert len(armholes) == 2, "The tank top must have two armholes"
+    for loop in armholes:
+        side = 1. if loop[0].co.x > 0. else -1.
+        start = max(abs(v.co.x) for v in loop) + SLEEVE_RING_SPACING * .7
+        centre = arm_axis(start)
+        angles = [atan2(v.co.z - centre.z, v.co.y - centre.y) for v in loop]
+        count = max(1, ceil((sleeve_end - start) / SLEEVE_RING_SPACING))
+        previous = loop
+        radii = [(v.co.yz - centre.yz).length - SLEEVE_EASE for v in loop]
+        for step in range(count + 1):
+            x = start + (sleeve_end - start) * step / count
+            axis = arm_axis(x)
+            radii = [surface_radius(arm, x, a) or r for a, r in zip(angles, radii)]
+            ring = [region.verts.new((side * x, axis.y + (r + SLEEVE_EASE) * cos(a), axis.z + (r + SLEEVE_EASE) * sin(a)))
+                    for a, r in zip(angles, radii)]
+            for i in range(len(ring)):
+                region.faces.new((previous[i], previous[i - 1], ring[i - 1], ring[i]))
+            previous = ring
+    bmesh.ops.recalc_face_normals(region, faces=region.faces)
+    mesh = bpy.data.meshes.new("Fitted sleeved shirt cage")
+    region.to_mesh(mesh)
+    region.free()
+    mesh.materials.append(material)
+    obj = bpy.data.objects.new("Fitted sleeved shirt cage", mesh)
+    bpy.context.collection.objects.link(obj)
+    for modifier in bpy.data.objects[TANK_SOURCE].modifiers:
+        copy = obj.modifiers.new(modifier.name, modifier.type)
+        for prop in modifier.bl_rna.properties:
+            if not prop.is_readonly and prop.identifier not in {"name", "vertex_group"}:
+                try:
+                    setattr(copy, prop.identifier, getattr(modifier, prop.identifier))
+                except (AttributeError, TypeError, ValueError):
+                    pass
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    shirt = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph), depsgraph=depsgraph)
+    bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.data.meshes.remove(mesh)
+    return shirt
+
+
+def follow_garment(mesh, old_host, new_host):
+    """Move each island of a detail to the same height above the garment's new surface."""
+    for island in islands(mesh):
+        centre = sum((mesh.vertices[i].co for i in island), Vector()) / len(island)
+        old_point, old_normal = nearest_outside(old_host, centre)
+        new_point, new_normal = nearest_outside(new_host, centre)
+        if old_point is None or new_point is None:
+            continue
+        shift = new_point + new_normal * (centre - old_point).dot(old_normal) - centre
+        for i in island:
+            mesh.vertices[i].co += shift
+
+
+def fit_cuffs(mesh, old_host, new_host, old_end, new_end):
+    """Move each cuff with its sleeve opening and match the arm section under it."""
+    for vert in mesh.vertices:
+        side = -1. if vert.co.x < 0. else 1.
+        source = abs(vert.co.x)
+        target = source + new_end - old_end
+        old_x = min(source, old_end - .01)
+        new_x = min(target, new_end - .01)
+        old_axis = arm_axis(old_x)
+        new_axis = arm_axis(new_x)
+        offset = vert.co.yz - old_axis.yz
+        angle = atan2(offset.y, offset.x)
+        old, new = surface_radius(old_host, old_x, angle), surface_radius(new_host, new_x, angle)
+        if old is None or new is None:
+            continue
+        offset *= max(.001, offset.length - old + new) / max(.001, offset.length)
+        vert.co = (side * target, new_axis.y + offset.x, new_axis.z + offset.y)
+
+
+def push_outside(mesh, host, clearance, reach=.03):
+    """Lift a garment off the one under it, outward from the torso's axis. Neighbours within reach
+    share the largest lift, so both sides of a thick shell and its edges move together."""
+    lifts = []
+    for vert in mesh.vertices:
+        point, normal = nearest_outside(host, vert.co)
+        depth = (vert.co - point).dot(normal) if point is not None else clearance
+        lifts.append(max(0., clearance - depth))
+    tree = KDTree(len(mesh.vertices))
+    for vert in mesh.vertices:
+        tree.insert(vert.co, vert.index)
+    tree.balance()
+    widest = [max(lifts[i] for _, i, _ in tree.find_range(vert.co, reach)) for vert in mesh.vertices]
+    for vert in mesh.vertices:
+        near = tree.find_range(vert.co, reach)
+        lift = sum(widest[i] * (1. - d / reach) for _, i, d in near) / sum(1. - d / reach for _, _, d in near)
+        vert.co += Vector((vert.co.x, vert.co.y + .02, 0.)).normalized() * lift
+
+
+def strap_route(host, pack, side):
+    def surface(x, z, direction):
+        direction = Vector((side * direction[0], direction[1], direction[2])).normalized()
+        base = Vector((side * x if x is not None else 0., 0., z if z is not None else 0.))
+        if z is None:
+            base.z = 2.
+            direction = Vector((0., 0., 1.))
+        hit, normal, _, _ = host.ray_cast(base + direction * .8 if z is not None else base, -direction, 3.)
+        if hit is None:
+            # A garment opening under the route: take the nearest edge of the cloth instead.
+            hit, normal = nearest_outside(host, Vector((base.x, 0., z if z is not None else 1.1)))
+        return hit + outward(hit, normal) * STRAP_GAP
+
+    lo = Vector([min(p[k] for p in pack) for k in range(3)])
+    hi = Vector([max(p[k] for p in pack) for k in range(3)])
+    points = [Vector((side * .13, lo.y + .03, hi.z - .035))]
+    points.extend(surface(*point) for point in STRAP_ROUTE)
+    points.append(Vector((side * (hi.x - .035), lo.y + .05, lo.z + .06)))
+    outward_at = [Vector((side * d[0], d[1], d[2])).normalized()
+                  for d in (STRAP_PACK_ENDS[0], *(d for _, _, d in STRAP_ROUTE), STRAP_PACK_ENDS[1])]
+    route = []
+    for i in range(len(points) - 1):
+        p0, p1, p2, p3 = (points[max(0, min(len(points) - 1, k))] for k in (i - 1, i, i + 1, i + 2))
+        for step in range(10):
+            t = step / 10
+            point = .5 * ((2 * p1) + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                          + (3 * p1 - p0 - 3 * p2 + p3) * t ** 3)
+            if step and outward_at[i] is not None and outward_at[i + 1] is not None:
+                # Between surface points, lay the strap on the outermost cloth.
+                direction = outward_at[i].lerp(outward_at[i + 1], t).normalized()
+                hit, normal, _, _ = host.ray_cast(point + direction * .5, -direction, 1.)
+                if hit is not None:
+                    point = hit + outward(hit, normal) * STRAP_GAP
+            route.append(point)
+    route.append(points[-1])
+    for point in route[1:-1]:
+        nearest, normal = nearest_outside(host, point)
+        if nearest is not None and (point - nearest).dot(normal) < STRAP_GAP:
+            point += normal * (STRAP_GAP - (point - nearest).dot(normal))
+    return route
+
+
+def build_straps(host, pack, material):
+    region = bmesh.new()
+    for side in (-1., 1.):
+        route = strap_route(host, pack, side)
+        sections = []
+        for i, point in enumerate(route):
+            tangent = (route[min(i + 1, len(route) - 1)] - route[max(i - 1, 0)]).normalized()
+            _, normal = nearest_outside(host, point)
+            across = tangent.cross(normal).normalized()
+            out = across.cross(tangent).normalized()
+            if out.dot(normal) < 0.:
+                out.negate()
+            sections.append([region.verts.new(point + across * w + out * t) for w, t in (
+                (-STRAP_HALF_WIDTH, 0.), (STRAP_HALF_WIDTH, 0.), (STRAP_HALF_WIDTH, STRAP_THICKNESS),
+                (-STRAP_HALF_WIDTH, STRAP_THICKNESS))])
+        for a, b in zip(sections, sections[1:]):
+            for k in range(4):
+                region.faces.new((a[k], a[k - 1], b[k - 1], b[k]))
+        region.faces.new(sections[0])
+        region.faces.new(list(reversed(sections[-1])))
+    bmesh.ops.recalc_face_normals(region, faces=region.faces)
+    mesh = bpy.data.meshes.new("Fitted pack straps")
+    region.to_mesh(mesh)
+    region.free()
+    mesh.materials.append(material)
+    return mesh
+
+
+def tailor_garments(meshes):
+    """Rebuild the shirts with joined sleeves and reseat everything worn over them."""
+    body = canonical_mesh(BODY_SOURCE, evaluated=True)
+    arm = mesh_bvh(body)
+    bpy.data.meshes.remove(body)
+    old_hosts = {}
+    sleeve_ends = {}
+    for name in SLEEVED_SHIRTS:
+        old = meshes[name]
+        sleeve_end = max(abs(v.co.x) for v in old.vertices)
+        old_hosts[name] = (mesh_bvh(old), sleeve_end)
+        sleeve_ends[name] = SHORT_SLEEVE_END if name == "Shirt" else sleeve_end
+        meshes[name] = build_sleeved_shirt(old.materials[0], sleeve_ends[name], arm)
+        bpy.data.meshes.remove(old)
+    shorts = canonical_mesh(SHORTS_SOURCE, evaluated=True)
+    WEARABLES["fit_trouser_waist"](meshes, shorts)
+    WEARABLES["fit_waistband"](meshes, shorts)
+    bpy.data.meshes.remove(shorts)
+    shirt = mesh_bvh(meshes["Shirt"])
+    for name, (clearance, reach) in OVER_SHIRT.items():
+        old_hosts[name] = (mesh_bvh(meshes[name]), None)
+        push_outside(meshes[name], shirt, clearance, reach)
+    lining = meshes["Shirt"].copy()
+    WEARABLES["fit_vest_lining"](lining, meshes["Vest"])
+    meshes["Shirt_under_vest"] = lining
+    new_hosts = {name: mesh_bvh(meshes[name]) for name in (*SLEEVED_SHIRTS, *OVER_SHIRT)}
+    for name, host in GARMENT_DETAILS.items():
+        if name in meshes:
+            follow_garment(meshes[name], old_hosts[host][0], new_hosts[host])
+    for name, host in SLEEVE_CUFFS.items():
+        if name in meshes:
+            fit_cuffs(meshes[name], old_hosts[host][0], new_hosts[host], old_hosts[host][1], sleeve_ends[host])
+    pack = [v.co.copy() for v in meshes["Backpack"].vertices]
+    for name, layers in PACK_STRAPS.items():
+        material = meshes[name].materials[0]
+        bpy.data.meshes.remove(meshes[name])
+        meshes[name] = build_straps(mesh_bvh(*(meshes[layer] for layer in layers)), pack, material)
+    for mesh in meshes.values():
+        mesh.update()
+
+
+def wardrobe_weights(name, source):
+    def weights_at(vertex):
+        point = vertex.co
+        side = "R" if point.x < 0.0 else "L"
+        if name.startswith(("Hat_", "Glasses_")):
+            return {"head": 1.}
+        if name.startswith("Bandana"):
+            return {source.vertex_groups[g.group].name: g.weight for g in source.data.vertices[vertex.index].groups}
+        if name.startswith("Footwear_"):
+            return {"foot." + side: 1.}
+        if name.startswith(("Pants", "Trouser_", "Belt", "Hip_pouches")):
+            return skin_weights("shorts" if name.startswith(("Belt", "Hip_pouches")) else "pants", point, vertex.index)
+        return sleeve_weights(point, side)
+    return weights_at
+
+
 def fit_wardrobe(rig):
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=str(WARDROBE_SOURCE))
     donors = set(bpy.data.objects) - before
-    result = []
+    sources = {}
+    meshes = {}
     for source in sorted(donors, key=lambda o: o.name):
         if source.type != "MESH" or not any(mod.type == "ARMATURE" for mod in source.modifiers):
             continue
@@ -301,23 +657,15 @@ def fit_wardrobe(rig):
         mesh.transform(source.matrix_world)
         for v in mesh.vertices:
             v.co = fit_existing_wardrobe(name, v.co)
+        sources[name] = source
+        meshes[name] = mesh
+    tailor_garments(meshes)
+    result = []
+    for name, mesh in meshes.items():
         obj = bpy.data.objects.new("Fitted_temp_" + name, mesh)
         bpy.context.collection.objects.link(obj)
-
-        def weights_at(vertex):
-            point = vertex.co
-            side = "R" if point.x < 0.0 else "L"
-            if name.startswith(("Hat_", "Glasses_")):
-                return {"head": 1.}
-            if name.startswith("Bandana"):
-                return {source.vertex_groups[g.group].name: g.weight for g in source.data.vertices[vertex.index].groups}
-            if name.startswith("Footwear_"):
-                return {"foot." + side: 1.}
-            if name.startswith(("Pants", "Trouser_", "Belt", "Hip_pouches")):
-                return skin_weights("shorts" if name.startswith(("Belt", "Hip_pouches")) else "pants", point, vertex.index)
-            return sleeve_weights(point, side)
-
-        bind_weights(obj, rig, weights_at)
+        source_name = "Shirt" if name == "Shirt_under_vest" else name.removesuffix("_trousers")
+        bind_weights(obj, rig, wardrobe_weights(name, sources[source_name]))
         result.append((obj, name))
     for source in donors:
         bpy.data.objects.remove(source, do_unlink=True)
@@ -384,6 +732,9 @@ def export():
         deform.object = rig
         export_nodes.append(obj)
     export_nodes.extend(fit_wardrobe(rig))
+    wardrobe = {obj.name: obj for obj in export_nodes}
+    WEARABLES["fit_wearables"](wardrobe)
+    export_nodes.extend(WEARABLES["skin_under_sleeves"](wardrobe, rig))
     bpy.ops.object.select_all(action="DESELECT")
     for obj in export_nodes:
         obj.select_set(True)
@@ -392,12 +743,15 @@ def export():
         filepath=str(OUTPUT),
         export_format="GLB",
         use_selection=True,
+        use_active_scene=True,
         export_skins=True,
         export_yup=True,
         export_animations=False,
     )
     if "FINISHED" not in result:
         raise RuntimeError(result)
+    standardize_textures = run_path(str(Path(__file__).with_name("character_glb.py")))["standardize_textures"]
+    standardize_textures(OUTPUT)
 
 
 if __name__ == "__main__":

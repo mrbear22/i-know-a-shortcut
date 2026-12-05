@@ -9,8 +9,8 @@ static func _weapon(scene: PackedScene, definition: Dictionary, n: Node3D) -> Ve
 	if definition.has("model_rotation"):
 		var rotation: Array = definition["model_rotation"]
 		turn = Basis.from_euler(Vector3(rotation[0], rotation[1], rotation[2]) * (PI / 180.0))
-	var box := AABB()
-	var first := true
+	var box: AABB = AABB()
+	var first: bool = true
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
 		var m: MeshInstance3D = mi
 		var b: AABB = _relative(inst, m) * m.get_aabb()
@@ -23,7 +23,7 @@ static func _weapon(scene: PackedScene, definition: Dictionary, n: Node3D) -> Ve
 	return turned.size * scale
 
 static func _relative(root: Node3D, node: Node3D) -> Transform3D:
-	var pose := Transform3D.IDENTITY
+	var pose: Transform3D = Transform3D.IDENTITY
 	while node and node != root:
 		pose = node.transform * pose
 		node = node.get_parent() as Node3D
@@ -34,8 +34,8 @@ static func _prop(scene: PackedScene, scale_factor: float, n: Node3D) -> Vector3
 	inst.rotation.y = PI
 	inst.scale = Vector3.ONE * scale_factor
 	n.add_child(inst)
-	var box := AABB()
-	var first := true
+	var box: AABB = AABB()
+	var first: bool = true
 	for mi in inst.find_children("*", "MeshInstance3D", true, false):
 		var m: MeshInstance3D = mi
 		for i in m.mesh.get_surface_count():
@@ -107,7 +107,7 @@ static func _build_template(type: String, n: Node3D) -> Array:
 			MK.part(n, MK.cyl(0.06, 0.06, 0.02), Color("5aa9e6"), Vector3(0, 0.01, -0.33 - (0.1 if pro else 0.0)), Vector3(90, 0, 0), Vector3.ONE, "glass")
 			MK.part(n, MK.box(Vector3(0.06, 0.1, 0.22)), body.darkened(0.3), Vector3(0, 0.14, 0.02))
 			MK.part(n, MK.box(Vector3(0.02, 0.12, 0.16)), Color("44474f"), Vector3(-0.13, 0.0, -0.02))
-			var led := MK.part(n, MK.sphere(0.022), Color("ff2a2a"), Vector3(0.08, 0.09, -0.17), Vector3.ZERO, Vector3.ONE, "glow")
+			var led: MeshInstance3D = MK.part(n, MK.sphere(0.022), Color("ff2a2a"), Vector3(0.08, 0.09, -0.17), Vector3.ZERO, Vector3.ONE, "glow")
 			led.name = "Led"
 			if pro:
 				MK.part(n, MK.box(Vector3(0.23, 0.04, 0.37)), Color("e8792e"), Vector3(0, -0.1, 0))

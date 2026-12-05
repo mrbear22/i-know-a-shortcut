@@ -38,13 +38,13 @@ func _ready() -> void:
 	shape.fill = GradientTexture2D.FILL_RADIAL
 	shape.fill_from = Vector2(0.5,0.5)
 	shape.fill_to = Vector2(1,0.5)
-	var material := StandardMaterial3D.new()
+	var material: StandardMaterial3D = StandardMaterial3D.new()
 	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.vertex_color_use_as_albedo = true
 	material.albedo_texture = shape
-	var quad := QuadMesh.new()
+	var quad: QuadMesh = QuadMesh.new()
 	quad.size = Vector2(0.075,0.045)
 	quad.material = material
 	motes.draw_pass_1 = quad

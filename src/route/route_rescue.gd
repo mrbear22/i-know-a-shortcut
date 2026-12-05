@@ -1,22 +1,22 @@
 class_name RouteRescue extends Node3D
 ## Host-owned unconscious bodies and checkpoint recovery.
 
-const PREFIX := "friend/"
-const CHECKPOINT_RADIUS := 7.0
-const CHECKPOINT_LEAD := 37.0
-const CHECKPOINT_SIDE := 10.0
+const PREFIX: String = "friend/"
+const CHECKPOINT_RADIUS: float = 7.0
+const CHECKPOINT_LEAD: float = 37.0
+const CHECKPOINT_SIDE: float = 10.0
 
-const FIELD_TIME := 2.88
-const FIELD_GRAB_END := 0.75
+const FIELD_TIME: float = 2.88
+const FIELD_GRAB_END: float = 0.75
 const FIELD_PUMPS := [0.90, 1.12, 2.08, 2.35, 2.62]
 const FIELD_SLAPS := [1.62]
-const KNEEL_DISTANCE := 0.62
+const KNEEL_DISTANCE: float = 0.62
 
-var bodies := {}
-var lost := {}
+var bodies: Dictionary = {}
+var lost: Dictionary = {}
 
 static func field_compression(elapsed: float) -> float:
-	var depth := 0.0
+	var depth: float = 0.0
 	for pulse in FIELD_PUMPS:
 		var phase: float = elapsed - pulse
 		var down: float = smoothstep(-0.086, 0.015, phase)
@@ -90,10 +90,10 @@ static func pose_field_patient(proxy: RouteRagdoll, elapsed: float) -> void:
 			]
 
 ## Seconds a body falls freely after a fatal gunshot before it settles into the face plant.
-const PLANT_DELAY := 0.75
-const PLANT_BLEND := 0.6
+const PLANT_DELAY: float = 0.75
+const PLANT_BLEND: float = 0.6
 ## Height of the hip body over the ground while the rear sticks up.
-const PLANT_HIP_HEIGHT := 0.62
+const PLANT_HIP_HEIGHT: float = 0.62
 
 static func plant_weight(elapsed: float) -> float:
 	return smoothstep(PLANT_DELAY, PLANT_DELAY + PLANT_BLEND, elapsed)
@@ -125,7 +125,7 @@ static func pose_face_plant(proxy: RouteRagdoll, elapsed: float) -> void:
 	var right_arm: RigidBody3D = proxy.drag_segment("upper_arm.R")
 	if left_arm and right_arm and across.dot(left_arm.global_position - right_arm.global_position) < 0.0:
 		across = -across
-	var down := Vector3.DOWN
+	var down: Vector3 = Vector3.DOWN
 	for side: String in ["L", "R"]:
 		var outer: Vector3 = across if side == "L" else -across
 		proxy.limb_reactions["leg." + side] = [
@@ -159,9 +159,9 @@ static func field_body_pose(elapsed: float) -> Vector3:
 	return Vector3(-0.10 - 0.38 * press, 0.09 * press, -0.10 * press)
 
 static func pose_field_rescuer(model: PlayerModel, helper: Transform3D, proxy: RouteRagdoll, elapsed: float, delta: float) -> void:
-	var upper := field_body_pose(elapsed)
-	var roll := sin(clampf(elapsed / FIELD_GRAB_END, 0.0, 1.0) * PI)
-	var press := field_compression(elapsed)
+	var upper: Vector3 = field_body_pose(elapsed)
+	var roll: float = sin(clampf(elapsed / FIELD_GRAB_END, 0.0, 1.0) * PI)
+	var press: float = field_compression(elapsed)
 	model.pose_rescue_stance(upper, 1.08 * press + 0.40 * roll, upper.y * 1.7 + press * 0.20)
 	model.pose_grip(field_grip(helper, proxy, elapsed), delta)
 
@@ -177,7 +177,7 @@ static func field_grip(helper: Transform3D, proxy: RouteRagdoll, elapsed: float)
 	if elapsed < FIELD_GRAB_END:
 		return {-1: [collar - right * 0.12, front, 0.95], 1: [collar + right * 0.12, front, 0.95]}
 
-	var depth := field_compression(elapsed)
+	var depth: float = field_compression(elapsed)
 	var palm_height: float = 0.19 - (0.18 + RouteRagdoll.TORSO_PRESS_TRAVEL) * depth
 	var press: Vector3 = chest.global_position + front * 0.17 + Vector3.UP * palm_height
 	for pulse in FIELD_SLAPS:
@@ -209,7 +209,7 @@ static func drive_field_rescue(helper: Transform3D, proxy: RouteRagdoll, elapsed
 		var neck := head.global_position - chest.global_position
 		neck.y = 0.0
 		if neck.length_squared() > 0.006:
-			var yaw := clampf(neck.signed_angle_to(right, Vector3.UP), -delta * 12.0, delta * 12.0)
+			var yaw: float = clampf(neck.signed_angle_to(right, Vector3.UP), -delta * 12.0, delta * 12.0)
 			proxy.turn_at_collar(chest.global_position, yaw)
 	if chest and head:
 		for slap in FIELD_SLAPS:
@@ -218,7 +218,7 @@ static func drive_field_rescue(helper: Transform3D, proxy: RouteRagdoll, elapsed
 				continue
 			var reach := 0.16 * smoothstep(-0.25, -0.095, phase)
 			if phase <= 0.0:
-				var lift := clampf(chest.global_position.y + reach - head.global_position.y, 0.0, 1.6 * delta)
+				var lift: float = clampf(chest.global_position.y + reach - head.global_position.y, 0.0, 1.6 * delta)
 				head.global_position += Vector3.UP * lift
 				if lift > 0.0:
 					head.linear_velocity.y = maxf(head.linear_velocity.y, 0.0)
@@ -252,13 +252,13 @@ static func camp_side(plan: RoutePlan, index: int) -> float:
 static func nearest_station(plan: RoutePlan, where: Vector3) -> int:
 	if plan.rest_position.is_finite():
 		return 0 if where.distance_to(plan.rest_position) <= CHECKPOINT_RADIUS else -1
-	var index := roundi((-where.z + CHECKPOINT_LEAD) / RoutePlan.SEGMENT)
+	var index: int = roundi((-where.z + CHECKPOINT_LEAD) / RoutePlan.SEGMENT)
 	if index < 0 or index >= plan.segments.size():
 		return -1
 	return index if where.distance_to(station_position(plan, index)) <= CHECKPOINT_RADIUS else -1
 
 static func build_checkpoint(root: Node3D, plan: RoutePlan, index: int) -> void:
-	var pos := station_position(plan, index)
+	var pos: Vector3 = station_position(plan, index)
 	for offset in [-1.15, 1.15]:
 		var post := pos + Vector3(offset, 0.0, 0.1)
 		MK.part(root, MK.cyl(0.055,0.08,2.25,7), Color("594638"), post + Vector3.UP * 1.02)
@@ -266,23 +266,24 @@ static func build_checkpoint(root: Node3D, plan: RoutePlan, index: int) -> void:
 	MK.part(root, MK.box(Vector3(2.45,0.13,0.34)), Color("67543a"), pos + Vector3.UP * 2.15)
 
 func make_body(peer: int, pose: Transform3D, authority: bool, clothes: Dictionary, live: PlayerModel = null) -> RigidBody3D:
-	var body := RigidBody3D.new()
-	body.mass = 12.0
+	var body: RigidBody3D = RigidBody3D.new()
 	body.collision_layer = 2
 	body.collision_mask = 31
 	body.freeze = not authority
 	body.continuous_cd = true
 	body.angular_damp = 0.9
 	body.physics_material_override = RouteRagdoll.SLIDE
-	var collision := CollisionShape3D.new()
-	var capsule := CapsuleShape3D.new()
+	var collision: CollisionShape3D = CollisionShape3D.new()
+	var capsule: CapsuleShape3D = CapsuleShape3D.new()
 	capsule.radius = 0.23
 	capsule.height = 0.57
 	collision.shape = capsule
 	body.add_child(collision)
 	body.transform = pose
 	add_child(body)
-	var model := PlayerModel.new(clothes)
+	var model: PlayerModel = PlayerModel.new(clothes)
+	var body_id: String = model.look["body"]
+	body.set_meta("body_id", body_id)
 	body.add_child(model)
 	model.position.y = -0.42
 	if model._skel:
@@ -293,9 +294,9 @@ func make_body(peer: int, pose: Transform3D, authority: bool, clothes: Dictionar
 			model.position.y = 0.0
 			model.animate(PlayerModel.A.IDLE, 0.0, 0.0, 0.20)
 			model.position.y = -0.42
-	var proxy := RouteRagdoll.new()
+	var proxy: RouteRagdoll = RouteRagdoll.new()
 	body.add_child(proxy)
-	proxy.build(body, model)
+	proxy.build(body, model, CharacterRig.body_mass(CosmeticDB.get_def("body", body_id)))
 	body.set_meta("ragdoll", proxy)
 	bodies[peer] = body
 	return body
@@ -321,12 +322,12 @@ func body_for(id: String) -> RigidBody3D:
 	return bodies.get(int(id.trim_prefix(PREFIX))) if id.begins_with(PREFIX) else null
 
 func snapshot() -> Dictionary:
-	var states := {}
+	var states: Dictionary = {}
 	for peer in lost:
 		states[peer] = null
 	for peer in bodies:
 		var body: RigidBody3D = bodies[peer]
-		states[peer] = [body.transform, body.collision_layer]
+		states[peer] = [body.transform, body.collision_layer, body.get_meta("body_id")]
 	return states
 
 func receive(states: Dictionary, roster: Dictionary) -> void:
@@ -342,7 +343,9 @@ func receive(states: Dictionary, roster: Dictionary) -> void:
 			var body: RigidBody3D = bodies.get(peer)
 			# The journey draws an existing body from its interpolation buffer.
 			if not body:
-				body = make_body(peer, data[0], false, roster[peer]["look"])
+				var clothes: Dictionary = roster[peer]["look"].duplicate()
+				clothes["body"] = data[2]
+				body = make_body(peer, data[0], false, clothes)
 			body.collision_layer = data[1]
 
 func update_losses(plan: RoutePlan, progress: float, held: Dictionary, recovery_y: float = NAN) -> void:
@@ -353,6 +356,8 @@ func update_losses(plan: RoutePlan, progress: float, held: Dictionary, recovery_
 		if body.collision_layer == RouteVehicle.CARGO_LAYER:
 			continue
 		var s := -body.position.z
-		if (is_finite(recovery_y) and body.position.y < recovery_y) or absf(s - progress) > 112.0 or absf(body.position.x - plan.center_x(s)) > RoutePlan.WIDTH + 2.0 or body.position.y < plan.height(s, body.position.x - plan.center_x(s)) - 10.0:
+		var below_world: bool = is_finite(recovery_y) and body.position.y < recovery_y
+		var off_course: bool = plan != null and (absf(s - progress) > 112.0 or absf(body.position.x - plan.center_x(s)) > RoutePlan.WIDTH + 2.0 or body.position.y < plan.height(s, body.position.x - plan.center_x(s)) - 10.0)
+		if below_world or off_course:
 			remove_body(peer)
 			lost[peer] = true

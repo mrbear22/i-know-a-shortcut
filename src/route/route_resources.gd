@@ -2,44 +2,27 @@ class_name RouteResources extends Node3D
 
 signal impact_sound(cue: String, at: Vector3, volume: float)
 
-const PROP_MODELS := {"log":"WoodLog_Moss", "branch":"WoodLog", "stone":"Rock_Moss_5",
-	"barrel":"PropaneTank", "shovel":"Shovel", "axe":"Axe",
-	"torch":"Torch", "paddle":"Raft_Paddle"}
-## Pack models whose working end points up (+Y) and so turns the other way onto -Z.
-const HEAD_UP := {"Axe": -1}
-const MATERIALS := {
-	"log": {"size": Vector3(0.47, 0.48, 4.1), "mass": 18.0, "color": "745033", "impact": "wood_hit", "hard_impact": "heavy_fall", "place": "plank_place"},
-	"plank": {"size": Vector3(0.93, 0.15, 6.0), "mass": 8.0, "color": "a47946", "impact": "wood_hit", "hard_impact": "plank_snap", "place": "plank_place"},
-	"branch": {"size": Vector3(0.19, 0.20, 2.4), "mass": 3.0, "color": "865f3c", "impact": "wood_hit", "place": "plank_place"},
-	"stone": {"size": Vector3(0.46, 0.38, 0.60), "mass": 6.0, "color": "858174", "grip_surface": "ellipsoid", "impact": "thud", "hard_impact": "heavy_fall"},
-	"crate": {"size": Vector3(0.82, 0.62, 0.64), "mass": 4.0, "color": "99724d", "impact": "wood_hit", "hard_impact": "thud", "place": "plank_place"},
-	"barrel": {"size": Vector3(0.55, 0.72, 0.55), "mass": 5.0, "color": "956752", "grip_surface": "cylinder", "impact": "metal_hit", "hard_impact": "thud"},
-	"shovel": {"size":Vector3(0.23,0.14,1.32),"mass":3.3,"color":"8c8977", "impact":"metal_hit"},
-	"axe": {"size":Vector3(0.24,0.11,0.82),"mass":2.8,"color":"857866", "impact":"metal_hit"},
-	"torch": {"size":Vector3(0.16,0.17,0.32),"mass":0.8,"color":"73693b","grip_surface":"cylinder"},
-	"paddle": {"size":Vector3(0.25,0.10,1.75),"mass":2.8,"color":"8e724c", "impact":"wood_hit"},
-}
-
 var plan: RoutePlan
-var authoritative := true
-var active := {}
-var saved := {}
-var sockets := {}
-var specs := {}
-var equipment := {}
+var authoritative: bool = true
+var active: Dictionary = {}
+var saved: Dictionary = {}
+var specs: Dictionary = {}
+var equipment: Dictionary = {}
 var equipment_remaining: Dictionary = {}
 var asset_parts: Callable
 var surface_height: Callable
-var _window := -999
+var _window: int = -999
 var _equipment_spawns: Dictionary = {}
 
 func _init(route: RoutePlan, authority: bool, stash_count: int = 8, verge_count: int = 5) -> void:
 	plan = route
 	authoritative = authority
+	if not plan:
+		return
 	for i in plan.segments.size():
 		var section := plan.segments[i]
-		var at := float(section["obstacle_at"])
-		var side := float(section["side"])
+		var at: float = float(section["obstacle_at"])
+		var side: float = float(section["side"])
 		if section["challenge"] == "debris":
 			_define(i, "blocker", "log", at, 0.0, PI * 0.5)
 			_define(i, "debris", "crate", at + 2.3, 1.0, 0.3)
@@ -47,13 +30,13 @@ func _init(route: RoutePlan, authority: bool, stash_count: int = 8, verge_count:
 			var plank_kind := "plank" if section["challenge"] == "bridge" else "log"
 			_define(i, "repair_a", plank_kind, at - 10.0, side * 4.7, 0.0)
 			_define(i, "repair_b", plank_kind, at - 15.0, -side * 4.7, 0.0)
-		var branch_at := float(section["branch_at"])
+		var branch_at: float = float(section["branch_at"])
 		if plan.side_gap(section) > 0.0:
 			var near := branch_at - 6.0
 			var far := branch_at + 5.8
 			_define(i, "spur_plank", "plank", near, side*plan.branch_width(near, section), 0.15)
 			_define(i, "spur_reward", "crate", far, side*plan.branch_width(far, section), 0.7)
-		var rng := RandomNumberGenerator.new()
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 		rng.seed = int(section["seed"])
 		for j in clampi(stash_count, 0, 8):
 			var pool := ["branch","stone","crate","plank","log","barrel","shovel","axe","torch","paddle"]
@@ -79,13 +62,16 @@ func load_course(supplies: Node3D) -> void:
 		var layout: Node = layouts[rng.randi_range(0, layouts.size() - 1)]
 		for marker: Marker3D in layout.get_children():
 			var kind: String = marker.get_meta("kind")
+			if Content.definition("loose_prop", kind).is_empty():
+				push_warning("Unknown loose prop %s at %s" % [kind, marker.get_path()])
+				continue
 			var id: String = "course/%s/%s" % [site.name, marker.name]
 			specs[id] = [0, kind, marker.global_transform, marker]
 			_spawn(id)
 
 func recover_course(floor_y: float, held: Dictionary) -> void:
 	for id in active:
-		if _installed(id) or equipment_spent(id) or id in held.values() or (not specs.has(id) and not _equipment_spawns.has(id)):
+		if equipment_spent(id) or id in held.values() or (not specs.has(id) and not _equipment_spawns.has(id)):
 			continue
 		var spawn: Transform3D = specs[id][2] if specs.has(id) else _equipment_spawns.get(id, Transform3D.IDENTITY)
 		var body: RigidBody3D = active[id]
@@ -108,16 +94,16 @@ func load_equipment(camps: Node, loadout: Dictionary) -> void:
 			sites.append([slots, []])
 	if sites.is_empty():
 		return
-	var turn := 0
+	var turn: int = 0
 	for id in loadout:
 		var def := Content.definition("item", id)
 		if def.is_empty() or not ItemDB.is_gear(id) or def.get("use", "") == "vehicle":
 			continue
 		# Identical surplus units travel as a single stack once the camps are crowded.
-		var count := TeamRules.quantity(loadout[id])
+		var count: int = TeamRules.quantity(loadout[id])
 		for unit in mini(count, 5):
 			var key := "gear/%s/%d" % [id, unit]
-			var site := 0
+			var site: int = 0
 			if unit > 0 and sites.size() > 1:
 				site = 1 + turn % (sites.size() - 1)
 				turn += 1
@@ -135,7 +121,7 @@ func load_equipment(camps: Node, loadout: Dictionary) -> void:
 			var slot: int = index % slots.size()
 			var extent: Vector3 = ExpeditionGrip.dimensions(body)
 			# Gear lies on the ground: a tall bundle tips over, a long one lies on its side.
-			var basis := Basis.IDENTITY
+			var basis: Basis = Basis.IDENTITY
 			var height := extent.y
 			if extent.y > maxf(extent.x, extent.z) * 2.0:
 				basis = Basis(Vector3.RIGHT, PI * 0.5)
@@ -147,6 +133,33 @@ func load_equipment(camps: Node, loadout: Dictionary) -> void:
 			body.global_transform = Transform3D(at.basis * basis, at.origin + Vector3.UP * (stacked[slot] + height * 0.5 + 0.02))
 			stacked[slot] += height + 0.02
 			_equipment_spawns[key] = body.global_transform
+
+func add_loose_prop(key: String, kind: String, at: Transform3D) -> void:
+	if Content.definition("loose_prop", kind).is_empty() or active.has(key):
+		return
+	specs[key] = [0, kind, at]
+	_spawn(key)
+	var body: RigidBody3D = active[key]
+	body.freeze = not authoritative
+
+## Mount a stack from an editable scene socket. Using it changes the current
+## simulation's remaining supply, independently of the team inventory.
+func add_equipment_stack(key: String, id: String, at: Transform3D, quantity: int) -> RigidBody3D:
+	var definition: Dictionary = Content.definition("item", id)
+	if definition.is_empty() or quantity <= 0:
+		return null
+	return _spawn_equipment(key, id, at, quantity, float(definition.get("mass", 1.0)))
+
+func restock_equipment(key: String, quantity: int) -> void:
+	var body: RigidBody3D = active.get(key)
+	if not body or quantity <= 0:
+		return
+	if equipment_spent(key):
+		body.global_transform = _equipment_spawns[key]
+		body.linear_velocity = Vector3.ZERO
+		body.angular_velocity = Vector3.ZERO
+		body.reset_physics_interpolation()
+	_set_equipment_quantity(key, quantity)
 
 func load_checkpoint_supplies(checkpoints: Node3D) -> void:
 	if not checkpoints:
@@ -213,6 +226,7 @@ func apply_equipment_usage(remaining: Dictionary) -> void:
 			_set_equipment_quantity(id, int(remaining[id]))
 
 func _set_equipment_quantity(id: String, count: int) -> void:
+	var was_spent: bool = equipment_spent(id)
 	equipment_remaining[id] = count
 	var body: RigidBody3D = active[id]
 	body.set_meta("quantity", count)
@@ -220,25 +234,30 @@ func _set_equipment_quantity(id: String, count: int) -> void:
 		body.hide()
 		body.freeze = true
 		body.collision_layer = 0
+	elif was_spent:
+		body.show()
+		body.freeze = not authoritative
+		body.collision_layer = 2
 
 func item_name(id: String) -> String:
 	if id.begins_with("jeep/"):
-		return RouteVehicle.PARTS.get(id.trim_prefix("jeep/"),[""])[0]
+		var part: RigidBody3D = active.get(id)
+		return str(part.get_meta("part_name", "")) if part else ""
 	if equipment.has(id):
 		return String(Content.definition("item", equipment[id]).get("name",equipment[id]))
 	if not specs.has(id):
 		return ""
-	var names := {"plank":"дошку", "log":"колоду", "branch":"гілку", "crate":"ящик", "barrel":"балон", "stone":"камінь", "shovel":"лопату", "axe":"сокиру", "torch":"ліхтар", "paddle":"весло"}
-	return names.get(specs[id][1], "")
+	return Content.definition("loose_prop", specs[id][1]).get("name", "")
 
 func _define(index: int, label: String, kind: String, s: float, x: float, yaw: float) -> void:
-	var size: Vector3 = MATERIALS[kind]["size"]
+	var dimensions: Array = Content.definition("loose_prop", kind)["size"]
+	var size: Vector3 = Vector3(dimensions[0], dimensions[1], dimensions[2])
 	var origin := plan.point(s, x)
-	var basis := Basis(Vector3.UP, yaw + plan.heading(s))
+	var basis: Basis = Basis(Vector3.UP, yaw + plan.heading(s))
 	if label.begins_with("stash") or label.begins_with("verge") or label.begins_with("pocket"):
 		var tangent := basis.z * size.z * 0.45
-		var a := _floor_at(origin - tangent)
-		var b := _floor_at(origin + tangent)
+		var a: float = _floor_at(origin - tangent)
+		var b: float = _floor_at(origin + tangent)
 		var forward := Vector3(tangent.x * 2.0, b - a, tangent.z * 2.0).normalized()
 		var right := Vector3.UP.cross(forward).normalized()
 		basis = Basis(right, forward.cross(right), forward)
@@ -251,13 +270,13 @@ func _floor_at(world: Vector3) -> float:
 	return plan.height(s, world.x - plan.center_x(s))
 
 func stream(s: float, held: Dictionary) -> void:
-	var section := clampi(floori(s / RouteTerrain.CHUNK), 0, RouteTerrain.CHUNKS - 1)
+	var section: int = clampi(floori(s / RouteTerrain.CHUNK), 0, RouteTerrain.CHUNKS - 1)
 	if section == _window:
 		return
 	_window = section
 	for id in specs:
 		var spawn: Transform3D = saved.get(id, specs[id][2])
-		var index := floori(-spawn.origin.z / RouteTerrain.CHUNK)
+		var index: int = floori(-spawn.origin.z / RouteTerrain.CHUNK)
 		if index >= section - 2 and index <= section + 3 or id in held.values():
 			if not active.has(id):
 				_spawn(id)
@@ -271,21 +290,27 @@ func stream(s: float, held: Dictionary) -> void:
 func _spawn(id: String) -> void:
 	var spec: Array = specs[id]
 	var kind: String = spec[1]
+	var definition: Dictionary = Content.definition("loose_prop", kind)
+	var dimensions: Array = definition["size"]
+	var size: Vector3 = Vector3(dimensions[0], dimensions[1], dimensions[2])
 	var authored: Marker3D = spec[3] if spec.size() > 3 else null
-	var body := RigidBody3D.new()
+	var body: RigidBody3D = RigidBody3D.new()
 	body.name = id.replace("/", "_")
 	body.set_meta("kind", kind)
-	body.set_meta("place_length",minf(float(MATERIALS[kind]["size"].z)*0.55,2.7))
-	body.set_meta("grip_surface", MATERIALS[kind].get("grip_surface", "box"))
+	body.set_meta("loose_prop", true)
+	body.set_meta("grip_surface", definition.get("grip_surface", "box"))
+	for field: String in ["grip_end", "grip_return"]:
+		if definition.has(field):
+			body.set_meta(field, float(definition[field]))
+	body.set_meta("place_sound", definition.get("place", "place"))
 	body.can_sleep = true
-	body.mass = MATERIALS[kind]["mass"]
+	body.mass = definition["mass"]
 	body.collision_layer = 2
 	body.collision_mask = 15
 	body.continuous_cd = true
 	body.freeze = not authoritative or not id.ends_with("/blocker")
-	var size: Vector3 = MATERIALS[kind]["size"]
-	var collision := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
+	var collision: CollisionShape3D = CollisionShape3D.new()
+	var shape: BoxShape3D = BoxShape3D.new()
 	shape.size = size
 	collision.shape = shape
 	if authored:
@@ -301,21 +326,21 @@ func _spawn(id: String) -> void:
 		collision.shape = authored.get_meta("shape")
 		collision.rotation = authored.get_meta("shape_rotation", Vector3.ZERO)
 	body.add_child(collision)
-	var visual := Node3D.new()
+	var visual: Node3D = Node3D.new()
 	visual.name = "Visual"
 	visual.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	body.add_child(visual)
-	var color := Color(MATERIALS[kind]["color"])
-	var model_id: String = PROP_MODELS.get(kind, "")
+	var color: Color = Color(definition["color"])
+	var model_id: String = definition.get("model_id", "")
 	if authored:
 		model_id = authored.get_meta("model", model_id)
 	if not _add_pack_model(visual, model_id, size):
-		match kind:
-			"log", "branch":
+		match definition.get("visual", "box"):
+			"timber":
 				MK.part(visual, MK.cyl(size.x * 0.5, size.x * 0.45, size.z, 8), color, Vector3.ZERO, Vector3(90, 0, 0))
 				for z in [-size.z * 0.498, size.z * 0.498]:
 					MK.part(visual, MK.cyl(size.x * 0.42, size.x * 0.42, 0.016, 8), color.lightened(0.27), Vector3(0, 0, z), Vector3(90, 0, 0))
-			"stone":
+			"ellipsoid":
 				MK.part(visual, MK.sphere(0.5, 1.0, 7), color, Vector3.ZERO, Vector3.ZERO, size)
 			"barrel":
 				MK.part(visual, MK.cyl(size.x * 0.46, size.x * 0.5, size.y, 9), color)
@@ -323,7 +348,7 @@ func _spawn(id: String) -> void:
 					MK.part(visual, MK.cyl(size.x * 0.52, size.x * 0.52, 0.055, 9), Color("4b5141"), Vector3(0, y, 0))
 			_:
 				MK.part(visual, MK.box(size), color)
-				if kind == "crate":
+				if definition.get("visual") == "crate":
 					for x in [-0.26, 0.26]:
 						MK.part(visual, MK.box(Vector3(0.09, size.y + 0.02, size.z + 0.026)), color.darkened(0.16), Vector3(x, 0, 0))
 	add_child(body)
@@ -333,14 +358,13 @@ func _spawn(id: String) -> void:
 		var center := origin - Vector3.UP*size.y*0.5
 		var correction: float = surface_height.call(center) - _floor_at(center)
 		body.position.y += correction
-	if _installed(id):
-		_fix_in_place(body)
 	body.sleeping = not authored and not id.ends_with("/blocker")
 	active[id] = body
-	if authoritative and MATERIALS[kind].has("impact"):
+	var impact: String = definition.get("impact", "")
+	if authoritative and not impact.is_empty():
 		body.contact_monitor = true
 		body.max_contacts_reported = 2
-		body.body_entered.connect(_impact_contact.bind(body,kind))
+		body.body_entered.connect(_impact_contact.bind(body, impact, definition.get("hard_impact", impact)))
 
 func _add_pack_model(parent: Node3D, id: String, size: Vector3) -> bool:
 	if id.is_empty() or not asset_parts.is_valid():
@@ -348,24 +372,26 @@ func _add_pack_model(parent: Node3D, id: String, size: Vector3) -> bool:
 	var parts: Array = asset_parts.call(id)
 	if parts.is_empty():
 		return false
-	var bounds := AABB()
+	var bounds: AABB = AABB()
 	for index in parts.size():
 		var part: Array = parts[index]
 		var mesh: Mesh = part[0]
 		var basis: Transform3D = part[1]
 		var box := basis*mesh.get_aabb()
 		bounds = box if index == 0 else bounds.merge(box)
-	var turn := Basis.IDENTITY
+	var turn: Basis = Basis.IDENTITY
 	if size.z > maxf(size.x,size.y)*1.85:
 		match bounds.size.max_axis_index():
 			Vector3.AXIS_X: turn = Basis(Vector3.UP,PI*0.5)
 			# Tools point their working end to -Z, the end the hands are kept away from.
-			Vector3.AXIS_Y: turn = Basis(Vector3.RIGHT,PI*0.5 * float(HEAD_UP.get(id, 1)))
+			Vector3.AXIS_Y:
+				var degrees: float = float(Content.definition("prop", id.to_lower()).get("fit_vertical_degrees", 90.0))
+				turn = Basis(Vector3.RIGHT, deg_to_rad(degrees))
 	var measured := Transform3D(turn,Vector3.ZERO)*bounds
 	var conversion := Basis.from_scale(size/measured.size.max(Vector3.ONE*0.01))
-	var setup := Transform3D(conversion*turn,-(conversion*measured.get_center()))
+	var setup: Transform3D = Transform3D(conversion*turn,-(conversion*measured.get_center()))
 	for part in parts:
-		var instance := MeshInstance3D.new()
+		var instance: MeshInstance3D = MeshInstance3D.new()
 		instance.mesh = part[0]
 		parent.add_child(instance)
 		instance.transform = setup*part[1]
@@ -373,7 +399,7 @@ func _add_pack_model(parent: Node3D, id: String, size: Vector3) -> bool:
 
 ## Course objects sound by their material: "impact" names the sound of an ordinary knock,
 ## "hard_impact" the one for a fast hit (a snapping plank, a heavy fall).
-func _impact_contact(_surface: Node, body: RigidBody3D, kind: String) -> void:
+func _impact_contact(_surface: Node, body: RigidBody3D, impact: String, hard_impact: String) -> void:
 	if body.freeze or body.sleeping:
 		return
 	var speed: float = body.linear_velocity.length()
@@ -381,27 +407,14 @@ func _impact_contact(_surface: Node, body: RigidBody3D, kind: String) -> void:
 	if speed < 1.3 or now - int(body.get_meta("last_impact", -300)) < 240:
 		return
 	body.set_meta("last_impact",now)
-	var material: Dictionary = MATERIALS[kind]
-	var cue: String = material.get("hard_impact", material["impact"]) if speed > 5.4 else material["impact"]
+	var cue: String = hard_impact if speed > 5.4 else impact
 	impact_sound.emit(cue,body.position,clampf(-20.0 + speed * 1.8,-17.0,-7.0))
 
-func _installed(id: String) -> bool:
-	for placement in sockets.values():
-		if id in placement:
-			return true
-	return false
-
-func _fix_in_place(body: RigidBody3D) -> void:
-	body.freeze = true
-	body.linear_velocity = Vector3.ZERO
-	body.angular_velocity = Vector3.ZERO
-	body.collision_layer = 1
-
 func find_near(pos: Vector3, range_m: float = 3.5, held: Dictionary = {}) -> String:
-	var best := ""
+	var best: String = ""
 	for id in active:
 		var body: RigidBody3D = active[id]
-		if _installed(id) or equipment_spent(id) or id in held.values():
+		if equipment_spent(id) or id in held.values():
 			continue
 		var dist := body.position.distance_to(pos)
 		if dist < range_m:
@@ -409,44 +422,11 @@ func find_near(pos: Vector3, range_m: float = 3.5, held: Dictionary = {}) -> Str
 			range_m = dist
 	return best
 
-func mount(id: String, index: int, pos: Vector3) -> bool:
-	if not active.has(id) or not specs.has(id):
-		return false
-	var section := plan.segments[index]
-	var at := float(section["obstacle_at"])
-	var kind: String = specs[id][1]
-	if id.contains("/repair_") and int(specs[id][0]) != index:
-		return false
-	if absf(pos.z + at) > 5.6 or absf(pos.x - plan.center_x(at)) > 5.4:
-		return false
-	if section["challenge"] == "bridge" and kind != "plank":
-		return false
-	if section["challenge"] == "traction" and kind not in ["plank", "log", "stone", "branch"]:
-		return false
-	if section["challenge"] not in ["bridge", "traction"]:
-		return false
-	var used: Array = sockets.get(index, [])
-	if used.size() >= 2:
-		return false
-	var body: RigidBody3D = active[id]
-	var x := -0.85 if used.is_empty() else 0.85
-	if section["challenge"] == "traction":
-		x *= 1.25
-	body.position = Vector3(plan.center_x(at) + x, plan.grade(at) + 0.01, -at)
-	body.rotation = Vector3(0.0, plan.heading(at), 0.0)
-	_fix_in_place(body)
-	used.append(id)
-	sockets[index] = used
-	return true
-
-func repaired(index: int) -> bool:
-	return sockets.get(index, []).size() >= 2
-
 func recover(s: float, held: Dictionary) -> void:
 	for id in active:
 		if not specs.has(id):
 			continue
-		if _installed(id) or equipment_spent(id) or id in held.values():
+		if equipment_spent(id) or id in held.values():
 			continue
 		var body: RigidBody3D = active[id]
 		var longitudinal := -body.position.z
@@ -456,7 +436,7 @@ func recover(s: float, held: Dictionary) -> void:
 			body.angular_velocity = Vector3.ZERO
 
 func restore_material(id: String) -> void:
-	if not specs.has(id) or _installed(id):
+	if not specs.has(id):
 		return
 	saved.erase(id)
 	if not active.has(id):

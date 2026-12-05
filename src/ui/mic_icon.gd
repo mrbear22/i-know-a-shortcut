@@ -9,14 +9,14 @@ const ICON_OFF := preload("res://assets/ui/microphone_off.svg")
 ## Width over height of the microphone art (its SVG view box is cropped to the drawing).
 const ASPECT := 17.2 / 21.6
 
-var color := Color.WHITE
-var shadow := Color(0, 0, 0, 0)
-var crossed := false:
+var color: Color = Color.WHITE
+var shadow: Color = Color(0, 0, 0, 0)
+var crossed: bool = false:
 	set(value):
 		crossed = value
 		queue_redraw()
 
-func _init(height := 20.0, tint := Color.WHITE, drop_shadow := Color(0, 0, 0, 0)) -> void:
+func _init(height: float = 20.0, tint := Color.WHITE, drop_shadow := Color(0, 0, 0, 0)) -> void:
 	custom_minimum_size = Vector2(height * ASPECT, height)
 	color = tint
 	shadow = drop_shadow
@@ -24,7 +24,7 @@ func _init(height := 20.0, tint := Color.WHITE, drop_shadow := Color(0, 0, 0, 0)
 	size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
-func set_state(tint: Color, is_crossed := false) -> void:
+func set_state(tint: Color, is_crossed: bool = false) -> void:
 	color = tint
 	crossed = is_crossed
 	queue_redraw()
@@ -32,8 +32,8 @@ func set_state(tint: Color, is_crossed := false) -> void:
 func _draw() -> void:
 	var box: Vector2 = size if size.x > 0.0 and size.y > 0.0 else custom_minimum_size
 	var height: float = minf(box.y, box.x / ASPECT)
-	var fit := Vector2(height * ASPECT, height)
-	var area := Rect2((box - fit) * 0.5, fit)
+	var fit: Vector2 = Vector2(height * ASPECT, height)
+	var area: Rect2 = Rect2((box - fit) * 0.5, fit)
 	var side: float = height
 	var art: Texture2D = ICON_OFF if crossed else ICON
 	if shadow.a > 0.0:

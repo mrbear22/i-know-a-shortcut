@@ -2,8 +2,8 @@ extends Node
 
 var _engine: AudioStreamPlayer3D
 var _heartbeat: AudioStreamPlayer
-var _steps := {}
-var _doors := {}
+var _steps: Dictionary = {}
+var _doors: Dictionary = {}
 
 func attach(jeep: RouteVehicle = null) -> void:
 	if jeep:
@@ -22,7 +22,7 @@ func attach(jeep: RouteVehicle = null) -> void:
 	add_child(_heartbeat)
 
 func update_engine(jeep: RouteVehicle, driving: bool, delta: float) -> void:
-	var rev := clampf(absf(jeep.speed) / maxf(float(RouteVehicle.GEAR_LIMITS[jeep.gear]),1.0),0.0,1.0)
+	var rev: float = clampf(absf(jeep.speed) / maxf(float(RouteVehicle.GEAR_LIMITS[jeep.gear]),1.0),0.0,1.0)
 	var running := driving or absf(jeep.speed) > 0.15
 	if running and not _engine.playing:
 		_engine.play()

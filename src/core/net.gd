@@ -15,7 +15,7 @@ signal disconnected
 signal invite_received(name: String)
 
 const MAX_PLAYERS: int = 6
-const PROTOCOL_VERSION: int = 36
+const PROTOCOL_VERSION: int = 45
 const APP_ID_SETTING: String = "steam/initialization/app_data/app_id"
 const LOBBY_GAME: String = "i_know_a_shortcut"
 const CONTENT_MISMATCH: String = "Хост має іншу версію гри або інші моди."
@@ -24,6 +24,10 @@ var players: Dictionary = {}   # peer_id -> {name, look}
 var steam_ready: bool = false
 var steam_error: String = ""
 var lobby_id: int = 0
+## Identifies this host session across transport reconnects.
+var session_id: String = ""
+var _local_author: String = Crypto.new().generate_random_bytes(16).hex_encode()
+var _clip_authors: Dictionary[int, String] = {}
 var _creating_lobby: bool = false
 var _joining_lobby: int = 0
 var _invites: Dictionary = {}   # lobby -> inviter name, from invites received in game
@@ -195,6 +199,7 @@ func _on_lobby_joined(entered: int, _permissions: int, _locked: bool, response: 
 func attach(peer: MultiplayerPeer, as_host: bool) -> void:
 	multiplayer.multiplayer_peer = peer
 	if as_host:
+		session_id = Crypto.new().generate_random_bytes(16).hex_encode()
 		players = {1: Profile.info()}
 		players_changed.emit()
 
@@ -206,6 +211,8 @@ func leave() -> void:
 func _reset() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	players.clear()
+	_clip_authors.clear()
+	session_id = ""
 	_creating_lobby = false
 	_joining_lobby = 0
 	if lobby_id != 0 and steam_ready:
@@ -224,8 +231,21 @@ func my_id() -> int:
 func pname(peer: int) -> String:
 	return str(players.get(peer, {}).get("name", "Хтось"))
 
+## Steam supplies the account identity from the connection. Direct test transports
+## register a stable author for the lifetime of the connecting process.
+func clip_author(peer: int) -> String:
+	var transport: SteamMultiplayerPeer = multiplayer.multiplayer_peer as SteamMultiplayerPeer
+	if peer == my_id():
+		if transport and steam_ready:
+			return "steam-%d" % Steam.getSteamID()
+		return "local-" + _local_author
+	if transport:
+		var account: int = transport.get_steam_id_for_peer_id(peer)
+		return "steam-%d" % account if account > 0 else ""
+	return _clip_authors.get(peer, "")
+
 func _on_connected() -> void:
-	_register.rpc_id(1, Profile.info(), Content.fingerprint(), PROTOCOL_VERSION, Content.entry_digests())
+	_register.rpc_id(1, Profile.info(), Content.fingerprint(), PROTOCOL_VERSION, Content.entry_digests(), _local_author)
 
 func _on_connection_failed() -> void:
 	_reset()
@@ -235,11 +255,12 @@ func _on_peer_disconnected(id: int) -> void:
 	if not is_server():
 		return
 	players.erase(id)
+	_clip_authors.erase(id)
 	_sync_players.rpc(players)
 	players_changed.emit()
 
 @rpc("any_peer", "reliable")
-func _register(info: Dictionary, fingerprint: String, protocol: int, digests: Dictionary) -> void:
+func _register(info: Dictionary, fingerprint: String, protocol: int, digests: Dictionary, local_author: String) -> void:
 	if not is_server():
 		return
 	var id: int = multiplayer.get_remote_sender_id()
@@ -250,11 +271,18 @@ func _register(info: Dictionary, fingerprint: String, protocol: int, digests: Di
 		push_warning("Refused peer %d, content differs: %s" % [id, difference])
 		_registration_rejected.rpc_id(id, difference)
 		return
+	if not multiplayer.multiplayer_peer is SteamMultiplayerPeer:
+		if not RegEx.create_from_string("^[a-f0-9]{32}$").search(local_author):
+			return
+		var author: String = "local-" + local_author
+		if author == clip_author(1) or _clip_authors.values().has(author):
+			return
+		_clip_authors[id] = author
 	players[id] = {"name": str(info.get("name", "?")).left(24), "look": _clean_look(info.get("look", {}))}
 	_sync_players.rpc(players)
 	players_changed.emit()
 	Game.send_snapshot(id)
-	_registration_accepted.rpc_id(id)
+	_registration_accepted.rpc_id(id, session_id)
 	peer_registered.emit(id)
 
 @rpc("authority", "reliable")
@@ -284,7 +312,8 @@ func _update_info_server(id: int, info: Dictionary) -> void:
 	players_changed.emit()
 
 @rpc("authority", "reliable")
-func _registration_accepted() -> void:
+func _registration_accepted(host_session: String) -> void:
+	session_id = host_session
 	joined.emit()
 
 ## The entries whose definitions differ between the host and a joining player, named so

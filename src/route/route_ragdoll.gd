@@ -3,7 +3,9 @@ class_name RouteRagdoll extends Node3D
 ## Only the root travels over the network: every peer simulates the limbs on its own, so a
 ## client's limbs hang from the host's torso without per-segment snapshots.
 
-const LINKS := [
+## The mass column contains relative weights. Only the segments present share the body mass.
+const HIP_MASS_WEIGHT: float = 12.0
+const LINKS: Array = [
 	["chest", "hips", "head", 0.23, 10.0, 0.34],
 	["head", "chest", "", 0.19, 5.0, 0.55],
 	["upper_arm.L", "chest", "forearm.L", 0.10, 2.0, 1.12],
@@ -24,29 +26,33 @@ static var SLIDE := _slide_material()
 const TORSO_PRESS_TRAVEL: float = 0.095
 
 var _root: RigidBody3D
+var _body_mass: float
 var _model: PlayerModel
 var _skeleton: Skeleton3D
-var _segments := {}
+var _segments: Dictionary = {}
 var _bindings: Array = []
 var limb_reactions: Dictionary = {}
 var torso_press: float = 0.0
-var _front_in_chest := Vector3.FORWARD
+var _front_in_chest: Vector3 = Vector3.FORWARD
 
 static func _slide_material() -> PhysicsMaterial:
-	var material := PhysicsMaterial.new()
+	var material: PhysicsMaterial = PhysicsMaterial.new()
 	material.friction = 0.45
 	return material
 
-func build(root_body: RigidBody3D, model: PlayerModel) -> void:
+func build(root_body: RigidBody3D, model: PlayerModel, body_mass: float) -> void:
 	_root = root_body
+	_body_mass = body_mass
+	_root.mass = body_mass
+	_segments["hips"] = root_body
 	_model = model
 	_skeleton = model._skel
-	if not _skeleton:
+	var hips: int = model.rig_bone("hips")
+	if hips < 0:
 		return
+	_root.mass = HIP_MASS_WEIGHT
 	_skeleton.force_update_all_bone_transforms()
 	var frame := _skeleton.global_transform
-	var hips := model.rig_bone("hips")
-	_segments["hips"] = root_body
 	_bindings.append([hips, root_body, root_body.global_transform.affine_inverse() * frame * _skeleton.get_bone_global_pose(hips), -1, Vector3.ZERO, Quaternion.IDENTITY, 0.0, 0.0])
 	root_body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 	for spec in LINKS:
@@ -62,8 +68,8 @@ func build(root_body: RigidBody3D, model: PlayerModel) -> void:
 		if absf(direction.dot(binormal)) > 0.99:
 			binormal = start.basis.x.normalized()
 		var right := direction.cross(binormal).normalized()
-		var basis := Basis(right, direction, right.cross(direction).normalized())
-		var part := RigidBody3D.new()
+		var basis: Basis = Basis(right, direction, right.cross(direction).normalized())
+		var part: RigidBody3D = RigidBody3D.new()
 		part.top_level = true
 		part.mass = spec[4]
 		part.collision_layer = 32
@@ -73,8 +79,8 @@ func build(root_body: RigidBody3D, model: PlayerModel) -> void:
 		# The trunk settles; loose limbs keep flopping a little longer.
 		part.angular_damp = 1.25 if spec[0] in ["chest", "head"] else 0.7
 		part.physics_material_override = SLIDE
-		var shape := CollisionShape3D.new()
-		var capsule := CapsuleShape3D.new()
+		var shape: CollisionShape3D = CollisionShape3D.new()
+		var capsule: CapsuleShape3D = CapsuleShape3D.new()
 		capsule.radius = float(spec[3])
 		capsule.height = maxf(capsule.radius * 2.0, end.distance_to(start.origin) + capsule.radius * 0.60)
 		shape.shape = capsule
@@ -103,8 +109,17 @@ func build(root_body: RigidBody3D, model: PlayerModel) -> void:
 		joint.node_b = joint.get_path_to(part)
 		joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, float(spec[5]))
 		joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, twist)
+	var relative_mass: float = 0.0
+	for segment: RigidBody3D in _segments.values():
+		relative_mass += segment.mass
+	var mass_scale: float = _body_mass / relative_mass
+	for segment: RigidBody3D in _segments.values():
+		segment.mass *= mass_scale
 	if DisplayServer.get_name() == "headless":
 		_model.hide()
+
+func total_mass() -> float:
+	return _body_mass
 
 func _process(_delta: float) -> void:
 	if not _skeleton:
@@ -252,7 +267,7 @@ func guide_face_up(helper: Vector3, delta: float) -> void:
 	var chest: RigidBody3D = _segments.get("chest")
 	if not chest:
 		return
-	var front := chest_front()
+	var front: Vector3 = chest_front()
 	var angle := front.angle_to(Vector3.UP)
 	if angle < 0.12:
 		return
@@ -263,7 +278,7 @@ func guide_face_up(helper: Vector3, delta: float) -> void:
 		if axis.is_zero_approx():
 			axis = Vector3.RIGHT
 	var before := _root.global_transform
-	var turn := Basis(axis,minf(angle,delta*6.2))
+	var turn: Basis = Basis(axis,minf(angle,delta*6.2))
 	var pivot := chest.position
 	var after := Transform3D((turn*before.basis).orthonormalized(),
 		pivot + turn*(before.origin-pivot)+Vector3.UP*0.12*delta)
@@ -277,7 +292,7 @@ func turn_front_toward(target: Vector3, delta: float, tolerance: float) -> void:
 	var chest: RigidBody3D = _segments.get("chest")
 	if not chest:
 		return
-	var front := chest_front()
+	var front: Vector3 = chest_front()
 	var angle := front.angle_to(target)
 	if angle < tolerance:
 		return
@@ -285,9 +300,9 @@ func turn_front_toward(target: Vector3, delta: float, tolerance: float) -> void:
 	if axis.length_squared() < 0.02:
 		axis = _root.global_basis.x.normalized()
 	var before := _root.global_transform
-	var turn := Basis(axis, minf(angle - tolerance, delta * 5.0))
+	var turn: Basis = Basis(axis, minf(angle - tolerance, delta * 5.0))
 	var pivot := chest.global_position
-	var after := Transform3D((turn * before.basis).orthonormalized(), pivot + turn * (before.origin - pivot))
+	var after: Transform3D = Transform3D((turn * before.basis).orthonormalized(), pivot + turn * (before.origin - pivot))
 	_root.global_transform = after
 	move_with_root(before, after)
 	chest.angular_velocity *= 0.3
@@ -310,7 +325,7 @@ func lift_hips(height: float, weight: float) -> void:
 ## Swivel the ragdoll around the chest while turning the patient face up.
 func turn_at_collar(pivot: Vector3, yaw: float) -> void:
 	var before := _root.global_transform
-	var turn := Basis(Vector3.UP, yaw)
+	var turn: Basis = Basis(Vector3.UP, yaw)
 	var after := Transform3D((turn * before.basis).orthonormalized(),
 		pivot + turn * (before.origin - pivot))
 	_root.global_transform = after

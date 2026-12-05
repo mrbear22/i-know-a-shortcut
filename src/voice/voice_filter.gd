@@ -9,46 +9,46 @@ class_name VoiceFilter extends RefCounted
 ## 3. Slow automatic gain while the gate is open, then a soft limiter.
 ## With `enabled = false` the samples pass through and `active` is always true.
 
-const BLOCK := 320
+const BLOCK: int = 320
 const _DT := float(BLOCK) / VoiceCodec.RATE
-const HOLD := 0.35
-const ATTACK := 0.004
-const RELEASE := 0.10
-const FLOOR_MIN := -75.0
-const FLOOR_MAX := -25.0
-const HYSTERESIS := 5.0
-const TARGET_DB := -20.0
+const HOLD: float = 0.35
+const ATTACK: float = 0.004
+const RELEASE: float = 0.10
+const FLOOR_MIN: float = -75.0
+const FLOOR_MAX: float = -25.0
+const HYSTERESIS: float = 5.0
+const TARGET_DB: float = -20.0
 
-var enabled := true
+var enabled: bool = true
 ## 0 = opens only for loud speech, 1 = opens for quiet speech.
-var sensitivity := 0.5
+var sensitivity: float = 0.5
 
-var level_db := -100.0
-var floor_db := -55.0
-var threshold_db := -40.0
-var open := false
+var level_db: float = -100.0
+var floor_db: float = -55.0
+var threshold_db: float = -40.0
+var open: bool = false
 ## True when the block returned by the last process() carries voice worth sending.
-var active := false
+var active: bool = false
 
-var _b := PackedFloat32Array()
-var _a := PackedFloat32Array()
-var _x1 := 0.0
-var _x2 := 0.0
-var _y1 := 0.0
-var _y2 := 0.0
-var _hold := 0.0
-var _gain := 0.0
-var _agc := 1.0
-var _blocks := 0
-var _mean_db := -55.0
-var _spread_db := 0.0
-var _pending := PackedFloat32Array()
+var _b: PackedFloat32Array = PackedFloat32Array()
+var _a: PackedFloat32Array = PackedFloat32Array()
+var _x1: float = 0.0
+var _x2: float = 0.0
+var _y1: float = 0.0
+var _y2: float = 0.0
+var _hold: float = 0.0
+var _gain: float = 0.0
+var _agc: float = 1.0
+var _blocks: int = 0
+var _mean_db: float = -55.0
+var _spread_db: float = 0.0
+var _pending: PackedFloat32Array = PackedFloat32Array()
 
 func _init() -> void:
 	var w := TAU * 100.0 / VoiceCodec.RATE
 	var alpha := sin(w) / (2.0 * sqrt(0.5))
 	var a0 := 1.0 + alpha
-	var c := cos(w)
+	var c: float = cos(w)
 	_b = PackedFloat32Array([(1.0 + c) * 0.5 / a0, -(1.0 + c) / a0, (1.0 + c) * 0.5 / a0])
 	_a = PackedFloat32Array([-2.0 * c / a0, (1.0 - alpha) / a0])
 	_pending.resize(BLOCK)
@@ -56,7 +56,7 @@ func _init() -> void:
 ## Takes BLOCK samples, returns the previous BLOCK samples filtered (one block of delay).
 func process(block: PackedFloat32Array) -> PackedFloat32Array:
 	var cur := block.duplicate()
-	var energy := 0.0
+	var energy: float = 0.0
 	for i in cur.size():
 		var x := cur[i]
 		var y := _b[0] * x + _b[1] * _x1 + _b[2] * _x2 - _a[0] * _y1 - _a[1] * _y2
@@ -94,7 +94,7 @@ func _track(db: float, learn: bool) -> void:
 	if learn and db < floor_db:
 		floor_db += (db - floor_db) * (0.5 if warmup else 0.2)
 	elif learn:
-		var rise := 0.15
+		var rise: float = 0.15
 		if not warmup and _spread_db < 2.0:
 			rise = 1.0 - exp(-_DT / 1.0)
 		elif not warmup:
@@ -104,7 +104,7 @@ func _track(db: float, learn: bool) -> void:
 		_mean_db = lerpf(_mean_db, db, 0.1)
 		_spread_db = lerpf(_spread_db, absf(db - _mean_db), 0.1)
 	floor_db = clampf(floor_db, FLOOR_MIN, FLOOR_MAX)
-	var margin := lerpf(18.0, 7.0, sensitivity)
+	var margin: float = lerpf(18.0, 7.0, sensitivity)
 	threshold_db = maxf(floor_db + margin, lerpf(-38.0, -58.0, sensitivity))
 	if warmup:
 		open = false
@@ -120,6 +120,6 @@ func _track(db: float, learn: bool) -> void:
 func _limit(samples: PackedFloat32Array, gain: float) -> PackedFloat32Array:
 	for i in samples.size():
 		var x := samples[i] * gain
-		var m := absf(x)
+		var m: float = absf(x)
 		samples[i] = signf(x) * (0.6 + 0.4 * tanh((m - 0.6) / 0.4)) if m > 0.6 else x
 	return samples

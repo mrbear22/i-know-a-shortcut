@@ -6,13 +6,13 @@ var meter: ProgressBar
 var mark: ColorRect
 var state: Label
 var peers: VBoxContainer
-var _monitoring := false
+var _monitoring: bool = false
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 12)
 	add_child(UIK.label("Говоріть у мікрофон: смужка показує рівень, риска — поріг, з якого голос іде команді. Навушники прибирають луну.", 16, UIK.MUTED))
 
-	var device := OptionButton.new()
+	var device: OptionButton = OptionButton.new()
 	# device names can be very long (virtual mixers); don't let them widen the panel
 	device.fit_to_longest_item = false
 	device.clip_text = true
@@ -24,7 +24,7 @@ func _ready() -> void:
 	device.item_selected.connect(func(i): Voice.set_option("device", devices[i]))
 	add_child(SettingsRow.new("Мікрофон", device))
 
-	var mode := OptionButton.new()
+	var mode: OptionButton = OptionButton.new()
 	mode.add_item("Голосова активація")
 	mode.add_item("Натисни й говори (утримуйте V)")
 	mode.select(Voice.MODES.find(Voice.settings["mode"]))
@@ -34,12 +34,12 @@ func _ready() -> void:
 	add_child(_check("Фільтр шуму (зрізає гул і тишу між словами)", "filter"))
 	add_child(_check("Вимкнути мій мікрофон", "mic_muted"))
 
-	var sensitivity := SettingsRow.slider(0.0, 1.0, 0.01, float(Voice.settings["sensitivity"]), func(v): return "%d%%" % roundi(v * 100.0))
+	var sensitivity: SettingsRow.ValueSlider = SettingsRow.slider(0.0, 1.0, 0.01, float(Voice.settings["sensitivity"]), func(v): return "%d%%" % roundi(v * 100.0))
 	sensitivity.slider.value_changed.connect(func(v): Voice.settings["sensitivity"] = v; Voice.apply())
 	sensitivity.slider.drag_ended.connect(func(_c): Voice.save())
 	add_child(SettingsRow.new("Чутливість", sensitivity))
 
-	var bar := Control.new()
+	var bar: Control = Control.new()
 	bar.custom_minimum_size = Vector2(0, 22)
 	meter = ProgressBar.new()
 	meter.show_percentage = false
@@ -79,7 +79,7 @@ func _process(_delta: float) -> void:
 		return
 	var f := Voice.filter
 	meter.value = clampf(f.level_db, meter.min_value, meter.max_value)
-	var t := inverse_lerp(meter.min_value, meter.max_value, clampf(f.threshold_db, meter.min_value, meter.max_value))
+	var t: float = inverse_lerp(meter.min_value, meter.max_value, clampf(f.threshold_db, meter.min_value, meter.max_value))
 	mark.position.x = t * mark.get_parent().size.x - 1.5
 	mark.visible = Voice.settings["filter"]
 	var fill := UIK.GREEN if f.active and not Voice.settings["mic_muted"] else UIK.MUTED

@@ -1,11 +1,14 @@
 extends Node
-## A session opens on the gathering screen; the host starts the campaign from there. New
-## campaigns begin at the first level, and the crew's house (the lobby) is reached only after a
-## finished route. Main always exists on every peer, so cross-scene RPCs (lobby poses, the house
-## TV, clips, route end) live here.
+## A session opens on the gathering screen; the host then takes the crew to the house.
+## The crew prepares in the lobby before each departure. Main always exists on every peer,
+## so cross-scene RPCs (gameplay input, the house TV, clips, route end) live here.
 
+const CrewWorld = preload("res://src/route/crew_world.gd")
 const Navigator := preload("res://src/ui/route_navigator.gd")
 const Clips := preload("res://src/route/expedition_camera.gd")
+const ClipTransfer := preload("res://src/core/clip_transfer.gd")
+const STUDIO_PHOTO_LIMIT: int = 26
+const CLIP_FINISH_MSEC: int = 5000
 
 signal panel_closed
 
@@ -19,28 +22,38 @@ var screen: Control
 var panel: Control
 var journey: RouteJourney
 var lobby: Node3D
-var expedition_loadout := {}
-var _route_frames := 0
+var expedition_loadout: Dictionary = {}
+var _route_frames: int = 0
+var _video_run: String = ""
+var _clip_session: String = ""
+var _clip_transfer: ClipTransfer = ClipTransfer.new()
+var _clip_finish_run: String = ""
+var _clip_finish_at: int = 0
+var _clip_finish_peers: Dictionary[int, bool] = {}
 var _settling_route: bool = false
 var _pending_report: Dictionary = {}
 var _navigation: Navigator
 var _navigation_seed: int = 0
 var _gathering: bool = false
+var _hosting_save_path: String = ""
 var _payout: Dictionary = {}
 ## The house TV, owned by the host: {programme, position (seconds), paused}. Every peer keeps
 ## the last state it received and when (`_tv_received`, ticks in msec) to continue from it.
 var tv_state: Dictionary = {"programme": "", "position": 0.0, "paused": false}
 var _tv_received: int = 0
 var _tv_resync: float = 0.0
+var _studio_photos: Array[PackedByteArray] = []
 
 func _ready() -> void:
 	ui_layer = CanvasLayer.new()
 	# above the expedition and lobby HUDs, so panels opened from them are on top
 	ui_layer.layer = 10
 	add_child(ui_layer)
-	Net.joined.connect(func(): _set_screen(null))
+	Net.joined.connect(_joined)
 	Net.peer_registered.connect(_sync_journey)
 	Net.disconnected.connect(_disconnected)
+	Net.players_changed.connect(_clip_peers_changed)
+	Net.host_failed.connect(func(_message: String) -> void: _hosting_save_path = "")
 	show_main_menu()
 	var icon := load("res://assets/icon.png") as Texture2D
 	if icon:
@@ -61,6 +74,7 @@ func _set_screen(next: Control) -> void:
 func show_main_menu() -> void:
 	_navigation = null
 	_gathering = false
+	_hosting_save_path = ""
 	_payout = {}
 	_remove_journey()
 	_remove_lobby()
@@ -68,40 +82,63 @@ func show_main_menu() -> void:
 
 ## Opens a Steam lobby; the session starts when `Net.hosted` arrives.
 func host_game() -> Error:
-	if course_scene == null:
+	if course_scene == null or Content.prop("crew_house") == null:
 		return ERR_FILE_NOT_FOUND
+	if Net.online() or not _hosting_save_path.is_empty():
+		return ERR_ALREADY_IN_USE
+	var error: Error = Game.validate_slot(Game.save_path)
+	if error != OK:
+		return error
+	_hosting_save_path = Game.save_path
 	if not Net.hosted.is_connected(_begin_hosting):
 		Net.hosted.connect(_begin_hosting)
-	return Net.host_lobby()
+	error = Net.host_lobby()
+	if error != OK:
+		_hosting_save_path = ""
+	return error
 
 ## Starts a session over an already connected transport (used by the session test).
 func start_session(peer: MultiplayerPeer, as_host: bool) -> Error:
-	if as_host and course_scene == null:
-		return ERR_FILE_NOT_FOUND
+	if as_host:
+		if course_scene == null or Content.prop("crew_house") == null:
+			return ERR_FILE_NOT_FOUND
+		var error: Error = Game.host_load()
+		if error != OK:
+			return error
 	Net.attach(peer, as_host)
 	if as_host:
-		_begin_hosting()
+		_clip_transfer.reset(false)
+		_clip_session = Net.session_id
+		_show_party()
 	return OK
 
 func _begin_hosting() -> void:
-	Game.host_load()
-	_gathering = true
+	if _hosting_save_path.is_empty():
+		Net.leave()
+		return
+	Game.select_slot(_hosting_save_path)
+	_hosting_save_path = ""
+	var error: Error = Game.host_load()
+	if error != OK:
+		Net.leave()
+		show_main_menu()
+		screen.set_status(Game.save_error_message(error, "Не вдалося відкрити кампанію."))
+		return
+	_clip_transfer.reset(false)
+	_clip_session = Net.session_id
 	_show_party()
 
-## Host: leaves the gathering screen for the first route, or for camp in a later campaign stage.
+## Host: leaves the gathering screen for the house.
 func begin_campaign() -> void:
 	if not Net.is_server() or not _gathering:
 		return
 	_gathering = false
-	if Game.next_level() == 1:
-		_start_navigation("outbound", randi())
-	else:
-		_show_team.rpc()
-		_show_team()
+	_open_team_studio()
 
 @rpc("authority", "reliable")
 func _show_party() -> void:
 	_navigation = null
+	_gathering = Net.is_server()
 	_remove_journey()
 	_remove_lobby()
 	_set_screen(preload("res://src/ui/party_screen.gd").new())
@@ -109,16 +146,31 @@ func _show_party() -> void:
 		Sfx.music("lobby")
 
 func quit_to_menu() -> void:
+	var keep_pending: bool = not Net.is_server()
 	Net.leave()
 	show_main_menu()
+	_clip_transfer.reset(keep_pending)
+
+func _joined() -> void:
+	_set_screen(null)
+	if _clip_session != Net.session_id:
+		_clip_transfer.reset(false)
+	_clip_session = Net.session_id
 
 func _disconnected() -> void:
 	show_main_menu()
+	_clip_transfer.reset(true)
 	screen.set_status("З’єднання з хостом втрачено.")
 
-## The crew's house: a walkable 3D lobby that replaces the menu while in a session.
+func _open_team_studio() -> void:
+	var token: int = randi()
+	_studio_photos = Clips.random_stills(STUDIO_PHOTO_LIMIT)
+	_show_team.rpc(token, _studio_photos)
+	_show_team(token, _studio_photos)
+
+## The studio has its own simulation lifetime and never settles an expedition.
 @rpc("authority", "reliable")
-func _show_team() -> void:
+func _show_team(token: int, photos: Array) -> void:
 	_navigation = null
 	_set_screen(null)
 	_remove_lobby()
@@ -127,16 +179,28 @@ func _show_team() -> void:
 	lobby = preload("res://src/lobby/lobby.gd").new()
 	lobby.name = "Lobby"
 	add_child(lobby)
+	lobby.open_studio(token)
+	lobby.show_studio_photos(photos)
 	if DisplayServer.get_name() != "headless":
 		Sfx.music("lobby")
 
 func _remove_lobby() -> void:
 	if is_instance_valid(lobby):
+		lobby.finish_capture()
 		lobby.hide()
 		lobby.process_mode = Node.PROCESS_MODE_DISABLED
 		lobby.name = "RetiredLobby"
 		lobby.queue_free()
 	lobby = null
+
+func send_departure_status(token: int, status: Vector3i) -> void:
+	if Net.is_server() and Net.players.size() > 1:
+		_departure_status.rpc(token, status)
+
+@rpc("authority", "reliable")
+func _departure_status(token: int, status: Vector3i) -> void:
+	if is_instance_valid(lobby) and lobby.seed_value == token:
+		lobby.show_departure_status(status)
 
 func open_panel(next: Control) -> void:
 	close_panel()
@@ -175,17 +239,47 @@ func confirm_leave() -> void:
 	(dialog[1] as VBoxContainer).add_child(row)
 	open_panel(dialog[0])
 
-# ---------------------------------------------------------------- lobby replication
-## Each peer owns its own walker in camp; poses are cosmetic, so they go straight to everyone.
-func send_lobby_pose(pose: Array) -> void:
-	if Net.online() and Net.players.size() > 1:
-		_lobby_pose.rpc(pose)
+# Player input reaches this stable node even when its former world has already closed.
+@rpc("any_peer", "call_remote", "unreliable_ordered", 6)
+func world_input(token: int, motion: Vector2, yaw: float, sprint: bool, angles: Vector3,
+		rotated_item: String, crouch: bool, sequence: int, mode: int, pitch: float,
+		swing: Vector2, reach: float, jump: int) -> void:
+	if not Net.is_server():
+		return
+	var world: CrewWorld = journey if is_instance_valid(journey) else lobby
+	if is_instance_valid(world):
+		world.receive_world_input(multiplayer.get_remote_sender_id(), token, motion, yaw, sprint,
+			angles, rotated_item, crouch, sequence, mode, pitch, swing, reach, jump)
 
-@rpc("any_peer", "call_remote", "unreliable_ordered", 2)
-func _lobby_pose(pose: Array) -> void:
-	var peer := multiplayer.get_remote_sender_id()
-	if Net.players.has(peer) and is_instance_valid(lobby) and pose.size() == 4:
-		lobby.remote_pose(peer, pose)
+@rpc("any_peer", "call_remote", "reliable")
+func world_action(token: int, action: String, target: String) -> void:
+	if not Net.is_server():
+		return
+	var world: CrewWorld = journey if is_instance_valid(journey) else lobby
+	if is_instance_valid(world) and token == world.seed_value:
+		world.command(multiplayer.get_remote_sender_id(), action, target)
+
+func flush_lobby_toilet() -> void:
+	if Net.is_server():
+		_flush_at_house(Net.my_id())
+	elif Net.online():
+		_request_lobby_flush.rpc_id(1)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_lobby_flush() -> void:
+	if Net.is_server():
+		_flush_at_house(multiplayer.get_remote_sender_id())
+
+func _flush_at_house(peer: int) -> void:
+	if not is_instance_valid(lobby) or not Net.players.has(peer) or not lobby.can_flush(peer):
+		return
+	if lobby.play_toilet_flush() and Net.players.size() > 1:
+		_show_lobby_flush.rpc()
+
+@rpc("authority", "call_remote", "reliable")
+func _show_lobby_flush() -> void:
+	if is_instance_valid(lobby):
+		lobby.play_toilet_flush()
 
 # ---------------------------------------------------------------- house TV
 ## The shared TV state as it is at this moment on this peer.
@@ -247,6 +341,8 @@ func _tv_send(state: Dictionary) -> void:
 		lobby.show_tv(tv_state)
 
 func _process(delta: float) -> void:
+	if Net.online() and not Net.session_id.is_empty():
+		_process_clips()
 	# Host: the crew's clocks drift apart slowly, so the TV state is restated now and then.
 	if not Net.is_server() or not is_instance_valid(lobby) or Net.players.size() < 2:
 		return
@@ -277,24 +373,31 @@ func _navigation_completed(navigation: Navigator) -> void:
 	if _navigation != navigation or not Net.is_server():
 		return
 	if navigation.kind == "return":
-		_show_team.rpc()
-		_show_team()
+		_open_team_studio()
 	else:
 		start_journey(_navigation_seed)
 
 func start_journey(run_seed: int) -> void:
 	if not Net.is_server() or is_instance_valid(journey):
 		return
+	if is_instance_valid(lobby):
+		if not lobby.departure_ready():
+			return
+		if Game.next_level() == 1:
+			_start_navigation("outbound", run_seed)
+			return
 	expedition_loadout = Game.state.get("loadout", {}).duplicate()
 	_route_frames = 0
+	var level_number: int = Game.next_level()
+	var video_run: String = "%d-%d-%s" % [run_seed, level_number, Crypto.new().generate_random_bytes(16).hex_encode()]
 	for peer in Net.players:
 		if peer != 1:
-			_launch_journey.rpc_id(peer, run_seed, expedition_loadout, Game.next_level())
-	_launch_journey(run_seed, expedition_loadout, Game.next_level())
+			_launch_journey.rpc_id(peer, run_seed, expedition_loadout, level_number, video_run)
+	_launch_journey(run_seed, expedition_loadout, level_number, video_run)
 
 func _sync_journey(peer: int) -> void:
 	if is_instance_valid(journey):
-		_launch_journey.rpc_id(peer, journey.seed_value, expedition_loadout, journey.level_number)
+		_launch_journey.rpc_id(peer, journey.seed_value, expedition_loadout, journey.level_number, _video_run)
 		if not journey.settlement_error.is_empty():
 			_route_save_failed.rpc_id(peer, journey.settlement_error)
 	elif not _payout.is_empty():
@@ -303,12 +406,13 @@ func _sync_journey(peer: int) -> void:
 		_show_navigation.rpc_id(peer, _navigation.kind, _navigation_seed, _navigation.elapsed)
 	elif _gathering:
 		_show_party.rpc_id(peer)
-	else:
-		_show_team.rpc_id(peer)
+	elif is_instance_valid(lobby):
+		_show_team.rpc_id(peer, lobby.seed_value, _studio_photos)
 		_tv_send.rpc_id(peer, tv_now())
+		_departure_status.rpc_id(peer, lobby.seed_value, lobby.departure_status)
 
 @rpc("authority", "reliable")
-func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> void:
+func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int, video_run: String) -> void:
 	var course: PackedScene = _level_scene(level_number, run_seed)
 	if course == null:
 		quit_to_menu()
@@ -322,7 +426,8 @@ func _launch_journey(run_seed: int, loadout: Dictionary, level_number: int) -> v
 	journey = RouteJourney.new()
 	journey.name = "Journey"
 	add_child(journey)
-	journey.setup(course.instantiate() as Node3D, run_seed, loadout, level_number)
+	_video_run = video_run
+	journey.setup(course.instantiate() as Node3D, run_seed, loadout, level_number, video_run)
 	Sfx.playlist(Content.level_for(level_number, run_seed).get("music", []), hash([run_seed, "music"]))
 
 ## The scene of the level the run seed picks for a campaign stage, or null when no pack provides one.
@@ -344,13 +449,27 @@ func end_journey() -> void:
 		_settling_route = false
 		return
 	if _pending_report.is_empty():
-		journey.finish_capture()
+		journey.close_capture()
+		_clip_finish_run = _video_run
+		_clip_finish_at = Time.get_ticks_msec() + CLIP_FINISH_MSEC
+		for peer: int in Net.players:
+			if peer != 1:
+				_clip_finish_peers[peer] = true
+				_close_route_capture.rpc_id(peer, _clip_finish_run)
+		if not _clip_finish_peers.is_empty():
+			return
+	_settle_journey()
+
+func _settle_journey() -> void:
+	_clip_finish_run = ""
+	_clip_finish_peers.clear()
+	if _pending_report.is_empty():
 		_pending_report = journey.report()
 		_pending_report["footage"] = _route_frames / Clips.FRAME_RATE
 	var campaign_reset: bool = bool(_pending_report.get("failed", false))
 	var error: Error = Game.reset_campaign() if campaign_reset else Game.complete_route(_pending_report)
 	if error != OK:
-		var message: String = "Формат збереження не підтримується." if error == ERR_FILE_UNRECOGNIZED else "Не вдалося зберегти результат. Спробуйте повернутися ще раз."
+		var message: String = Game.save_error_message(error, "Не вдалося зберегти результат. Спробуйте повернутися ще раз.")
 		for peer in Net.players:
 			if peer != 1:
 				_route_save_failed.rpc_id(peer, message)
@@ -394,46 +513,105 @@ func _route_save_failed(message: String) -> void:
 	if is_instance_valid(journey):
 		journey.settlement_error = message
 
-func share_clip(clip: Variant) -> void:
+func share_clip(clip: Dictionary) -> void:
 	if clip.is_empty():
 		return
 	if Net.is_server():
-		_route_frames += _frames_in(clip)
-	if Net.players.size() < 2:
+		_accept_clip(clip, 1)
+	else:
+		var result: Clips.StoreResult = Clips.save_clip(clip)
+		if result in [Clips.StoreResult.STORED, Clips.StoreResult.ALREADY_STORED] and not _clip_session.is_empty():
+			_clip_transfer.enqueue(1, Clips.segment_key(clip), clip.get("run", ""))
+
+func _process_clips() -> void:
+	var now: int = Time.get_ticks_msec()
+	_clip_transfer.advance(now, _send_clip_part, _clip_finish_run)
+	if _clip_finish_run.is_empty():
 		return
 	if Net.is_server():
-		_send_clip(clip,1)
-	else:
-		_receive_clip.rpc_id(1,clip)
+		if _clip_finish_peers.is_empty() or now >= _clip_finish_at:
+			_settle_journey()
+	elif not _clip_transfer.has_run(1, _clip_finish_run):
+		_route_capture_closed.rpc_id(1, _clip_finish_run)
+		_clip_finish_run = ""
+
+func _clip_peers_changed() -> void:
+	if not Net.is_server():
+		return
+	_clip_transfer.retain_peers(Net.players)
+	for peer: int in _clip_finish_peers.keys():
+		if not Net.players.has(peer):
+			_clip_finish_peers.erase(peer)
+
+func _send_clip_part(peer: int, key: String, index: int, count: int, part: PackedByteArray) -> void:
+	_receive_clip_part.rpc_id(peer, key, index, count, part)
 
 @rpc("any_peer", "call_remote", "reliable", 7)
-func _receive_clip(clip: Variant) -> void:
-	var sender := multiplayer.get_remote_sender_id()
-	if not Net.is_server() or not Net.players.has(sender):
+func _receive_clip_part(key: String, index: int, count: int, part: PackedByteArray) -> void:
+	var sender: int = multiplayer.get_remote_sender_id()
+	if not _is_clip_peer(sender):
 		return
-	if Clips.save_clip(clip):
-		if is_instance_valid(journey):
-			_route_frames += _frames_in(clip)
-		_send_clip(clip,sender)
-		_refresh_screen_clip()
+	var received: ClipTransfer.Part = _clip_transfer.receive(sender, key, index, count, part)
+	if received == ClipTransfer.Part.IGNORE:
+		return
+	if received == ClipTransfer.Part.COMPLETE:
+		var clip: Variant = _clip_transfer.assembled(sender)
+		if clip is Dictionary and Clips.segment_key(clip) == key:
+			var result: Clips.StoreResult = _accept_clip(clip, sender) if Net.is_server() else Clips.save_clip(clip)
+			if result == Clips.StoreResult.FAILED:
+				return
+			if not Net.is_server() and result == Clips.StoreResult.STORED:
+				_refresh_screen_clip()
+		_clip_transfer.finish(sender)
+	_clip_part_received.rpc_id(sender, key, index)
 
-## Video frames in a shared recording (sound-only recordings have none).
-static func _frames_in(clip: Variant) -> int:
-	if clip is Array:
-		return clip.size()
-	if clip is Dictionary and clip.get("frames") is Array:
-		return clip["frames"].size()
-	return 0
+@rpc("any_peer", "call_remote", "reliable", 7)
+func _clip_part_received(key: String, index: int) -> void:
+	var sender: int = multiplayer.get_remote_sender_id()
+	if _is_clip_peer(sender):
+		_clip_transfer.acknowledge(sender, key, index)
 
-func _send_clip(clip: Variant, author: int) -> void:
-	for peer in Net.players:
-		if peer != 1 and peer != author:
-			_store_shared_clip.rpc_id(peer,clip)
+func _is_clip_peer(peer: int) -> bool:
+	return peer > 1 and Net.players.has(peer) if Net.is_server() else peer == 1
 
 @rpc("authority", "call_remote", "reliable", 7)
-func _store_shared_clip(clip: Variant) -> void:
-	if Clips.save_clip(clip):
-		_refresh_screen_clip()
+func _close_route_capture(run: String) -> void:
+	if not is_instance_valid(journey) or run != _video_run:
+		return
+	journey.close_capture()
+	_clip_finish_run = run
+
+@rpc("any_peer", "call_remote", "reliable", 7)
+func _route_capture_closed(run: String) -> void:
+	if Net.is_server() and run == _clip_finish_run:
+		_clip_finish_peers.erase(multiplayer.get_remote_sender_id())
+
+func _accept_clip(clip: Dictionary, sender: int) -> Clips.StoreResult:
+	var author: String = Net.clip_author(sender)
+	if author.is_empty() or clip.get("author") != author:
+		return Clips.StoreResult.INVALID
+	var result: Clips.StoreResult = Clips.save_clip(clip)
+	if result != Clips.StoreResult.STORED:
+		return result
+	var run_id: String = clip.get("run", "")
+	if is_instance_valid(journey) and run_id == _video_run:
+		var frames: Array = clip["frames"]
+		_route_frames += frames.size()
+	var key: String = Clips.segment_key(clip)
+	for peer: int in Net.players:
+		if peer != 1 and peer != sender:
+			_clip_transfer.enqueue(peer, key, run_id)
+	_refresh_screen_clip()
+	if is_instance_valid(lobby) and run_id.get_slice("-", 1).to_int() > 0:
+		_studio_photos = Clips.random_stills(STUDIO_PHOTO_LIMIT)
+		_show_studio_photos.rpc(lobby.seed_value, _studio_photos)
+		_show_studio_photos(lobby.seed_value, _studio_photos)
+	return result
+
+@rpc("authority", "reliable")
+func _show_studio_photos(token: int, photos: Array) -> void:
+	if is_instance_valid(lobby) and lobby.seed_value == token:
+		lobby.show_studio_photos(photos)
 
 func _refresh_screen_clip() -> void:
 	if is_instance_valid(lobby):
@@ -441,6 +619,9 @@ func _refresh_screen_clip() -> void:
 
 func _remove_journey() -> void:
 	_pending_report.clear()
+	_clip_finish_run = ""
+	_clip_finish_peers.clear()
+	_settling_route = false
 	if is_instance_valid(journey):
 		journey.finish_capture()
 		journey.hide()
@@ -448,3 +629,4 @@ func _remove_journey() -> void:
 		journey.name = "RetiredJourney"
 		journey.queue_free()
 	journey = null
+	_video_run = ""

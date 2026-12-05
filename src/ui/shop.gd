@@ -7,7 +7,7 @@ var notice_label: Label
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var m := UIK.modal("Магазин обладнання", Vector2(1000, 680), "Покупки надходять на склад команди. Спорядження для полігону можна вибрати на складі.")
+	var m: Array = UIK.modal("Магазин обладнання", Vector2(1000, 680), "Покупки надходять на склад команди. Спорядження для полігону можна вибрати на складі.")
 	add_child(m[0])
 	var v: VBoxContainer = m[1]
 	money_l = UIK.label("", 22, UIK.GREEN, true)
@@ -32,16 +32,16 @@ func _fill() -> void:
 		if not d.get("shop", false):
 			continue
 		var locked := int(Game.state["fans"]) < int(d.get("fans", 0))
-		var card := UIK.card()
-		var h := UIK.hbox(14)
+		var card: PanelContainer = UIK.card()
+		var h: HBoxContainer = UIK.hbox(14)
 		card.add_child(h)
-		var info := UIK.vbox(2)
+		var info: VBoxContainer = UIK.vbox(2)
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info.add_child(UIK.label(d["name"], 20, UIK.INK, true))
 		info.add_child(UIK.label(d["desc"], 15, UIK.MUTED))
 		h.add_child(info)
 		h.add_child(UIK.label("На складі: %d" % int(Game.state["owned"].get(t, 0)), 16, UIK.INK))
-		var b := UIK.button(("%s" % UIK.money(int(d["price"]))) if not locked else "Від %d підп." % int(d["fans"]), func(): Game.request("buy", [t]), 150)
+		var b: Button = UIK.button(("%s" % UIK.money(int(d["price"]))) if not locked else "Від %d підп." % int(d["fans"]), func(): Game.request("buy", [t]), 150)
 		b.disabled = locked or int(Game.state["money"]) < int(d["price"])
 		h.add_child(b)
 		list.add_child(card)

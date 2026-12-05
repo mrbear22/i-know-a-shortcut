@@ -25,7 +25,7 @@ static func axial_tool(item: RigidBody3D) -> bool:
 	return bool(Content.item_value(String(item.get_meta("kind", "")), "axial", false))
 
 static func placeable(item: RigidBody3D) -> bool:
-	return item != null and RouteWeapons.kind(item) in RouteWeapons.BUILDING
+	return item != null and item.has_meta("loose_prop") and not RouteWeapons.handled(item)
 
 static func long_axis(size: Vector3) -> int:
 	if size.z > maxf(size.x, size.y) * 2.0:
@@ -38,8 +38,9 @@ static func long_axis(size: Vector3) -> int:
 const GRIP_DISTANCE: float = 0.49
 const GRIP_REACH: float = 0.77
 const GRIP_NEAR: float = 0.34
+## The meta key of where the hands hold a load: [how far it has slid through them from the
+## point asked for, in item space; the point of the load between the palms].
 const PLACEMENT_CARRY: StringName = &"placement_carry"
-const PLACEMENT_WANTED: StringName = &"placement_wanted"
 
 static func _hold_height(eye_height: float, pitch: float) -> float:
 	var shoulder: float = eye_height * 0.68
@@ -57,9 +58,9 @@ static func held_reach(reach: float, span: float = 0.0) -> float:
 
 ## How far a plank or log overhead slides through the hands along its length: all of it,
 ## less where the hands cannot hold it at the ends. Nothing for another load.
-static func overhead_span(item: RigidBody3D, _rotation: Vector3, pickup: Transform3D) -> float:
+static func overhead_span(item: RigidBody3D, pickup: Transform3D) -> float:
 	var along: Vector3 = _gaze_axis(item, pickup)
-	return maxf(0.0, along.abs().dot(dimensions(item)) - GRIP_END * 2.0) if not along.is_zero_approx() else 0.0
+	return maxf(0.0, along.abs().dot(dimensions(item)) - grip_end(item) * 2.0) if not along.is_zero_approx() else 0.0
 
 ## The length of a plank or log in item space, pointed the way the holder looked along it
 ## when picking it up: overhead the wheel slides it that way through the hands, wherever
@@ -74,166 +75,144 @@ static func _gaze_axis(item: RigidBody3D, pickup: Transform3D) -> Vector3:
 ## The point of the load in the hands, in item space, about which it turns and which
 ## constrain_placement keeps there: the picked point, or where a plank or log rests in the
 ## hands overhead once it is up there.
-static func held_point(item: RigidBody3D, rotation: Vector3, reach: float, pickup: Transform3D) -> Vector3:
+static func held_point(item: RigidBody3D, reach: float, pickup: Transform3D) -> Vector3:
 	var along: Vector3 = _gaze_axis(item, pickup)
-	var span: float = overhead_span(item, rotation, pickup)
+	var span: float = overhead_span(item, pickup)
 	var held: float = held_reach(reach, span)
 	var near: float = GRIP_NEAR - GRIP_DISTANCE
-	if along.is_zero_approx() or near - held < PULL_LIFT * 0.6:
+	if along.is_zero_approx():
 		return pickup.origin
-	return along * (clampf(near - PULL_LIFT - held, 0.0, span) - span * 0.5)
+	var overhead_point: Vector3 = along * (clampf(near - PULL_LIFT - held, 0.0, span) - span * 0.5)
+	return pickup.origin.lerp(overhead_point, smoothstep(0.6, 1.0, (near - held) / PULL_LIFT))
 
 ## Rotation keeps the picked point where it is. Pitch sets its height and the wheel moves it
 ## along the player's horizontal forward axis; drawn in past the nearest hold, the load rises
 ## in front of the face, goes back onto the head and then on along the look direction.
 static func placement_pose(facing: Transform3D, item: RigidBody3D, rotation: Vector3, reach: float, eye_height: float, pitch: float, pickup: Transform3D) -> Transform3D:
 	var basis: Basis = facing.basis * Basis.from_euler(rotation) * pickup.basis
-	var span: float = overhead_span(item, rotation, pickup)
+	var span: float = overhead_span(item, pickup)
 	var held: float = held_reach(reach, span)
 	var near: float = GRIP_NEAR - GRIP_DISTANCE
 	var lift: float = clampf((near - held) / PULL_LIFT, 0.0, 1.0)
 	# It rises a little way out from the chest, clear of the body, then goes back.
-	var distance: float = maxf(GRIP_DISTANCE + clampf(held, near, GRIP_REACH - GRIP_DISTANCE), TURN_CLEAR + _turn_radius(item)) + LIFT_CLEARANCE * smoothstep(0.0, 0.3, lift)
+	var distance: float = GRIP_DISTANCE + clampf(held, near, GRIP_REACH - GRIP_DISTANCE) + LIFT_CLEARANCE * smoothstep(0.0, 0.3, lift)
 	var pose: Transform3D = _at_pivot(basis, facing * Vector3(0.0, _hold_height(eye_height, pitch), -distance), pickup.origin)
+	var size: Vector3 = dimensions(item)
+	if long_axis(size) < 0:
+		# A compact load is held out past the round belly the way it is turned, never moved
+		# into another pose for it; a plank or log slides through the hands instead. The wheel
+		# keeps its whole travel from there, and drawn in it stops at the belly.
+		var belly: float = near_side(pose, size, String(item.get_meta("grip_surface", "box")), facing)
+		var out: float = maxf(0.0, BODY_CLEAR - (belly + GRIP_DISTANCE - distance))
+		out += maxf(0.0, BODY_CLEAR - belly - out)
+		pose = pose.translated(-facing.basis.z.normalized() * out)
 	if lift <= 0.0:
 		return pose
-	var overhead: Transform3D = _overhead(pose, dimensions(item), facing, eye_height)
+	var overhead: Transform3D = _overhead(pose, size, facing, eye_height)
 	var along: Vector3 = _gaze_axis(item, pickup)
+	var overhead_point: Vector3 = pickup.origin
 	if not along.is_zero_approx():
 		# A plank or log rests on the hands over the head and turns about them. The wheel
 		# slides it back through them, from its rear end to its front.
-		var size: Vector3 = dimensions(item)
 		var rest: float = (basis.orthonormalized().transposed() * Vector3.UP).abs().dot(size - along.abs() * size) * 0.5
 		var hands: Vector3 = facing.origin - facing.basis.z.normalized() * OVERHEAD_FORWARD + Vector3.UP * (eye_height + HEAD_CLEAR + rest)
-		overhead = _at_pivot(basis, hands, along * (clampf(near - PULL_LIFT - held, 0.0, span) - span * 0.5))
-	var at: Vector3 = pose.origin.lerp(overhead.origin, smoothstep(0.6, 1.0, lift))
-	at.y = lerpf(pose.origin.y, overhead.origin.y, smoothstep(0.0, 0.6, lift))
-	return Transform3D(basis, at)
+		overhead_point = along * (clampf(near - PULL_LIFT - held, 0.0, span) - span * 0.5)
+		overhead = _at_pivot(basis, hands, overhead_point)
+	var front: Vector3 = pose * pickup.origin
+	var above: Vector3 = overhead * overhead_point
+	var back: float = smoothstep(0.6, 1.0, lift)
+	var pivot: Vector3 = front.lerp(above, back)
+	pivot.y = lerpf(front.y, above.y, smoothstep(0.0, 0.6, lift))
+	return _at_pivot(basis, pivot, pickup.origin.lerp(overhead_point, back))
 
 const LIFT_CLEARANCE: float = 0.08
 
 static func _at_pivot(basis: Basis, pivot: Vector3, local_point: Vector3) -> Transform3D:
 	return Transform3D(basis, pivot - basis * local_point)
 
-## If the requested turn is blocked, move only as far around the same hand point as fits.
-## Store the last clear pose relative to the player's facing so it follows a moving holder.
-static func constrain_placement(item: RigidBody3D, wanted: Transform3D, facing: Transform3D, local_point: Vector3, holder: CharacterBody3D, mask: int, delta: float, picking_up: bool = false) -> Variant:
-	var shapes: Array[CollisionShape3D] = colliders(item)
-	var space: PhysicsDirectSpaceState3D = item.get_world_3d().direct_space_state
-	# A load already held overhead has nowhere higher to go and rests on the holder's own
-	# head: it turns there against the ground, walls and others only, a turn into them
-	# stopping where it meets them so the load stays in the hands.
-	var overhead: bool = not picking_up and (wanted * local_point).y - holder.global_position.y > float(holder.get_meta("eye_height", OVERHEAD_EYES))
+## The load always takes the turn and the hand point its holder asks for. Where that pose would
+## reach into the world, another load or the holder, the load slides through the hands along
+## one of its own axes to the nearest clear pose, and back toward the point asked for at the
+## definition's `grip_return` speed as room opens. Nothing is kept of where the load was
+## stopped before, so the surroundings never turn it, hold it back or leave it wedged. When no
+## slide within the grip clears it, it stays in the hands as asked.
+static func constrain_placement(item: RigidBody3D, wanted: Transform3D, local_point: Vector3, holder: CharacterBody3D, mask: int, delta: float, picking_up: bool = false) -> Transform3D:
+	var pivot: Vector3 = wanted * local_point
+	# A load overhead rests on its holder's head: there only the face and the body below
+	# the eyes keep it out, not the walking capsule.
+	var overhead: bool = not picking_up and pivot.y - holder.global_position.y > float(holder.get_meta("eye_height", OVERHEAD_EYES))
 	var excluded: Array[RID] = [item.get_rid()]
 	if overhead:
 		excluded.append(holder.get_rid())
+	var space: PhysicsDirectSpaceState3D = item.get_world_3d().direct_space_state
+	var shapes: Array[CollisionShape3D] = colliders(item)
 	var query: PhysicsShapeQueryParameters3D = shape_query(mask, excluded)
-	var current: Transform3D = item.global_transform
-	var target: Transform3D = wanted
+	var clear: Callable = func(shift: Vector3) -> bool:
+		var pose: Transform3D = _at_pivot(wanted.basis, pivot, local_point + shift)
+		return fits(space, shapes, query, pose) and not (overhead and _into_body(item, pose, holder))
+	# The hands stay on the load, short of its ends.
+	var reach: Vector3 = (dimensions(item) * 0.5 - Vector3.ONE * grip_end(item)).max(Vector3.ZERO)
+	var low: Vector3 = (-reach).min(local_point) - local_point
+	var high: Vector3 = reach.max(local_point) - local_point
 	var last: Array = item.get_meta(PLACEMENT_CARRY, [])
-	var previous: Transform3D = facing * (last[0] as Transform3D) if not last.is_empty() else wanted
-	var walking: bool = not last.is_empty() and (facing.origin - (last[2] as Vector3)).slide(Vector3.UP).length_squared() > 0.000004
-	var sliding: bool = false
-	if not picking_up:
-		var raised: Transform3D = wanted if overhead else _lift_past_holder(item, wanted, local_point, holder, space, shapes, query)
-		var pivot_y: float = move_toward((previous * local_point).y, (raised * local_point).y, delta * 3.6)
-		target = raised.translated(Vector3.UP * (pivot_y - (raised * local_point).y))
-	var pivot: Vector3 = target * local_point
-	# Only a load the holder is not turning is swung aside by what it meets; a turn of the
-	# holder's own goes only as far as it fits.
-	var wanted_turn: Basis = (facing.basis.inverse() * wanted.basis).orthonormalized()
-	var steered: bool = not wanted_turn.is_equal_approx(item.get_meta(PLACEMENT_WANTED, wanted_turn))
-	item.set_meta(PLACEMENT_WANTED, wanted_turn)
-	if not picking_up and not steered and not fits(space, shapes, query, target):
-		var turned: Variant = _turned_aside(space, shapes, query, target, current.basis, pivot, local_point, facing)
-		if turned != null:
-			item.set_meta(PLACEMENT_CARRY, [facing.affine_inverse() * turned, false, facing.origin])
-			return turned
-	# Sweep translation before trying the fallback for a blocked turn. A wheel step
-	# that reaches a wall still moves the prop as far as that wall.
-	if not picking_up and current.basis.is_equal_approx(target.basis):
-		var swept: Transform3D = _move_around(space, shapes, query, current, target.origin, walking)
-		sliding = not swept.origin.is_equal_approx(target.origin)
-		item.set_meta(PLACEMENT_CARRY, [facing.affine_inverse() * swept, sliding, facing.origin])
-		return swept
-	if not fits(space, shapes, query, target):
-		if picking_up:
-			# A load that would sink into the holder is lifted over the head as it lay.
-			var raised: Transform3D = _lift_past_holder(item, wanted, local_point, holder, space, shapes, query)
-			if fits(space, shapes, query, raised):
-				item.set_meta(PLACEMENT_CARRY, [facing.affine_inverse() * raised, false, facing.origin])
-				return raised
-			for yaw: float in [PI * 0.5, -PI * 0.5, PI]:
-				target = _at_pivot(Basis(Vector3.UP, yaw) * wanted.basis, pivot, local_point)
-				if fits(space, shapes, query, target):
-					item.set_meta(PLACEMENT_CARRY, [facing.affine_inverse() * target, false, facing.origin])
-					return target
-			# Wedged in everywhere, it is still taken up; the hands work it free afterwards.
-			item.set_meta(PLACEMENT_CARRY, [facing.affine_inverse() * raised, false, facing.origin])
-			return raised
-		if last.is_empty():
-			previous = item.global_transform
-		target = _at_pivot(previous.basis, pivot, local_point)
-		if fits(space, shapes, query, target):
-			var low: float = 0.0
-			var high: float = 1.0
-			for _step: int in 6:
-				var middle: float = (low + high) * 0.5
-				var trial: Transform3D = _at_pivot(previous.basis.slerp(wanted.basis, middle), pivot, local_point)
-				if fits(space, shapes, query, trial):
-					target = trial
-					low = middle
-				else:
-					high = middle
-		elif fits(space, shapes, query, previous):
-			if current.basis.is_equal_approx(previous.basis):
-				var motion: Vector3 = pivot - (current * local_point)
-				target = _slide_placement(space, shapes, query, current, current.origin + motion, walking)
-			else:
-				target = previous
-		else:
-			var motion: Vector3 = (target * local_point) - (current * local_point)
-			target = _slide_placement(space, shapes, query, current, current.origin + motion, walking)
-			sliding = true
-	if not picking_up:
-		var hand_motion: Vector3 = (target * local_point) - (current * local_point)
-		# As the holder comes around the obstacle, catch up by sliding from the real
-		# pose. A clear destination on the far side cannot pull the load through a wall.
-		if not last.is_empty() and last[1] and hand_motion.slide(Vector3.UP).length() > 0.20:
-			target = _slide_placement(space, shapes, query, current, current.origin + hand_motion, walking)
-			sliding = true
-		elif current.basis.is_equal_approx(target.basis):
-			var swept: Transform3D = _move_around(space, shapes, query, current, target.origin, walking)
-			sliding = sliding or not swept.origin.is_equal_approx(target.origin)
-			target = swept
-	if overhead:
-		target = _off_body(item, current, target, local_point, holder)
-	item.set_meta(PLACEMENT_CARRY, [facing.affine_inverse() * target, sliding, facing.origin])
-	return target
+	var previous: Vector3 = last[0] if not picking_up and last.size() == 2 else Vector3.ZERO
+	var shift: Vector3 = previous.move_toward(Vector3.ZERO, grip_return(item) * delta).clamp(low, high)
+	if not clear.call(shift):
+		shift = _nearest_clear(shift, low, high, clear)
+	item.set_meta(PLACEMENT_CARRY, [shift, local_point + shift])
+	return _at_pivot(wanted.basis, pivot, local_point + shift)
 
-## A load overhead turned from `current` toward `target` about the point in the hands only as
-## far as it keeps out of the holder below the eyes: it may rest on the head, but not pass
-## through the face or body.
-static func _off_body(item: RigidBody3D, current: Transform3D, target: Transform3D, local_point: Vector3, holder: CharacterBody3D) -> Transform3D:
-	if not _into_body(item, target, holder) or _into_body(item, current, holder):
-		return target
-	var pivot: Vector3 = target * local_point
-	var from: Quaternion = current.basis.orthonormalized().get_rotation_quaternion()
-	var to: Quaternion = target.basis.orthonormalized().get_rotation_quaternion()
-	var allowed: Transform3D = _at_pivot(current.basis, pivot, local_point)
-	if _into_body(item, allowed, holder):
-		return current
-	var low: float = 0.0
-	var high: float = 1.0
-	for _step: int in 6:
-		var middle: float = (low + high) * 0.5
-		var trial: Transform3D = _at_pivot(Basis(from.slerp(to, middle)), pivot, local_point)
-		if _into_body(item, trial, holder):
-			high = middle
-		else:
-			low = middle
-			allowed = trial
-	return allowed
+## Where the hands are on a held load, in item space, after any slide through them.
+static func grip_point(item: RigidBody3D, fallback: Vector3) -> Vector3:
+	var last: Array = item.get_meta(PLACEMENT_CARRY, [])
+	return last[1] if last.size() == 2 else fallback
+
+## How far in from the ends of a load the hands can hold it, from its definition.
+static func grip_end(item: RigidBody3D) -> float:
+	return float(item.get_meta("grip_end", GRIP_END))
+
+## How fast a load slid through the hands goes back toward where it was picked up, in m/s.
+static func grip_return(item: RigidBody3D) -> float:
+	return float(item.get_meta("grip_return", GRIP_RETURN))
+
+## The clear slide nearest `start` along one axis of the load. Each axis is sampled from
+## `start` toward both ends of its range; the first clear sample is refined back toward the
+## blocked one. `start` itself when no slide is clear.
+static func _nearest_clear(start: Vector3, low: Vector3, high: Vector3, clear: Callable) -> Vector3:
+	var best: Vector3 = start
+	var nearest: float = INF
+	for axis: int in 3:
+		for direction: float in [1.0, -1.0]:
+			var span: float = (high[axis] - start[axis]) if direction > 0.0 else (start[axis] - low[axis])
+			if span <= 0.001:
+				continue
+			var blocked: float = 0.0
+			for step: int in range(1, SLIDE_SAMPLES + 1):
+				var distance: float = span * step / SLIDE_SAMPLES
+				if distance >= nearest:
+					break
+				if not clear.call(_slid(start, axis, direction * distance)):
+					blocked = distance
+					continue
+				for _refine: int in SLIDE_REFINE:
+					var middle: float = (blocked + distance) * 0.5
+					if clear.call(_slid(start, axis, direction * middle)):
+						distance = middle
+					else:
+						blocked = middle
+				nearest = distance
+				best = _slid(start, axis, direction * distance)
+				break
+	return best
+
+static func _slid(start: Vector3, axis: int, distance: float) -> Vector3:
+	var shift: Vector3 = start
+	shift[axis] += distance
+	return shift
+
+## Samples along each direction of each axis of the load, and halvings of the last step.
+const SLIDE_SAMPLES: int = 12
+const SLIDE_REFINE: int = 5
 
 ## Whether a load at `pose` reaches into the holder's round body, from the knees to the chin,
 ## or into the face below the eyes. Resting on the top of the head does not count.
@@ -255,121 +234,6 @@ const BODY_RADIUS: float = 0.42
 const CHIN_DEPTH: float = 0.30
 const FACE_RADIUS: float = 0.20
 
-## A load pressed against something turns in the hands around the hand point, sideways or
-## up and down, to the nearest angle that is free, as a plank swings when its end meets a
-## tree. The angle nearest the one it already has wins, so it swings smoothly the way it is
-## pushed. Null when no turn of up to a right angle frees it.
-static func _turned_aside(space: PhysicsDirectSpaceState3D, shapes: Array[CollisionShape3D], query: PhysicsShapeQueryParameters3D, wanted: Transform3D, current: Basis, pivot: Vector3, local_point: Vector3, facing: Transform3D) -> Variant:
-	var across: Vector3 = facing.basis.x.normalized()
-	var best: Variant = null
-	var closest: float = INF
-	for step: int in range(1, 19):
-		for turn: float in [1.0, -1.0]:
-			var angle: float = deg_to_rad(5.0 * step) * turn
-			for axis: Vector3 in [Vector3.UP, across]:
-				var basis: Basis = (Basis(axis, angle) * wanted.basis).orthonormalized()
-				var distance: float = basis.get_rotation_quaternion().angle_to(current.orthonormalized().get_rotation_quaternion()) + absf(angle) * 0.25
-				if distance >= closest:
-					continue
-				var candidate: Transform3D = _at_pivot(basis, pivot, local_point)
-				if fits(space, shapes, query, candidate):
-					best = candidate
-					closest = distance
-	return best
-
-## Straight to the destination, or else up or down first and then across, or across and then
-## up or down, whichever gets nearest: a load goes up past the head onto it and comes back
-## down in front of it.
-static func _move_around(space: PhysicsDirectSpaceState3D, shapes: Array[CollisionShape3D], query: PhysicsShapeQueryParameters3D, current: Transform3D, destination: Vector3, walking: bool) -> Transform3D:
-	var best: Transform3D = _slide_placement(space, shapes, query, current, destination, walking)
-	if best.origin.is_equal_approx(destination):
-		return best
-	var level: Vector3 = Vector3(current.origin.x, destination.y, current.origin.z)
-	var across: Vector3 = Vector3(destination.x, current.origin.y, destination.z)
-	for corner: Vector3 in [level, across]:
-		var turned: Transform3D = _slide_placement(space, shapes, query, current, corner, walking)
-		if not turned.origin.is_equal_approx(corner):
-			continue
-		var reached: Transform3D = _slide_placement(space, shapes, query, turned, destination, walking)
-		if reached.origin.distance_squared_to(destination) < best.origin.distance_squared_to(destination):
-			best = reached
-	return best
-
-## A pinned load slides along the obstacle as the holder keeps moving.
-static func _slide_placement(space: PhysicsDirectSpaceState3D, shapes: Array[CollisionShape3D], query: PhysicsShapeQueryParameters3D, current: Transform3D, destination: Vector3, walking: bool) -> Transform3D:
-	var motion: Vector3 = destination - current.origin
-	if motion.is_zero_approx():
-		return current
-	if not fits(space, shapes, query, current):
-		# At contact, overlap tolerance can report the starting pose as blocked.
-		# Find a clear start a short distance along the requested motion.
-		var clear_start: bool = false
-		for separation: float in [0.003, 0.012, 0.03]:
-			var trial: Transform3D = current.translated(motion.limit_length(separation))
-			if fits(space, shapes, query, trial):
-				current = trial
-				motion = destination - current.origin
-				clear_start = true
-				break
-		if not clear_start:
-			# Wedged where it stands: the hands take it up again where it is free, rather
-			# than the load holding the holder in place.
-			var free: Transform3D = Transform3D(current.basis, destination)
-			return free if fits(space, shapes, query, free) else current
-	var fraction: float = sweep(space, shapes, query, current, motion)
-	var stopped: Transform3D = current.translated(motion * fraction)
-	if fraction >= 1.0 or not walking:
-		return stopped
-	query.motion = Vector3.ZERO
-	for shape: CollisionShape3D in shapes:
-		query.shape = shape.shape
-		query.transform = stopped.translated(motion.normalized() * 0.012) * shape.transform
-		var contact: Dictionary = space.get_rest_info(query)
-		if not contact.is_empty():
-			var along: Vector3 = (motion * (1.0 - fraction)).slide(contact["normal"])
-			return stopped.translated(along * sweep(space, shapes, query, stopped, along))
-	return stopped
-
-## Raise only when the requested pose intersects the holder. Keep the pickup point over
-## the same spot while the hands lift, and let the ordinary turn limit handle a low ceiling.
-static func _lift_past_holder(item: RigidBody3D, wanted: Transform3D, local_point: Vector3, holder: CharacterBody3D, space: PhysicsDirectSpaceState3D, shapes: Array[CollisionShape3D], query: PhysicsShapeQueryParameters3D) -> Transform3D:
-	if fits(space, shapes, query, wanted):
-		return wanted
-	var holder_query: PhysicsShapeQueryParameters3D = shape_query(holder.collision_layer, [item.get_rid()])
-	var overlaps_holder: bool = false
-	for shape: CollisionShape3D in shapes:
-		holder_query.shape = shape.shape
-		holder_query.transform = wanted * shape.transform
-		for hit: Dictionary in space.intersect_shape(holder_query):
-			if hit["rid"] == holder.get_rid():
-				overlaps_holder = true
-				break
-		if overlaps_holder:
-			break
-	if not overlaps_holder:
-		return wanted
-	# However the hands hold it, the whole load may rise clear over the head.
-	var height: float = (wanted.basis.orthonormalized().transposed() * Vector3.UP).abs().dot(dimensions(item))
-	var top: float = holder.global_position.y + float(holder.get_meta("eye_height", 1.45)) + 0.34 + height
-	var available_lift: float = top - (wanted * local_point).y
-	var lift: float = 0.08
-	while lift < available_lift + 0.08:
-		var high: float = minf(lift, available_lift)
-		var raised: Transform3D = wanted.translated(Vector3.UP * high)
-		if fits(space, shapes, query, raised):
-			var low: float = lift - 0.08
-			for _step: int in 4:
-				var middle: float = (low + high) * 0.5
-				var trial: Transform3D = wanted.translated(Vector3.UP * middle)
-				if fits(space, shapes, query, trial):
-					high = middle
-					raised = trial
-				else:
-					low = middle
-			return raised
-		lift += 0.08
-	return wanted
-
 ## However it is turned, a load stays clear of the chest and belly: it is held further out,
 ## as it lay, so a plank picked up pointing at the holder stays pointing ahead. Only when
 ## that would push it out of reach is it lifted over the head, so every turn stays possible. Ends reaching out past the shoulders do not count, so a log carried
@@ -389,21 +253,21 @@ static func _overhead(pose: Transform3D, size: Vector3, facing: Transform3D, eye
 
 ## How far in front of the holder's centre a carried load's near side stays: just outside
 ## the round toy belly so it neither touches nor sinks into it.
-const BODY_CLEAR := 0.47
+const BODY_CLEAR: float = 0.47
 ## Half the width of the toy body seen from the front, shoulders and belly.
-const BODY_HALF_WIDTH := 0.46
+const BODY_HALF_WIDTH: float = 0.46
 ## A load lifted overhead rests on the head: its underside this far above the eyes, on the
 ## top of the head itself (the fitted explorer's is 0.17 m above the eyes), so a hat sinks a
 ## little into it but the short arms reach it almost straight. Its centre is this far in front
 ## of the holder, over the head.
-const HEAD_CLEAR := 0.17
-const OVERHEAD_FORWARD := 0.06
+const HEAD_CLEAR: float = 0.17
+const OVERHEAD_FORWARD: float = 0.06
 ## How far a load sunk into the body is pushed out ahead of it before it is lifted overhead
 ## instead, and how much deeper it sinks before it is fully overhead.
-const MAX_PUSH := 1.3
-const LIFT_DEPTH := 0.14
+const MAX_PUSH: float = 1.3
+const LIFT_DEPTH: float = 0.14
 ## A load whose underside is this high above the feet is held from below.
-const HIGH_HOLD := 1.25
+const HIGH_HOLD: float = 1.25
 
 ## The smallest distance in front of the holder of any surface point of the item that lies
 ## in front of the body (within its width, between the knees and the top of the head).
@@ -415,7 +279,7 @@ static func near_side(pose: Transform3D, size: Vector3, surface: String, facing:
 	for i: int in 7:
 		for j: int in 5:
 			for k: int in 11:
-				var unit := Vector3(i / 3.0 - 1.0, j / 2.0 - 1.0, k / 5.0 - 1.0)
+				var unit: Vector3 = Vector3(i / 3.0 - 1.0, j / 2.0 - 1.0, k / 5.0 - 1.0)
 				# Only the surface: one coordinate on its face, or the ellipsoid's shell.
 				if surface == "ellipsoid":
 					if unit.is_zero_approx():
@@ -441,30 +305,16 @@ static func pickup_anchor(facing: Transform3D, item: RigidBody3D, point: Vector3
 static func _grip_centre(item: RigidBody3D, grip: Vector3) -> Vector3:
 	var half: Vector3 = dimensions(item) * 0.5
 	var axis: int = long_axis(half * 2.0)
-	var centre := Vector3.ZERO
+	var centre: Vector3 = Vector3.ZERO
 	if axis >= 0 and item.get_meta("grip_surface", "box") != "ellipsoid":
-		var limit: float = maxf(0.0, half[axis] - GRIP_END)
+		var limit: float = maxf(0.0, half[axis] - grip_end(item))
 		centre[axis] = clampf(grip[axis], -limit, limit)
 	return centre
 
-## How far in from the end of a plank or log the hands can hold it.
+## How far in from the ends of a load the hands can hold it, and how fast a load slid through
+## them goes back, in m/s, when its definition gives neither (`grip_end`, `grip_return`).
 const GRIP_END: float = 0.12
-
-## How far from the turning point any part of the load reaches as it turns, leaving out the
-## length of a plank or log, whose turn toward the holder lifts it overhead instead.
-static func _turn_radius(item: RigidBody3D) -> float:
-	var half: Vector3 = dimensions(item) * 0.5
-	if item.get_meta("grip_surface", "box") == "ellipsoid":
-		return half[half.max_axis_index()]
-	var reach: Vector3 = half
-	var axis: int = long_axis(half * 2.0)
-	if axis >= 0:
-		reach[axis] = 0.0
-	return reach.length()
-
-## A load is held at least this far out from the holder's middle, beyond the turn radius, so
-## it turns in the hands without meeting the body.
-const TURN_CLEAR: float = 0.35
+const GRIP_RETURN: float = 1.5
 
 ## How far to each side of the turning point the palms close on a load.
 const GRIP_SPREAD: float = 0.20
@@ -477,7 +327,7 @@ static func _surface_point(item: RigidBody3D, probe: Vector3) -> Array:
 		return [at, (at / (half * half)).normalized()]
 	var at: Vector3 = probe.clamp(-half, half)
 	var side: int = (half - at.abs()).min_axis_index()
-	var normal := Vector3.ZERO
+	var normal: Vector3 = Vector3.ZERO
 	normal[side] = -1.0 if at[side] < 0.0 else 1.0
 	at[side] = normal[side] * half[side]
 	return [at, normal]
@@ -491,7 +341,7 @@ static func _surface_point(item: RigidBody3D, probe: Vector3) -> Array:
 ## rests on the palms underneath, the hands a shoulder width apart.
 static func palm_spot(item: RigidBody3D, player: Transform3D, side: int, high: bool, pickup: Variant = null) -> Array:
 	var half: Vector3 = (dimensions(item) * 0.5).max(Vector3.ONE * 0.01)
-	var resting: Variant = overhead_hold(item, player)
+	var resting: Variant = overhead_hold(item, player) if high else null
 	if resting != null:
 		# Both palms on the plank or log where it rests over the head, each from its side.
 		var across: Vector3 = item.global_basis.orthonormalized().inverse() * (player.basis.x.normalized() * side + Vector3.DOWN * 0.6)
@@ -532,8 +382,8 @@ static func overhead_hold(item: RigidBody3D, player: Transform3D) -> Variant:
 		return null
 	var hands: Vector3 = player.origin - player.basis.z.normalized() * OVERHEAD_FORWARD + Vector3.UP * (OVERHEAD_EYES + HEAD_CLEAR + minf(size[(axis + 1) % 3], size[(axis + 2) % 3]) * 0.5)
 	var local: Vector3 = item.to_local(hands)
-	var point := Vector3.ZERO
-	point[axis] = clampf(local[axis], GRIP_END - size[axis] * 0.5, size[axis] * 0.5 - GRIP_END)
+	var point: Vector3 = Vector3.ZERO
+	point[axis] = clampf(local[axis], grip_end(item) - size[axis] * 0.5, size[axis] * 0.5 - grip_end(item))
 	return point if item.to_global(point).distance_to(hands) <= OVERHEAD_HOLD else null
 
 ## The eye height the hands overhead are reckoned from, and how near them the length of a
@@ -543,8 +393,8 @@ const OVERHEAD_HOLD: float = 0.30
 
 ## A load overhead is held by its sides when they are no further than this to either side of
 ## the holder's centre and at least this tall; wider or flatter, from below.
-const SIDE_REACH := 0.50
-const SIDE_HEIGHT := 0.20
+const SIDE_REACH: float = 0.50
+const SIDE_HEIGHT: float = 0.20
 
 ## [point, outward normal] where a line from `start` along `direction` leaves the box.
 static func _exit(start: Vector3, direction: Vector3, half: Vector3) -> Array:
@@ -559,7 +409,7 @@ static func _exit(start: Vector3, direction: Vector3, half: Vector3) -> Array:
 	return [start + direction * exit, _axis(axis) * signf(direction[axis])]
 
 ## How far to each side of the holder's centre a hand looks for its spot on a load.
-const HAND_SPACING := 0.26
+const HAND_SPACING: float = 0.26
 
 ## Whether a load is held from below: carried high or lifted overhead. An authored hold,
 ## such as a phone raised to film, keeps its own hand placement.
@@ -586,7 +436,9 @@ const OVERHEAD_REACH: float = 0.60
 static func _thumb(item: RigidBody3D, player: Transform3D, side: int, normal: Vector3, high: bool) -> Vector3:
 	var basis: Basis = item.global_basis.orthonormalized().inverse() * player.basis.orthonormalized()
 	var thumb: Vector3 = (basis.z if high else basis.x * side + -basis.z * 0.5).slide(normal).normalized()
-	return thumb if not thumb.is_zero_approx() else (-basis.z).slide(normal).normalized()
+	if thumb.is_zero_approx():
+		thumb = (basis.x * side if high else -basis.z).slide(normal).normalized()
+	return thumb
 
 ## Both hands on a carried plank, log, stone, crate or barrel as HandHolds, so the fingers
 ## close on the material's real shape. Empty without a model.
@@ -596,26 +448,25 @@ static func _shaped_holds(item: RigidBody3D, player: Transform3D, pickup: Varian
 		visual = item
 	var size: Vector3 = dimensions(item)
 	var shape: GripField = GripField.of(visual, "%s %.2f %.2f %.2f" % [String(item.get_meta("kind", "")), size.x, size.y, size.z])
-	if not shape:
-		return {}
+	var high: bool = held_high(item, player) or overhead_hold(item, player) != null
+	if item.has_meta(PLACEMENT_CARRY) and pickup is Transform3D:
+		var hands: Vector3 = grip_point(item, (pickup as Transform3D).origin)
+		pickup = Transform3D(pickup.basis, hands)
+		high = item.to_global(hands).y - player.origin.y > OVERHEAD_EYES
 	var holds: Dictionary = {}
 	for side: int in [1, -1]:
-		var palm: Array = palm_spot(item, player, side, false, pickup)
+		var palm: Array = palm_spot(item, player, side, high, pickup)
 		var at: Vector3 = palm[0]
 		var normal: Vector3 = palm[1]
-		var thumb: Vector3 = _thumb(item, player, side, normal, false)
-		if thumb.is_zero_approx():
-			return {}
-		# Just inside the surface: the line the fingers close around.
-		# The field is local to Visual, whose held transform is set from the item this frame.
-		var hold: HandHold = HandHold.around(item.global_transform, shape, at - normal * 0.03, thumb, normal)
+		var thumb: Vector3 = _thumb(item, player, side, normal, high)
+		# The collider supplies a search seed. The mesh field seats the palm and stops the digits.
+		var hold: HandHold = HandHold.around(item.global_transform, shape, at, thumb, normal)
 		hold.seat = 0.5
-		hold.closure = 0.8
 		holds[side] = hold
 	return holds
 
 static func _axis(index: int) -> Vector3:
-	var unit := Vector3.ZERO
+	var unit: Vector3 = Vector3.ZERO
 	unit[index] = 1.0
 	return unit
 
@@ -731,14 +582,14 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 		# An authored hold, such as a phone raised upright in one hand to film.
 		var turn: Array = Content.item_value(item_kind, "hold_rotation", [0.0, 0.0, 0.0])
 		return player * Transform3D(Basis.from_euler(Vector3(turn[0], turn[1], turn[2]) * (PI / 180.0)), Vector3(held[0], held[1], held[2]))
-	var size := dimensions(item)
-	var both := two_handed(item, size)
+	var size: Vector3 = dimensions(item)
+	var both: bool = two_handed(item, size)
 	var long := size.z > maxf(size.x, size.y) * 2.0
 	var yaw := PI * 0.5 if long else 0.0
 	var depth := size.x if long else size.z
 	# Held out past the round toy belly (about 0.45 m deep on the stoutest body), so the
 	# item stays visible and never sinks into the shirt.
-	var position := Vector3(0.0 if both else 0.27, 1.0 if both else 0.98, -0.47 - minf(depth * 0.5, 0.34))
+	var position: Vector3 = Vector3(0.0 if both else 0.27, 1.0 if both else 0.98, -0.47 - minf(depth * 0.5, 0.34))
 	var tall := size.y > maxf(size.x, size.z) * 2.0
 	if tall and not axial_tool(item):
 		# A tall item is carried lying across the forearms, so it
@@ -746,15 +597,15 @@ static func carry_pose(player: Transform3D, item: RigidBody3D, rotation := Vecto
 		return player * Transform3D(Basis.from_euler(rotation) * Basis(Vector3.FORWARD, PI * 0.5),
 			Vector3(0.0, 0.92, -0.50 - size.x * 0.5 - reach))
 	if axial_tool(item) and long:
-		var pitch := clampf(-rotation.x, -1.05, 1.45)
-		var lift := smoothstep(0.0, 1.35, pitch)
-		var chop := smoothstep(0.0, 1.0, -pitch)
+		var pitch: float = clampf(-rotation.x, -1.05, 1.45)
+		var lift: float = smoothstep(0.0, 1.35, pitch)
+		var chop: float = smoothstep(0.0, 1.0, -pitch)
 		var bearing := rotation.y + 0.40 - 0.35 * lift + 0.26 * chop
-		var plane := Basis(Vector3.UP, bearing)
+		var plane: Basis = Basis(Vector3.UP, bearing)
 		var blade_dir := plane * (Basis(Vector3.RIGHT, pitch) * Vector3.FORWARD)
 		var pivot := Vector3(0.12 + 0.16 * lift - 0.18 * chop,
 			1.04 + 0.31 * lift - 0.23 * chop, -0.42 + 0.18 * lift - 0.14 * chop)
-		var grip_center := minf(size.z * 0.19, 0.26)
+		var grip_center: float = minf(size.z * 0.19, 0.26)
 		var basis := plane * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.FORWARD, rotation.z)
 		return player * Transform3D(basis, pivot + blade_dir * grip_center)
 	position.z -= reach
@@ -776,103 +627,8 @@ static func contacts(item: RigidBody3D, player: Transform3D, pickup: Variant = n
 		return authored
 	if RouteWeapons.handled(item):
 		return RouteWeapons.contacts(item, player.basis)
-	var half := dimensions(item) * 0.5
-	var both := two_handed(item, half * 2.0)
-	var long := half.z > maxf(half.x, half.y) * 2.0
-	var length_axis: int = long_axis(half) if placeable(item) else -1
-	var local_right := item.global_basis.inverse() * player.basis.x
-	var local_forward := item.global_basis.inverse() * -player.basis.z
-	var aperture := clampf(minf(half.x, minf(half.y, half.z)) * 2.0, 0.06, 0.45)
-	var curl := lerpf(0.91, 0.32, inverse_lerp(0.06, 0.45, aperture))
-	var result := {}
-	var high: bool = held_high(item, player) or overhead_hold(item, player) != null
-	if placeable(item) or high:
-		# Wherever the load is turned, the hands hold it from its sides or from below rather
-		# than pressing on the face toward the chest.
-		# A load overhead is steadied by flat palms (see palm_spot), the handle flag laying
-		# the fingers along their direction and turning the elbows out: a toy hand cannot
-		# close round a log or crate that big.
-		var holds: Dictionary = {} if high else _shaped_holds(item, player, pickup)
-		if not holds.is_empty():
-			return holds
-		for side: int in [1, -1]:
-			var palm: Array = palm_spot(item, player, side, high, pickup)
-			var palm_normal: Vector3 = (item.global_basis * palm[1]).normalized()
-			# Fingers up a side the hand steadies, in at the other hand under a load it lifts.
-			var steadying: bool = absf(palm_normal.y) < 0.5
-			var fingers: Vector3 = ((Vector3.UP if steadying else -player.basis.x * side) if high else -player.basis.z).slide(palm_normal).normalized()
-			result[side] = [item.to_global(palm[0]), palm_normal, 0.35 if high else 0.78, 0.017, false, fingers if not fingers.is_zero_approx() else Vector3.DOWN, high]
-		return result
-	var grip_down := item.global_basis.inverse()*Vector3.DOWN
-	var radial := Vector3(grip_down.x,grip_down.y,0.0).normalized()
-	if radial.is_zero_approx():
-		radial = Vector3.DOWN
-	var axial_sign := -1.0 if local_right.z < -0.001 else 1.0
-	var surface: String = item.get_meta("grip_surface", "box")
-	if half.y > maxf(half.x, half.z) * 2.0 and not axial_tool(item):
-		# Carried lying across the arms: both hands under the bundle, shoulder width apart.
-		var along := signf(local_right.y) if absf(local_right.y) > 0.01 else 1.0
-		var under := grip_down.normalized()
-		for side in [1, -1]:
-			var off := Vector3(0.0, along * side * minf(half.y * 0.6, 0.24), 0.0) + Vector3(under.x * half.x, 0.0, under.z * half.z)
-			result[side] = [item.to_global(off), item.global_basis * under, 0.88]
-		return result
-	for side in ([1, -1] if both else [1]):
-		var off := Vector3.ZERO
-		var normal := Vector3.ZERO
-		if long and axial_tool(item):
-			off = radial * minf(half.x, half.y) * 0.58
-			off.z = half.z * (0.73 if side > 0 else 0.08)
-			normal = radial
-			curl = 0.93
-		elif length_axis >= 0:
-			var across: int = Vector3.AXIS_X if length_axis == Vector3.AXIS_Z else Vector3.AXIS_Z
-			var near_hand: Vector3 = item.to_local(player * Vector3(side * 0.31, 0.84, -0.55))
-			var limit: float = maxf(0.0, half[length_axis] - 0.075)
-			off[length_axis] = clampf(near_hand[length_axis], -limit, limit)
-			var down: Vector2 = Vector2(grip_down[across], grip_down.y).normalized()
-			var approach: Vector2 = Vector2(near_hand[across], near_hand.y).normalized() + down * 0.70
-			approach += down * maxf(0.0, 0.25 - approach.dot(down))
-			if approach.is_zero_approx():
-				approach = Vector2(float(side), 0.0)
-			var across_depth: float = half[across] / maxf(absf(approach.x), 0.0001)
-			var vertical_depth: float = half.y / maxf(absf(approach.y), 0.0001)
-			var radial_depth: float = minf(across_depth, vertical_depth)
-			off[across] = approach.x * radial_depth
-			off.y = approach.y * radial_depth
-			normal[across if across_depth <= vertical_depth else Vector3.AXIS_Y] = signf(approach.x if across_depth <= vertical_depth else approach.y)
-		elif long:
-			off.z = axial_sign*side*minf(half.z*0.83,0.30)
-			off.x = radial.x*half.x
-			off.y = radial.y*half.y
-			normal = radial
-		elif placeable(item) and surface == "ellipsoid":
-			# Reach the near side of a broad stone instead of wrapping around its widest part.
-			var probe: Vector3 = player * Vector3(side * 0.31, 0.78, -0.12)
-			probe.y = minf(probe.y, item.global_position.y - half.y * 0.28)
-			off = item.to_local(probe)
-		elif both:
-			var axis := local_right.abs().max_axis_index()
-			normal[axis] = signf(local_right[axis]) * side
-			off[axis] = normal[axis] * half[axis]
-			off.y = -half.y * 0.37
-			off += -local_forward * minf(half.z * 0.62, 0.24)
-		else:
-			var axis := local_forward.abs().max_axis_index()
-			normal[axis] = -signf(local_forward[axis])
-			off = normal * half[axis] - Vector3.UP * half.y * 0.45
-			normal = (normal * 0.55 + Vector3.DOWN * 0.84).normalized()
-		match surface:
-			"ellipsoid":
-				off /= (off / half).length()
-				normal = (off / (half * half)).normalized()
-			"cylinder":
-				var cylinder_radial := Vector2(off.x / half.x, off.z / half.z).normalized()
-				off.x = cylinder_radial.x * half.x
-				off.z = cylinder_radial.y * half.z
-				normal = Vector3(cylinder_radial.x / half.x, 0.0, cylinder_radial.y / half.z).normalized()
-		result[side] = [item.to_global(off), item.global_basis * normal, curl, 0.017, false, -player.basis.z]
-	return result
+	return _shaped_holds(item, player, pickup)
+
 
 static func shift_contacts(contacts: Dictionary, offset: Vector3) -> void:
 	for side: int in contacts:

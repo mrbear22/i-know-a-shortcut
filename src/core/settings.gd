@@ -4,18 +4,18 @@ extends Node
 
 signal changed
 
-const PATH := "user://settings.json"
+const PATH: String = "user://settings.json"
 const WINDOW_MODES := ["windowed", "fullscreen", "exclusive"]
 const VSYNC_MODES := ["on", "adaptive", "off"]
 const FPS_LIMITS := [0, 30, 60, 75, 120, 144, 165, 240]
-const RESOLUTIONS := [
+const RESOLUTIONS: Array = [
 	Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1600, 900), Vector2i(1920, 1080),
 	Vector2i(2560, 1440), Vector2i(3440, 1440), Vector2i(3840, 2160),
 ]
 ## Audio buses this autoload creates; every player in the game picks one of them.
 const BUSES := {"music": "Music", "sfx": "SFX", "narration": "Narration"}
 
-var data := {
+var data: Dictionary = {
 	"window_mode": "windowed",
 	"resolution": "1600x900",
 	"render_scale": 1.0,
@@ -30,7 +30,7 @@ var data := {
 }
 
 func _ready() -> void:
-	var saved := JsonStore.read(PATH)
+	var saved: Dictionary = JsonStore.read(PATH)
 	for key in data:
 		if saved.has(key) and _same_kind(saved[key], data[key]):
 			data[key] = saved[key]
@@ -65,7 +65,7 @@ func set_value(key: String, value: Variant) -> void:
 	changed.emit()
 
 func save() -> void:
-	var error := JsonStore.write(PATH, data)
+	var error: Error = JsonStore.write(PATH, data)
 	if error != OK:
 		push_warning("Settings save failed: " + error_string(error))
 
@@ -90,13 +90,13 @@ func apply_display() -> void:
 	Engine.max_fps = maxi(0, int(data["max_fps"]))
 	if DisplayServer.get_name() == "headless":
 		return
-	var vsync := {
+	var vsync: Dictionary = {
 		"on": DisplayServer.VSYNC_ENABLED,
 		"adaptive": DisplayServer.VSYNC_ADAPTIVE,
 		"off": DisplayServer.VSYNC_DISABLED,
 	}
 	DisplayServer.window_set_vsync_mode(vsync[data["vsync"]])
-	var mode := {
+	var mode: Dictionary = {
 		"windowed": DisplayServer.WINDOW_MODE_WINDOWED,
 		"fullscreen": DisplayServer.WINDOW_MODE_FULLSCREEN,
 		"exclusive": DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN,
@@ -105,13 +105,13 @@ func apply_display() -> void:
 		DisplayServer.window_set_mode(mode[data["window_mode"]])
 	if not fullscreen():
 		var screen := DisplayServer.window_get_current_screen()
-		var size := parse_resolution(str(data["resolution"]))
+		var size: Vector2i = parse_resolution(str(data["resolution"]))
 		var usable := DisplayServer.screen_get_usable_rect(screen)
 		size = Vector2i(mini(size.x, usable.size.x), mini(size.y, usable.size.y))
 		DisplayServer.window_set_size(size)
 		DisplayServer.window_set_position(usable.position + (usable.size - size) / 2)
 	var viewport := get_viewport()
-	var scale := clampf(float(data["render_scale"]), 0.5, 1.0)
+	var scale: float = clampf(float(data["render_scale"]), 0.5, 1.0)
 	viewport.scaling_3d_scale = scale
 	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if scale < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 

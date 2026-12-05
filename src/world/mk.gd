@@ -3,16 +3,16 @@ class_name MK extends RefCounted
 ## (vertex coloured, explicit normals) for static decor merged into single meshes.
 ## Vertex colour alpha = wind sway weight (0 = rigid, 1 = leaf tip).
 
-static var _mats := {}
-static var _meshes := {}
-static var _shaders := {}
+static var _mats: Dictionary = {}
+static var _meshes: Dictionary = {}
+static var _shaders: Dictionary = {}
 
 # ------------------------------------------------------------------ materials
-static func mat(c: Color, rough := 0.8, kind := "") -> Material:
+static func mat(c: Color, rough: float = 0.8, kind := "") -> Material:
 	var key := "%s|%.2f|%s" % [c.to_html(), rough, kind]
 	if _mats.has(key):
 		return _mats[key]
-	var m := StandardMaterial3D.new()
+	var m: StandardMaterial3D = StandardMaterial3D.new()
 	m.albedo_color = c
 	m.roughness = rough
 	match kind:
@@ -45,21 +45,21 @@ static func shader(path: String) -> Shader:
 		_shaders[path] = load(path)
 	return _shaders[path]
 
-static func vc_mat(sway := 0.0, two_sided := true) -> ShaderMaterial:
+static func vc_mat(sway: float = 0.0, two_sided: bool = true) -> ShaderMaterial:
 	var key := "vc|%.2f|%s" % [sway, two_sided]
 	if _mats.has(key):
 		return _mats[key]
-	var m := ShaderMaterial.new()
+	var m: ShaderMaterial = ShaderMaterial.new()
 	m.shader = shader("res://src/world/foliage.gdshader" if two_sided else "res://src/world/solid_vc.gdshader")
 	m.set_shader_parameter("sway", sway)
 	_mats[key] = m
 	return m
 
 # ------------------------------------------------------------------ primitive meshes (cached)
-static func sphere(r: float, h := -1.0, seg := 16) -> SphereMesh:
+static func sphere(r: float, h: float = -1.0, seg: int = 16) -> SphereMesh:
 	var key := "s%.3f_%.3f_%d" % [r, h, seg]
 	if not _meshes.has(key):
-		var m := SphereMesh.new()
+		var m: SphereMesh = SphereMesh.new()
 		m.radius = r
 		m.height = (r * 2.0) if h < 0 else h
 		m.radial_segments = seg
@@ -70,7 +70,7 @@ static func sphere(r: float, h := -1.0, seg := 16) -> SphereMesh:
 static func hemi(r: float) -> SphereMesh:
 	var key := "hemi%.3f" % r
 	if not _meshes.has(key):
-		var m := SphereMesh.new()
+		var m: SphereMesh = SphereMesh.new()
 		m.radius = r
 		m.height = r
 		m.is_hemisphere = true
@@ -82,7 +82,7 @@ static func hemi(r: float) -> SphereMesh:
 static func capsule(r: float, h: float) -> CapsuleMesh:
 	var key := "c%.3f_%.3f" % [r, h]
 	if not _meshes.has(key):
-		var m := CapsuleMesh.new()
+		var m: CapsuleMesh = CapsuleMesh.new()
 		m.radius = r
 		m.height = maxf(h, r * 2.0)
 		m.radial_segments = 14
@@ -93,15 +93,15 @@ static func capsule(r: float, h: float) -> CapsuleMesh:
 static func box(s: Vector3) -> BoxMesh:
 	var key := "b%s" % s
 	if not _meshes.has(key):
-		var m := BoxMesh.new()
+		var m: BoxMesh = BoxMesh.new()
 		m.size = s
 		_meshes[key] = m
 	return _meshes[key]
 
-static func cyl(top: float, bottom: float, h: float, seg := 14) -> CylinderMesh:
+static func cyl(top: float, bottom: float, h: float, seg: int = 14) -> CylinderMesh:
 	var key := "y%.3f_%.3f_%.3f_%d" % [top, bottom, h, seg]
 	if not _meshes.has(key):
-		var m := CylinderMesh.new()
+		var m: CylinderMesh = CylinderMesh.new()
 		m.top_radius = top
 		m.bottom_radius = bottom
 		m.height = h
@@ -133,32 +133,32 @@ static func _spow(v: float, k: float) -> float:
 	return signf(v) * pow(absf(v), k)
 
 ## Soft "vinyl toy" superellipsoid. e < 1 = boxier, e = 1 = ellipsoid. Analytic smooth normals.
-static func blob(size: Vector3, e := 0.5, seg := 22, rings := 14) -> ArrayMesh:
+static func blob(size: Vector3, e: float = 0.5, seg: int = 22, rings: int = 14) -> ArrayMesh:
 	var key := "blob%s_%.2f_%d" % [size, e, seg]
 	if _meshes.has(key):
 		return _meshes[key]
-	var st := begin()
+	var st: SurfaceTool = begin()
 	var h := size * 0.5
-	var pts := []
-	var nrm := []
+	var pts: Array = []
+	var nrm: Array = []
 	for i in rings + 1:
 		var phi := -PI * 0.5 + PI * float(i) / rings
-		var rp := []
-		var rn := []
+		var rp: Array = []
+		var rn: Array = []
 		for j in seg + 1:
 			var th := -PI + TAU * float(j) / seg
-			var cp := cos(phi)
-			var sp := sin(phi)
-			var ct := cos(th)
-			var s2 := sin(th)
+			var cp: float = cos(phi)
+			var sp: float = sin(phi)
+			var ct: float = cos(th)
+			var s2: float = sin(th)
 			rp.append(Vector3(h.x * _spow(cp, e) * _spow(ct, e), h.y * _spow(sp, e), h.z * _spow(cp, e) * _spow(s2, e)))
-			var n := Vector3(_spow(cp, 2.0 - e) * _spow(ct, 2.0 - e) / h.x, _spow(sp, 2.0 - e) / h.y, _spow(cp, 2.0 - e) * _spow(s2, 2.0 - e) / h.z)
+			var n: Vector3 = Vector3(_spow(cp, 2.0 - e) * _spow(ct, 2.0 - e) / h.x, _spow(sp, 2.0 - e) / h.y, _spow(cp, 2.0 - e) * _spow(s2, 2.0 - e) / h.z)
 			if n.length() < 0.0001:
 				n = Vector3(0, signf(sp), 0)
 			rn.append(n.normalized())
 		pts.append(rp)
 		nrm.append(rn)
-	var w := Color.WHITE
+	var w: Color = Color.WHITE
 	for i in rings:
 		for j in seg:
 			var a: Vector3 = pts[i][j]
@@ -175,7 +175,7 @@ static func blob(size: Vector3, e := 0.5, seg := 22, rings := 14) -> ArrayMesh:
 
 ## Adds a coloured primitive part to parent and returns it.
 static func part(parent: Node3D, mesh: Mesh, color: Color, pos := Vector3.ZERO, rot_deg := Vector3.ZERO, scl := Vector3.ONE, kind := "") -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
+	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat(color, 0.8, kind)
 	mi.position = pos
@@ -185,7 +185,7 @@ static func part(parent: Node3D, mesh: Mesh, color: Color, pos := Vector3.ZERO, 
 	return mi
 
 static func pivot(parent: Node3D, pos := Vector3.ZERO, pname := "") -> Node3D:
-	var n := Node3D.new()
+	var n: Node3D = Node3D.new()
 	n.position = pos
 	if pname != "":
 		n.name = pname
@@ -220,7 +220,7 @@ static func quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3
 
 static func st_box(st: SurfaceTool, xf: Transform3D, s: Vector3, col: Color) -> void:
 	var h := s * 0.5
-	var faces := [
+	var faces: Array = [
 		[Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1)],
 		[Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1)],
 		[Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1)],
@@ -238,21 +238,21 @@ static func st_box(st: SurfaceTool, xf: Transform3D, s: Vector3, col: Color) -> 
 		var shade := col.darkened(0.12) if n.y < 0.0 else col
 		quad(st, xf * (c - uu - vv), xf * (c + uu - vv), xf * (c + uu + vv), xf * (c - uu + vv), (xf.basis * n).normalized(), shade)
 
-static func st_ellipsoid(st: SurfaceTool, xf: Transform3D, r: Vector3, col: Color, col_bottom := Color(0, 0, 0, -1), seg := 10, rings := 6, jitter := 0.0, rng: RandomNumberGenerator = null) -> void:
+static func st_ellipsoid(st: SurfaceTool, xf: Transform3D, r: Vector3, col: Color, col_bottom := Color(0, 0, 0, -1), seg: int = 10, rings: int = 6, jitter: float = 0.0, rng: RandomNumberGenerator = null) -> void:
 	var cb := col_bottom if col_bottom.a >= 0.0 else col.darkened(0.25)
 	cb.a = col.a
-	var pts := []
-	var nrm := []
-	var cols := []
+	var pts: Array = []
+	var nrm: Array = []
+	var cols: Array = []
 	for i in rings + 1:
 		var v := float(i) / rings
 		var phi := PI * v
-		var row_p := []
-		var row_n := []
+		var row_p: Array = []
+		var row_n: Array = []
 		for j in seg:
 			var th := TAU * float(j) / seg
-			var unit := Vector3(sin(phi) * cos(th), cos(phi), sin(phi) * sin(th))
-			var k := 1.0
+			var unit: Vector3 = Vector3(sin(phi) * cos(th), cos(phi), sin(phi) * sin(th))
+			var k: float = 1.0
 			if jitter > 0.0 and rng and i > 0 and i < rings:
 				k = 1.0 + rng.randf_range(-jitter, jitter)
 			row_p.append(xf * (unit * r * k))
@@ -273,14 +273,14 @@ static func st_ellipsoid(st: SurfaceTool, xf: Transform3D, r: Vector3, col: Colo
 				tri(st, a, c, d, nrm[i][j], nrm[i + 1][j2], nrm[i + 1][j], cols[i], cols[i + 1], cols[i + 1])
 
 ## Tapered cylinder along local +Y from 0 to h.
-static func st_cyl(st: SurfaceTool, xf: Transform3D, r0: float, r1: float, h: float, col: Color, seg := 8, col_top := Color(0, 0, 0, -1), cap := true) -> void:
+static func st_cyl(st: SurfaceTool, xf: Transform3D, r0: float, r1: float, h: float, col: Color, seg: int = 8, col_top := Color(0, 0, 0, -1), cap: bool = true) -> void:
 	var ct := col_top if col_top.a >= 0.0 else col
 	var slope := (r0 - r1) / maxf(h, 0.001)
 	for j in seg:
 		var a0 := TAU * float(j) / seg
 		var a1 := TAU * float(j + 1) / seg
-		var d0 := Vector3(cos(a0), 0, sin(a0))
-		var d1 := Vector3(cos(a1), 0, sin(a1))
+		var d0: Vector3 = Vector3(cos(a0), 0, sin(a0))
+		var d1: Vector3 = Vector3(cos(a1), 0, sin(a1))
 		var n0 := (xf.basis * (d0 + Vector3(0, slope, 0))).normalized()
 		var n1 := (xf.basis * (d1 + Vector3(0, slope, 0))).normalized()
 		var p00 := xf * (d0 * r0)
@@ -295,10 +295,10 @@ static func st_cyl(st: SurfaceTool, xf: Transform3D, r0: float, r1: float, h: fl
 			tri(st, top, p01, p11, up, up, up, ct, ct, ct)
 
 ## A drooping leaf/frond strip along local +Z, curving down. Two-sided via shader.
-static func st_frond(st: SurfaceTool, xf: Transform3D, length: float, width: float, droop: float, col: Color, col_tip: Color, segs := 6, rise := 0.35) -> void:
-	var prev_l := Vector3.ZERO
-	var prev_r := Vector3.ZERO
-	var prev_c := Vector3.ZERO
+static func st_frond(st: SurfaceTool, xf: Transform3D, length: float, width: float, droop: float, col: Color, col_tip: Color, segs: int = 6, rise: float = 0.35) -> void:
+	var prev_l: Vector3 = Vector3.ZERO
+	var prev_r: Vector3 = Vector3.ZERO
+	var prev_c: Vector3 = Vector3.ZERO
 	for i in segs + 1:
 		var t := float(i) / segs
 		var z := t * length

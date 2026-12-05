@@ -1,21 +1,34 @@
 extends Control
 
-const IVORY := Color("f5eee0")
-const SHADOW := Color(0.06,0.09,0.08,0.90)
-const HEART := Color("ed817c")
-const ENERGY := Color("ead18f")
-var _lens_zoom := 0.0
+signal resume_requested
+signal settings_requested
+signal return_requested
+signal exit_requested
+
+var _result_label: Label
+var _rec_label: Label
+var _moment_label: Label
+var _moment_tween: Tween
+var _leave_button: Button
+var _pause_menu: Control
+
+const IVORY: Color = Color("f5eee0")
+const SHADOW: Color = Color(0.06,0.09,0.08,0.90)
+const HEART: Color = Color("ed817c")
+const ENERGY: Color = Color("ead18f")
+var _lens_zoom: float = 0.0
 var _interaction_progress: float = -1.0
 var _interaction_tint: Color = ENERGY
-var _health := 1.0
-var _stamina := 1.0
-var _shown_health := 1.0
-var _shown_stamina := 1.0
-var _show_stamina := true
-var _reticle := false
-var _target := false
+var _health: float = 1.0
+var _stamina: float = 1.0
+var _shown_health: float = 1.0
+var _shown_stamina: float = 1.0
+var _show_stamina: bool = true
+var _reticle: bool = false
+var _target: bool = false
 var _last_hints: Array = []
 var _hints: HBoxContainer
+var _activity: Label
 var _camera_notice: String = ""
 var _camera_notice_until: int = 0
 
@@ -30,6 +43,89 @@ func _ready() -> void:
 	_hints.offset_top = -184
 	_hints.offset_bottom = -148
 	add_child(_hints)
+
+func setup_overlay(layer: CanvasLayer, level_number: int, on_route: bool, host: bool) -> void:
+	_result_label = UIK.label("", 20, Color("f4ede0"))
+	_result_label.position = Vector2(26, 62)
+	_result_label.hide()
+	layer.add_child(_result_label)
+	_rec_label = UIK.label("● REC", 17, Color("ed7869"), true)
+	_rec_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_rec_label.offset_left = -94
+	_rec_label.offset_top = 26
+	_rec_label.hide()
+	layer.add_child(_rec_label)
+	_moment_label = UIK.label("", 26, UIK.GOLD, true)
+	_moment_label.add_theme_font_override("font", UIK.display())
+	_moment_label.add_theme_stylebox_override("normal", UIK.shard(UIK.DARK, UIK.GOLD, 2.0, 10.0, Vector2(22, 8)).with_shadow(Color(UIK.GOLD.darkened(0.45), 0.9)))
+	_moment_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_moment_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_moment_label.offset_top = 92
+	_moment_label.modulate.a = 0.0
+	layer.add_child(_moment_label)
+	_leave_button = Button.new()
+	_leave_button.text = "Повернутися до табору"
+	_leave_button.flat = true
+	_leave_button.position = Vector2(20, 92)
+	_leave_button.pressed.connect(return_requested.emit)
+	_leave_button.hide()
+	layer.add_child(_leave_button)
+	# Esc menu: the expedition keeps running for the rest of the crew, so it is not a pause
+	_pause_menu = Control.new()
+	_pause_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.theme = UIK.theme()
+	_pause_menu.hide()
+	layer.add_child(_pause_menu)
+	var dim: ColorRect = ColorRect.new()
+	dim.color = Color(0.05, 0.04, 0.02, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.add_child(dim)
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pause_menu.add_child(center)
+	var card: PanelContainer = UIK.card()
+	center.add_child(card)
+	var menu: VBoxContainer = UIK.vbox(12)
+	card.add_child(menu)
+	var title: Label = UIK.label("Меню", 34, UIK.INK, true)
+	title.add_theme_font_override("font", UIK.display())
+	menu.add_child(title)
+	var level_title: String = "Джунглі" if level_number == 1 else "Експедиція"
+	menu.add_child(UIK.label("Рівень %d · %s" % [level_number, level_title], 18, UIK.MUTED))
+	menu.add_child(UIK.button("Продовжити", resume_requested.emit, 320))
+	menu.add_child(UIK.button("Налаштування", settings_requested.emit, 320))
+	if host and on_route:
+		var back: Button = UIK.button("Почати рівень заново" if level_number == 1 else "Повернутися до табору", return_requested.emit, 320)
+		back.tooltip_text = "Завершує виїзд на полігон для всієї команди."
+		menu.add_child(back)
+	var leave: Button = UIK.button("Вийти в головне меню", exit_requested.emit, 320)
+	if host:
+		leave.tooltip_text = "Закриває гру для всієї команди."
+	menu.add_child(leave)
+
+func set_menu_open(open: bool) -> void:
+	_pause_menu.visible = open
+
+func menu_open() -> bool:
+	return _pause_menu.visible
+
+func set_recording(active: bool) -> void:
+	_rec_label.visible = active
+
+func set_result(message: String, show_result: bool, retry: bool) -> void:
+	_result_label.text = message
+	_result_label.visible = show_result
+	_leave_button.text = "Повторити збереження" if retry else "Повернутися до табору"
+	_leave_button.visible = show_result and not menu_open()
+
+func show_moment(title: String, reward: int) -> void:
+	_moment_label.text = "%s  +%s" % [title, UIK.money(reward)]
+	if _moment_tween:
+		_moment_tween.kill()
+	_moment_label.modulate.a = 1.0
+	_moment_tween = create_tween()
+	_moment_tween.tween_interval(2.2)
+	_moment_tween.tween_property(_moment_label, "modulate:a", 0.0, 0.5)
 
 func show_camera_mode(mode: String) -> void:
 	_camera_notice = "F5 · " + mode
@@ -54,28 +150,36 @@ func _rebuild_hints() -> void:
 		_hints.remove_child(child)
 		child.queue_free()
 	for entry in _last_hints:
-		var row := HBoxContainer.new()
+		var row: HBoxContainer = HBoxContainer.new()
 		row.mouse_filter = MOUSE_FILTER_IGNORE
 		row.add_theme_constant_override("separation", 8)
 		_hints.add_child(row)
-		var cap := UIK.label(entry[0], 15, Color("29251d"), true)
+		var cap: Label = UIK.keycap(entry[0])
 		cap.mouse_filter = MOUSE_FILTER_IGNORE
-		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		cap.custom_minimum_size = Vector2(31 if String(entry[0]).length() <= 1 else 52,29)
-		var key := StyleBoxFlat.new()
-		key.bg_color = IVORY
-		key.border_color = Color("c5bdb0")
-		key.border_width_bottom = 3
-		key.set_corner_radius_all(6)
-		cap.add_theme_stylebox_override("normal", key)
 		row.add_child(cap)
-		var title := UIK.label(entry[1],17,IVORY)
+		var title: Label = UIK.label(entry[1],17,IVORY)
 		title.mouse_filter = MOUSE_FILTER_IGNORE
 		title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		title.add_theme_constant_override("outline_size",4)
 		title.add_theme_color_override("font_outline_color",SHADOW)
 		row.add_child(title)
+
+func set_activity_status(message: String) -> void:
+	if not _activity:
+		if message.is_empty():
+			return
+		var center: CenterContainer = CenterContainer.new()
+		center.mouse_filter = MOUSE_FILTER_IGNORE
+		add_child(center)
+		center.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		center.offset_top = -240
+		center.offset_bottom = -195
+		_activity = UIK.label("", 18, IVORY, true)
+		_activity.mouse_filter = MOUSE_FILTER_IGNORE
+		_activity.add_theme_stylebox_override("normal", UIK.shard(UIK.DARK, UIK.GOLD, 1.5, 8.0, Vector2(16, 6)))
+		center.add_child(_activity)
+	_activity.text = message
+	_activity.visible = not message.is_empty()
 
 func set_interaction_progress(value: float, rescuing: bool = false) -> void:
 	_interaction_progress = value
@@ -86,9 +190,9 @@ func set_viewfinder(zoom: float) -> void:
 	queue_redraw()
 
 ## optic: 0 none, 1 binoculars, 2 rifle scope. `sights` draws a small aiming dot.
-var _optic := 0
-var _optic_zoom := 1.0
-var _sights := false
+var _optic: int = 0
+var _optic_zoom: float = 1.0
+var _sights: bool = false
 
 func set_optic(optic: int, zoom: float, sights: bool) -> void:
 	if optic == _optic and is_equal_approx(zoom, _optic_zoom) and sights == _sights:
@@ -100,7 +204,7 @@ func set_optic(optic: int, zoom: float, sights: bool) -> void:
 		_optic_mask.visible = optic != 0
 	queue_redraw()
 
-const OPTIC_SHADER := """
+const OPTIC_SHADER: String = """
 shader_type canvas_item;
 uniform vec2 screen = vec2(1600.0, 900.0);
 uniform vec2 left_center;
@@ -126,9 +230,9 @@ func _draw_optic() -> void:
 		# Under the HUD's own drawing, so the zoom label and ammo stay readable.
 		_optic_mask.show_behind_parent = true
 		_optic_mask.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		var shader := Shader.new()
+		var shader: Shader = Shader.new()
 		shader.code = OPTIC_SHADER
-		var material := ShaderMaterial.new()
+		var material: ShaderMaterial = ShaderMaterial.new()
 		material.shader = shader
 		_optic_mask.material = material
 		add_child(_optic_mask)
@@ -139,7 +243,7 @@ func _draw_optic() -> void:
 	mask.set_shader_parameter("right_center", holes[1])
 	mask.set_shader_parameter("radius", radius)
 	if _optic == 2:
-		var ink := Color(0.02, 0.02, 0.02, 0.9)
+		var ink: Color = Color(0.02, 0.02, 0.02, 0.9)
 		draw_line(center - Vector2(radius, 0.0), center - Vector2(12.0, 0.0), ink, 2.0, true)
 		draw_line(center + Vector2(12.0, 0.0), center + Vector2(radius, 0.0), ink, 2.0, true)
 		draw_line(center + Vector2(0.0, 12.0), center + Vector2(0.0, radius), ink, 2.0, true)
@@ -147,13 +251,13 @@ func _draw_optic() -> void:
 		draw_circle(center, 1.6, Color("ff4a3a"), true)
 	var font := ThemeDB.fallback_font
 	var label := "%.1f×" % _optic_zoom + ("   Колесо · Зум" if _optic == 1 else "")
-	var at := Vector2(center.x - font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x * 0.5, center.y + radius - (64.0 if _optic == 1 else 34.0))
+	var at: Vector2 = Vector2(center.x - font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x * 0.5, center.y + radius - (64.0 if _optic == 1 else 34.0))
 	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, SHADOW)
 	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, IVORY)
 
 func _viewfinder() -> void:
-	var inset := Vector2(maxf(size.x*0.135,38.0),maxf(size.y*0.12,28.0))
-	var bounds := Rect2(inset,size-inset*2.0)
+	var inset: Vector2 = Vector2(maxf(size.x*0.135,38.0),maxf(size.y*0.12,28.0))
+	var bounds: Rect2 = Rect2(inset,size-inset*2.0)
 	for sx in [-1.0,1.0]:
 		for sy in [-1.0,1.0]:
 			var point := bounds.get_center()+bounds.size*0.5*Vector2(sx,sy)
@@ -167,19 +271,19 @@ func _viewfinder() -> void:
 	draw_line(center-Vector2(6,0),center+Vector2(6,0),IVORY,1.0,true)
 	draw_line(center-Vector2(0,6),center+Vector2(0,6),IVORY,1.0,true)
 	var font := ThemeDB.fallback_font
-	var at := Vector2(bounds.position.x+2.0,bounds.end.y-16.0)
+	var at: Vector2 = Vector2(bounds.position.x+2.0,bounds.end.y-16.0)
 	var zoom := "%.1f×" % _lens_zoom
 	draw_string_outline(font,at,zoom,HORIZONTAL_ALIGNMENT_LEFT,-1,18,4,SHADOW)
 	draw_string(font,at,zoom,HORIZONTAL_ALIGNMENT_LEFT,-1,18,IVORY)
-	var wheel := "Колесо · Зум"
-	var wheel_at := Vector2(bounds.end.x-font.get_string_size(wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x,at.y)
+	var wheel: String = "Колесо · Зум"
+	var wheel_at: Vector2 = Vector2(bounds.end.x-font.get_string_size(wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x,at.y)
 	draw_string_outline(font,wheel_at,wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14,4,SHADOW)
 	draw_string(font,wheel_at,wheel,HORIZONTAL_ALIGNMENT_LEFT,-1,14,IVORY)
 
 ## Rounds in the gun in hand (-1 hides the counter); `reload` 0..1 while reloading, else -1.
-var _ammo := -1
-var _ammo_capacity := 0
-var _ammo_reload := -1.0
+var _ammo: int = -1
+var _ammo_capacity: int = 0
+var _ammo_reload: float = -1.0
 
 func set_ammo(rounds: int, capacity: int, reload: float) -> void:
 	if rounds == _ammo and capacity == _ammo_capacity and is_equal_approx(reload, _ammo_reload):
@@ -191,7 +295,7 @@ func set_ammo(rounds: int, capacity: int, reload: float) -> void:
 
 func _draw_ammo() -> void:
 	var font := ThemeDB.fallback_font
-	var corner := Vector2(size.x - 34.0, size.y - 40.0)
+	var corner: Vector2 = Vector2(size.x - 34.0, size.y - 40.0)
 	var label := "Перезарядка…" if _ammo_reload >= 0.0 else "%d / %d" % [_ammo, _ammo_capacity]
 	var width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
 	var at := corner - Vector2(width, 0.0)
@@ -199,7 +303,7 @@ func _draw_ammo() -> void:
 	draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 5, SHADOW)
 	draw_string(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, tint)
 	# One pip per round, spent ones hollow.
-	var pip := Vector2(corner.x - 10.0, corner.y - 40.0)
+	var pip: Vector2 = Vector2(corner.x - 10.0, corner.y - 40.0)
 	for index in _ammo_capacity:
 		var center := pip - Vector2(index * 14.0, 0.0)
 		draw_circle(center, 5.5, SHADOW, true)
@@ -210,13 +314,13 @@ func _draw_ammo() -> void:
 	if _ammo_reload >= 0.0:
 		_meter(Vector2(corner.x - 150.0, corner.y + 14.0), 150, 4, clampf(_ammo_reload, 0.0, 1.0), ENERGY)
 
-var _inventory := PackedStringArray()
-var _inventory_kinds := PackedStringArray()
-var _selected := 0
-var _inventory_visible := false
+var _inventory: PackedStringArray = PackedStringArray()
+var _inventory_kinds: PackedStringArray = PackedStringArray()
+var _selected: int = 0
+var _inventory_visible: bool = false
 var _selected_tip_until: int = 0
 ## Smoothly animated highlight position (slot index) of the active slot.
-var _selected_shown := 0.0
+var _selected_shown: float = 0.0
 
 func set_inventory(items: PackedStringArray, selected: int, shown: bool, kinds := PackedStringArray()) -> void:
 	if not _inventory.is_empty() and selected != _selected:
@@ -228,24 +332,24 @@ func set_inventory(items: PackedStringArray, selected: int, shown: bool, kinds :
 	for item_kind in kinds:
 		_request_icon(item_kind)
 
-const SLOT := 74.0
-const SLOT_GAP := 12.0
+const SLOT: float = 74.0
+const SLOT_GAP: float = 12.0
 
 func _draw_inventory() -> void:
 	var font := ThemeDB.fallback_font
 	var count := _inventory.size()
 	var width := count * SLOT + (count - 1) * SLOT_GAP
-	var start := Vector2(size.x * 0.5 - width * 0.5, size.y - SLOT - 24.0)
+	var start: Vector2 = Vector2(size.x * 0.5 - width * 0.5, size.y - SLOT - 24.0)
 	# A rough slab behind the slots, like a split plank.
 	_slab(_shard(Rect2(start - Vector2(14, 12), Vector2(width + 28, SLOT + 24)), 11, 18.0), Color(0.05, 0.07, 0.06, 0.42), false)
 	for index in count:
 		var active := index == _selected
 		var lift := 7.0 * clampf(1.0 - absf(_selected_shown - index), 0.0, 1.0)
-		var rect := Rect2(start + Vector2(index * (SLOT + SLOT_GAP), -lift), Vector2(SLOT, SLOT))
-		var outline := _shard(rect, 31 + index * 7, 21.0)
+		var rect: Rect2 = Rect2(start + Vector2(index * (SLOT + SLOT_GAP), -lift), Vector2(SLOT, SLOT))
+		var outline: PackedVector2Array = _shard(rect, 31 + index * 7, 21.0)
 		if active:
 			# A hard gold shadow offset down-right instead of a soft glow.
-			var offset := PackedVector2Array()
+			var offset: PackedVector2Array = PackedVector2Array()
 			for point in outline:
 				offset.append(point + Vector2(4, 4))
 			draw_colored_polygon(offset, Color(ENERGY.darkened(0.45), 0.9))
@@ -259,7 +363,7 @@ func _draw_inventory() -> void:
 			draw_string(font, rect.position + Vector2(7, rect.size.y * 0.58), _inventory[index], HORIZONTAL_ALIGNMENT_CENTER, rect.size.x - 14, 12, IVORY)
 		# Number on a chipped triangle in the corner.
 		var tip := rect.position + Vector2(-3, -3)
-		var badge := PackedVector2Array([tip, tip + Vector2(27, 2), tip + Vector2(23, 9), tip + Vector2(3, 25)])
+		var badge: PackedVector2Array = PackedVector2Array([tip, tip + Vector2(27, 2), tip + Vector2(23, 9), tip + Vector2(3, 25)])
 		draw_colored_polygon(badge, ENERGY if active else Color(0.03, 0.05, 0.04, 0.92))
 		_edge(badge, Color(0, 0, 0, 0.55), 1.2)
 		draw_string(font, tip + Vector2(5, 16), str(index + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("29251d") if active else IVORY)
@@ -270,7 +374,7 @@ func _draw_inventory() -> void:
 	if label.is_empty():
 		label = "Порожні руки"
 	var text_size := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
-	var tag := Rect2(Vector2(size.x * 0.5 - text_size.x * 0.5 - 16, start.y - 48), Vector2(text_size.x + 32, 28))
+	var tag: Rect2 = Rect2(Vector2(size.x * 0.5 - text_size.x * 0.5 - 16, start.y - 48), Vector2(text_size.x + 32, 28))
 	_slab(_shard(tag, 5, 11.0), Color(0.05, 0.07, 0.06, 0.78), true)
 	draw_string(font, tag.position + Vector2(16, 20), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, IVORY)
 
@@ -290,11 +394,11 @@ func _edge(points: PackedVector2Array, tint: Color, width: float) -> void:
 
 # ---------------------------------------------------------------- item icons
 ## Each item kind is rendered once in a small off-screen studio and kept as a texture.
-var _icons := {}
+var _icons: Dictionary = {}
 var _icon_queue: Array = []
 var _studio: SubViewport
 var _studio_model: Node3D
-var _studio_wait := 0
+var _studio_wait: int = 0
 
 func _request_icon(item_kind: String) -> void:
 	if item_kind.is_empty() or _icons.has(item_kind) or item_kind in _icon_queue or DisplayServer.get_name() == "headless":
@@ -313,7 +417,7 @@ func _process(delta: float) -> void:
 		var built: Array = ItemModels.build(_icon_queue[0])
 		_studio_model = built[0]
 		var extent: Vector3 = built[1]
-		var pivot := Node3D.new()
+		var pivot: Node3D = Node3D.new()
 		_studio.add_child(pivot)
 		pivot.add_child(_studio_model)
 		# Long things lie across the diagonal; everything is turned three-quarters on.
@@ -342,18 +446,18 @@ func _build_studio() -> void:
 	_studio.own_world_3d = true
 	_studio.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_studio)
-	var world := WorldEnvironment.new()
+	var world: WorldEnvironment = WorldEnvironment.new()
 	world.environment = Environment.new()
 	world.environment.background_mode = Environment.BG_CLEAR_COLOR
 	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	world.environment.ambient_light_color = Color.WHITE
 	world.environment.ambient_light_energy = 0.75
 	_studio.add_child(world)
-	var key := DirectionalLight3D.new()
+	var key: DirectionalLight3D = DirectionalLight3D.new()
 	key.rotation = Vector3(-0.8, 0.5, 0.0)
 	key.light_energy = 1.2
 	_studio.add_child(key)
-	var camera := Camera3D.new()
+	var camera: Camera3D = Camera3D.new()
 	camera.name = "Camera"
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.position = Vector3(0, 0, 3)
@@ -364,7 +468,7 @@ func _draw() -> void:
 	if Time.get_ticks_msec() < _camera_notice_until:
 		var font := ThemeDB.fallback_font
 		var width: float = font.get_string_size(_camera_notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
-		var at := Vector2((size.x - width) * 0.5, 104.0)
+		var at: Vector2 = Vector2((size.x - width) * 0.5, 104.0)
 		draw_string_outline(font, at, _camera_notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, 5, SHADOW)
 		draw_string(font, at, _camera_notice, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, IVORY)
 	if _interaction_progress >= 0.0:
@@ -402,7 +506,7 @@ func _draw() -> void:
 func _draw_status() -> void:
 	var font := ThemeDB.fallback_font
 	var tall := 76.0 if _show_stamina else 50.0
-	var panel := Rect2(Vector2(22, size.y - tall - 22.0), Vector2(296, tall))
+	var panel: Rect2 = Rect2(Vector2(22, size.y - tall - 22.0), Vector2(296, tall))
 	_slab(_shard(panel, 77, 20.0), Color(0.05, 0.07, 0.06, 0.62), true)
 	var low := _health < 0.3
 	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.009) if low else 0.0
@@ -423,14 +527,14 @@ func _draw_status() -> void:
 
 ## An uneven faceted gem for the heart and bolt symbols.
 func _gem(at: Vector2, tint: Color, seed_value: int) -> void:
-	var rng := RandomNumberGenerator.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = seed_value
-	var points := PackedVector2Array()
+	var points: PackedVector2Array = PackedVector2Array()
 	for k in 6:
 		var angle := TAU * k / 6.0 + 0.3 + rng.randf_range(-0.18, 0.18)
 		points.append(at + Vector2(cos(angle), sin(angle)) * rng.randf_range(11.0, 13.5))
 	draw_colored_polygon(points, SHADOW)
-	var inner := PackedVector2Array()
+	var inner: PackedVector2Array = PackedVector2Array()
 	for point in points:
 		inner.append(at + (point - at) * 0.84)
 	draw_colored_polygon(inner, tint)
@@ -454,7 +558,7 @@ func _bar(rect: Rect2, fill: float, trail: float, tint: Color, trail_tint: Color
 		draw_colored_polygon(body, tint)
 		# Upper facet catches the light.
 		var mid := rect.position.y + rect.size.y * 0.45
-		var shade := PackedVector2Array([body[0], body[1], Vector2(body[1].x - slant * 0.55, mid), Vector2(body[0].x - slant * 0.55, mid)])
+		var shade: PackedVector2Array = PackedVector2Array([body[0], body[1], Vector2(body[1].x - slant * 0.55, mid), Vector2(body[0].x - slant * 0.55, mid)])
 		draw_colored_polygon(shade, Color(1, 1, 1, 0.20))
 	# Notches every quarter.
 	for quarter in [0.25, 0.5, 0.75]:
@@ -468,7 +572,7 @@ func _meter(at: Vector2, length: float, width: float, amount: float, tint: Color
 		draw_line(at,at+Vector2(length * clampf(amount,0.0,1.0),0),tint,width,true)
 
 func _symbol(at: Vector2, bolt: bool, tint: Color) -> void:
-	var points := PackedVector2Array()
+	var points: PackedVector2Array = PackedVector2Array()
 	if bolt:
 		points = PackedVector2Array([at+Vector2(1,-8),at+Vector2(-5,1),at+Vector2(-0.5,1),at+Vector2(-2,8),at+Vector2(6,-2),at+Vector2(1,-2)])
 	else:

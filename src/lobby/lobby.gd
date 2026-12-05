@@ -1,113 +1,137 @@
-extends Node3D
-## The crew's house between expeditions: one room everyone walks around in, authored in
-## Blender (tools/blender/export_house.py). Each peer simulates only its own walker and shares
-## the pose through Main (cosmetic, so no host authority). House objects open the team panels:
-## the wardrobe, the shop counter, the task board and the gear store; the door is where the host
-## sets off. The TV is shared: the host owns what it shows (Main.tv_state).
+extends "res://src/route/crew_world.gd"
+## The studio supplies its authored scene, preparation and departure rules.
 
-const HOUSE := "res://assets/lobby/house.glb"
-const RADIUS := 13.5
-const CAMERA_DISTANCE := 3.1
-const PROMPTS := {
-	"tv": "Телевізор",
-	"wardrobe": "Шафа: змінити вбрання",
-	"door": "Двері: вирушити в експедицію",
-	"shop": "Крамничка",
-	"gear": "Склад спорядження",
-	"board": "Дошка завдань",
+const TOILET_WATER := preload("res://src/lobby/toilet_water.gdshader")
+const DEPARTURE_STRIPES := preload("res://src/lobby/departure_stripes.gdshader")
+const Clips := preload("res://src/route/expedition_camera.gd")
+const PROMPTS: Dictionary = {
+	"tv": "Перемкнути канал",
+	"wardrobe": "Змінити вбрання",
+	"shop": "Відкрити крамничку",
+	"gear": "Переглянути спорядження",
+	"board": "Прочитати завдання",
+	"toilet": "Змити воду",
 }
-const SIGNS := {"shop": "КРАМНИЧКА", "board": "ЗАВДАННЯ", "door": "ВИХІД", "gear": "СКЛАД"}
-const SEND_INTERVAL := 1.0 / 15.0
-const REACH := 2.4
+const SIGNS := {"shop": "КРАМНИЧКА", "board": "ЗАВДАННЯ", "gear": "СКЛАД"}
+const REACH: float = 2.4
+const REACH_HEIGHT: float = 0.85
+const DEPARTURE_SECONDS: float = 3.0
 
-var _spawn := Vector3(0.0, 0.1, 2.9)
 var _tv: HouseTV
-var _bodies := {}     # peer -> CharacterBody3D
-var _targets := {}    # remote peer -> [position, yaw, anim, speed]
-var _movement := ExpeditionMovement.new()
-var _camera: ExpeditionView
-## Camera starts behind the walker looking across the room towards the TV wall (-Z).
-var _yaw := 0.0
-var _pitch := -0.22
-var _send_in := 0.0
-var _spots: Array = []  # [id, position, prompt]
-var _nearest := ""
+var _spots: Array = []
+var _gear_slots: Array[Node3D] = []
+var _house_supplies: Array[String] = []
+var _stocked: Dictionary = {}
+var _parking: Node3D
+var _departure_zone: Node3D
+var _departure_height: float
+var _departure_polygon: PackedVector2Array
+var _departure_notice_radius: float = 5.25
+var _departure_overlay: ShaderMaterial
+var _departure_elapsed: float = 0.0
+var _departure_roster: Array = []
+var departure_status: Vector3i = Vector3i.ZERO
+var _toilet_water: MeshInstance3D
+var _toilet_material: ShaderMaterial
+var _flush_available_at: int = 0
+var _studio_frames: Dictionary[String, StandardMaterial3D] = {}
+var _contract_sheets: Dictionary[String, Label3D] = {}
+## Camera mode the house asks for on arrival, from the Spawn marker's View extra.
+var _arrival_view: String = ""
 
-var _hud: CanvasLayer
-var _team: Label
-var _money: Label
-var _fans: Label
-var _roster: VBoxContainer
-var _prompt: Label
-var _notice: Label
-var _notice_for := 0.0
-var _menu: Control
-
-func _ready() -> void:
-	# Before anything is built, so every prop is drawn where it was placed.
+func open_studio(token: int) -> void:
 	SmoothMotion.enable(get_tree())
+	seed_value = token
+	level_number = Game.next_level()
+	_filming.capture.run = "%d-0" % seed_value
+	_recovery_y = -4.0
+	plan = RoutePlan.new(seed_value, 0.0)
+	resources = RouteResources.new(null, Net.is_server(), 0, 0)
+	add_child(resources)
+	resources.impact_sound.connect(_sound_event)
+	rescue = RouteRescue.new()
+	add_child(rescue)
 	_build_world()
 	_build_house()
-	if DisplayServer.get_name() != "headless":
-		_camera = ExpeditionView.new()
-		# Placed every rendered frame from the interpolated walker.
-		_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-		_camera.current = true
-		_camera.far = 160.0
-		add_child(_camera)
-	_build_hud()
-	Net.players_changed.connect(_sync_players)
-	Game.state_changed.connect(_refresh_hud)
-	Game.notice.connect(_show_notice)
-	Voice.speaking_changed.connect(_on_speaking)
-	var main := get_parent()
-	if main and main.has_signal("panel_closed"):
-		main.panel_closed.connect(_on_panel_closed)
-	_sync_players()
-	_refresh_hud()
-	if main and main.has_method("tv_now"):
-		show_tv(main.tv_now())
-	_capture(true)
+	_gear_slots.sort_custom(func(a: Node3D, b: Node3D) -> bool: return String(a.name) < String(b.name))
+	_sync_stock()
+	Game.state_changed.connect(_sync_stock)
+	_update_contract_sheets()
+	Game.state_changed.connect(_update_contract_sheets)
+	_start_play()
+	_camera.view_mode = ExpeditionView.ViewMode.get(_arrival_view.to_upper(), _camera.view_mode)
+	get_parent().panel_closed.connect(_resume_view)
+	show_tv(get_parent().tv_now())
 
-func _exit_tree() -> void:
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	SmoothMotion.disable(get_tree())
-
-# ---------------------------------------------------------------- house
 func _build_world() -> void:
-	var env := WorldEnvironment.new()
-	var e := Environment.new()
+	var env: WorldEnvironment = WorldEnvironment.new()
+	var e: Environment = Environment.new()
 	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color("2b2219")
+	e.background_color = Color("161514")
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color("f1d9b4")
-	e.ambient_light_energy = 0.62
+	e.ambient_light_color = Color("d9c9b7")
+	e.ambient_light_energy = 0.20
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.ssao_enabled = true
 	e.glow_enabled = true
-	e.glow_intensity = 0.35
+	e.glow_intensity = 0.20
 	env.environment = e
 	add_child(env)
-	# daylight through the windows
-	var sun := DirectionalLight3D.new()
-	sun.light_color = Color("ffe8c0")
-	sun.light_energy = 0.55
-	sun.rotation_degrees = Vector3(-35, -28, 0)
-	add_child(sun)
 
-## The house model carries the room, its collision and named empties: `Spawn`, `TVScreen`,
-## `Spot_<id>` where a walker uses something, `Sign_<id>` for a label and `Lamp_*` lights.
 func _build_house() -> void:
-	var house := (load(HOUSE) as PackedScene).instantiate() as Node3D
+	var house: Node3D = Content.prop("crew_house").instantiate() as Node3D
 	house.name = "House"
 	add_child(house)
 	for node in house.find_children("*", "Node3D", true, false):
-		var id := String(node.name)
+		var id: String = String(node.name)
 		var at: Vector3 = (node as Node3D).global_position
+		var extras: Dictionary = node.get_meta("extras", {})
 		if id == "Spawn":
-			_spawn = at
+			_start = at
+			_yaw = (node as Node3D).global_rotation.y
+			_arrival_view = str(extras.get("View", ""))
+		elif id == "DepartureZone":
+			_departure_zone = node as Node3D
+			_departure_notice_radius = float(extras.get("NoticeRadius", _departure_notice_radius))
+			_departure_height = float(extras["Height"])
+			_departure_polygon = _read_departure_polygon(extras)
+			_create_departure_overlay()
+		elif id == "VehicleSpawn":
+			_parking = node as Node3D
+		elif id.begins_with("GearSlot_"):
+			_gear_slots.append(node as Node3D)
+		elif id.begins_with("HouseSupply_"):
+			resources.add_equipment_stack(id, str(extras["Item"]), (node as Node3D).global_transform, 1)
+			_house_supplies.append(id)
+		elif id.begins_with("PracticeProp_"):
+			resources.add_loose_prop(id, str(extras["Kind"]), (node as Node3D).global_transform)
+		elif id.begins_with("ContractSheet_"):
+			var sheet: Label3D = _sign_label("", Vector3.ZERO, 38)
+			sheet.pixel_size = 0.00125
+			sheet.width = 305
+			sheet.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			sheet.outline_size = 0
+			node.add_child(sheet)
+			_contract_sheets[id] = sheet
+		elif id.begins_with("Photo_"):
+			var surface: QuadMesh = QuadMesh.new()
+			surface.size = Vector2(float(extras["Width"]), float(extras["Height"]))
+			var picture: MeshInstance3D = MeshInstance3D.new()
+			picture.mesh = surface
+			picture.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var print_material: StandardMaterial3D = StandardMaterial3D.new()
+			print_material.roughness = 0.93
+			print_material.albedo_color = Color("c6ad83")
+			picture.material_override = print_material
+			node.add_child(picture)
+			_studio_frames[id] = print_material
+		elif id == "ToiletWater" and node is MeshInstance3D:
+			_toilet_water = node as MeshInstance3D
+			if DisplayServer.get_name() != "headless":
+				_toilet_material = ShaderMaterial.new()
+				_toilet_material.shader = TOILET_WATER
+				_toilet_water.material_override = _toilet_material
 		elif id == "TVScreen":
-			var extras: Dictionary = node.get_meta("extras", {})
 			_tv = HouseTV.new(Vector2(float(extras.get("ScreenWidth", 1.76)), float(extras.get("ScreenHeight", 0.99))))
 			_tv.name = "TV"
 			add_child(_tv)
@@ -115,24 +139,26 @@ func _build_house() -> void:
 		elif id.begins_with("Spot_"):
 			var spot := id.trim_prefix("Spot_")
 			if PROMPTS.has(spot):
-				_spot(spot, at, PROMPTS[spot])
+				_spots.append([spot, at, PROMPTS[spot], float(extras.get("Reach", REACH))])
 		elif id.begins_with("Sign_"):
 			var sign := id.trim_prefix("Sign_")
-			if SIGNS.has(sign):
-				var label := _sign_label(SIGNS[sign], Vector3.ZERO, 64)
-				label.modulate = Color("fff1d2")
-				label.outline_size = 12
+			var caption: String = str(extras.get("Text", SIGNS.get(sign, "")))
+			if not caption.is_empty():
+				var label: Label3D = _sign_label(caption, Vector3.ZERO, 64)
+				label.pixel_size = float(extras.get("PixelSize", label.pixel_size))
+				label.modulate = Color.from_string(str(extras.get("Ink", "")), Color("fff1d2"))
+				label.outline_size = int(extras.get("Outline", 12))
 				label.outline_modulate = Color("3a2716")
 				add_child(label)
 				label.global_transform = (node as Node3D).global_transform
 				label.position += label.global_transform.basis.z * 0.02
 		elif id.begins_with("Lamp_"):
-			var lamp := OmniLight3D.new()
-			lamp.light_color = Color("ffc98a")
-			lamp.light_energy = 1.5
-			lamp.omni_range = 7.5
+			var lamp: OmniLight3D = OmniLight3D.new()
+			lamp.light_color = Color.from_string(str(extras.get("Tint", "")), Color("ffc98a"))
+			lamp.light_energy = float(extras.get("Energy", 1.5))
+			lamp.omni_range = float(extras.get("Range", 7.5))
 			lamp.omni_attenuation = 1.2
-			lamp.shadow_enabled = id == "Lamp_0"
+			lamp.shadow_enabled = bool(extras.get("Shadows", id == "Lamp_0"))
 			add_child(lamp)
 			lamp.global_position = at
 
@@ -141,8 +167,44 @@ func show_tv(state: Dictionary) -> void:
 	if _tv:
 		_tv.show_state(state)
 
+func _update_contract_sheets() -> void:
+	var sheets: Array = _contract_sheets.keys()
+	sheets.sort()
+	var offers: Array = Game.state.get("offers", [])
+	var active: String = Game.state.get("contract", "")
+	for index: int in sheets.size():
+		var sheet: Label3D = _contract_sheets[sheets[index]]
+		sheet.text = ""
+		if index >= offers.size():
+			continue
+		var id: String = offers[index]
+		var offer: Dictionary = Content.definition("contract", id)
+		if offer.is_empty():
+			continue
+		var heading: String = "ОБРАНО" if id == active else "ЗАВДАННЯ"
+		sheet.modulate = Color("29463a") if id == active else Color("3a2716")
+		sheet.text = "%s\n%s\n%s\n%s" % [
+			heading, offer["name"], ContractDB.summary(offer.get("need", {})), UIK.money(int(offer["reward"]))]
+
+func show_studio_photos(photos: Array) -> void:
+	var frames: Array = _studio_frames.keys()
+	frames.sort()
+	for index: int in frames.size():
+		var print_material: StandardMaterial3D = _studio_frames[frames[index]]
+		print_material.albedo_texture = null
+		print_material.albedo_color = Color("c6ad83")
+		if index >= photos.size():
+			continue
+		var data: Variant = photos[index]
+		if not data is PackedByteArray or data.is_empty() or data.size() > Clips.MAX_STILL_BYTES:
+			continue
+		var image: Image = Image.new()
+		if image.load_jpg_from_buffer(data) == OK and image.get_size() == Vector2i(320, 180):
+			print_material.albedo_color = Color.WHITE
+			print_material.albedo_texture = ImageTexture.create_from_image(image)
+
 func _sign_label(text: String, at: Vector3, size: int) -> Label3D:
-	var l := Label3D.new()
+	var l: Label3D = Label3D.new()
 	l.text = text
 	l.font = UIK.display()
 	l.font_size = size
@@ -152,180 +214,229 @@ func _sign_label(text: String, at: Vector3, size: int) -> Label3D:
 	l.position = at
 	return l
 
-func _spot(id: String, at: Vector3, prompt: String) -> void:
-	_spots.append([id, Vector3(at.x, 0, at.z), prompt])
+func play_toilet_flush() -> bool:
+	if not is_instance_valid(_toilet_water) or Time.get_ticks_msec() < _flush_available_at:
+		return false
+	_flush_available_at = Time.get_ticks_msec() + 3800
+	if _toilet_material:
+		_toilet_material.set_shader_parameter(&"flush_strength", 1.0)
+		var tween: Tween = create_tween()
+		tween.tween_method(func(strength: float) -> void:
+			_toilet_material.set_shader_parameter(&"flush_strength", strength),
+			1.0, 0.0, 3.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		Sfx.play_at("toilet_flush", _toilet_water.global_position, -4.0, 1.0, self, 6.5)
+	return true
 
-# ---------------------------------------------------------------- crew
-func _sync_players() -> void:
-	for peer in Net.players:
-		var look: Dictionary = Net.players[peer].get("look", {})
-		if _bodies.has(peer) and _bodies[peer].get_meta("look", {}) != look:
-			# A new outfit from the wardrobe: rebuild the walker where it stands.
-			var old: CharacterBody3D = _bodies[peer]
-			_bodies.erase(peer)
-			old.name = "RetiredWalker"
-			old.queue_free()
-			_add_walker(peer)
-			_bodies[peer].position = old.position
-			_bodies[peer].rotation.y = old.rotation.y
-			_bodies[peer].reset_physics_interpolation()
-		elif not _bodies.has(peer):
-			_add_walker(peer)
-	for peer in _bodies.keys():
-		if not Net.players.has(peer):
-			_bodies[peer].queue_free()
-			_bodies.erase(peer)
-			_targets.erase(peer)
-	_refresh_hud()
 
-func _add_walker(peer: int) -> void:
-	var body := CharacterBody3D.new()
-	body.collision_layer = 2
-	body.collision_mask = 1
-	body.floor_snap_length = 0.3
-	var look: Dictionary = Net.players[peer].get("look", {})
-	body.set_meta("look", look.duplicate())
-	var height := float(CosmeticDB.get_def("body", look.get("body", "")).get("capsule_height", 1.65))
-	body.set_meta("eye_height", height - 0.2)
-	var shape := CollisionShape3D.new()
-	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.31
-	capsule.height = height
-	shape.shape = capsule
-	shape.position.y = height * 0.5
-	body.add_child(shape)
-	if DisplayServer.get_name() != "headless":
-		var model := PlayerModel.new(look)
-		# Posed every rendered frame; it rides the body's interpolated motion.
-		model.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-		body.add_child(model)
-		body.set_meta("visual", model)
-	var tag := Label3D.new()
-	tag.text = Net.pname(peer)
-	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag.no_depth_test = true
-	tag.font_size = 30
-	tag.pixel_size = 0.005
-	tag.outline_size = 8
-	tag.position.y = height + 0.35
-	tag.visible = peer != Net.my_id()
-	body.add_child(tag)
-	body.set_meta("tag", tag)
-	add_child(body)
-	var slot := _bodies.size()
-	body.position = _spawn + Vector3((slot % 3 - 1) * 1.1, 0, -(slot / 3) * 1.1)
-	_bodies[peer] = body
-	Voice.anchor(peer, body)
+func _read_departure_polygon(extras: Dictionary) -> PackedVector2Array:
+	var polygon := PackedVector2Array()
+	for vertex: String in str(extras.get("Footprint", "")).split(";", false):
+		var axes: PackedStringArray = vertex.split(",")
+		if axes.size() != 2 or not axes[0].is_valid_float() or not axes[1].is_valid_float():
+			polygon.clear()
+			break
+		polygon.append(Vector2(float(axes[0]), float(axes[1])))
+	if polygon.size() >= 3 and polygon.size() <= 32 and not Geometry2D.triangulate_polygon(polygon).is_empty():
+		return polygon
+	var half := Vector2(float(extras["Width"]), float(extras["Depth"])) * 0.5
+	return PackedVector2Array([-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)])
 
-## Pose from another crew member (via Main): [position, yaw, anim, speed].
-func remote_pose(peer: int, pose: Array) -> void:
-	if not _bodies.has(peer) or peer == Net.my_id():
-		return
-	if not pose[0] is Vector3 or not (pose[1] is float or pose[1] is int):
-		return
-	var at: Vector3 = pose[0]
-	at.y = clampf(at.y, -1.0, 5.0)
-	_targets[peer] = [at.limit_length(RADIUS + 3.0) if Vector2(at.x, at.z).length() > RADIUS + 3.0 else at, float(pose[1]), int(pose[2]), float(pose[3])]
+func _create_departure_overlay() -> void:
+	var floor_mark := MeshInstance3D.new()
+	var vertices := PackedVector3Array()
+	for p: Vector2 in _departure_polygon:
+		vertices.append(Vector3(p.x, 0.0, p.y))
+	var indices: PackedInt32Array = Geometry2D.triangulate_polygon(_departure_polygon)
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	floor_mark.mesh = mesh
+	floor_mark.position.y = 0.008
+	floor_mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_departure_overlay = ShaderMaterial.new()
+	_departure_overlay.shader = DEPARTURE_STRIPES
+	var corners: PackedVector2Array = _departure_polygon.duplicate()
+	corners.resize(32)
+	_departure_overlay.set_shader_parameter("corners", corners)
+	_departure_overlay.set_shader_parameter("corner_count", _departure_polygon.size())
+	floor_mark.material_override = _departure_overlay
+	_departure_zone.add_child(floor_mark)
 
-func walker(peer: int) -> CharacterBody3D:
-	return _bodies.get(peer)
+func _inside_departure_zone(world_point: Vector3) -> bool:
+	var p: Vector3 = _departure_zone.to_local(world_point)
+	return p.y >= -0.10 and p.y < _departure_height - 0.10 \
+		and Geometry2D.is_point_in_polygon(Vector2(p.x, p.z), _departure_polygon)
+
+func departure_ready() -> bool:
+	return _departure_elapsed >= DEPARTURE_SECONDS and _departure_count() == Net.players.size()
+
+func _departure_count() -> int:
+	if not is_instance_valid(_departure_zone):
+		return 0
+	var count: int = 0
+	for peer: int in Net.players:
+		var body: CharacterBody3D = _peers.get(peer)
+		if not is_instance_valid(body) or not walkers.get(peer, false) or rescue.down(peer):
+			continue
+		if _inside_departure_zone(body.global_position):
+			count += 1
+	return count
+
+func show_departure_status(status: Vector3i) -> void:
+	departure_status = status
+	if _departure_overlay:
+		_departure_overlay.set_shader_parameter("ready", status.y > 0 and status.x == status.y)
 
 func _physics_process(delta: float) -> void:
-	var me := Net.my_id()
-	var body: CharacterBody3D = _bodies.get(me)
-	if body:
-		var input := Vector3.ZERO
-		if _controls_active():
-			var motion := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
-				float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S))).limit_length()
-			input = Basis(Vector3.UP, _yaw) * Vector3(motion.x, 0.0, -motion.y)
-		walk(body, input, _controls_active() and Input.is_physical_key_pressed(KEY_SHIFT), delta)
-		_send_in -= delta
-		if _send_in <= 0.0:
-			_send_in = SEND_INTERVAL
-			var speed := Vector2(body.velocity.x, body.velocity.z).length()
-			get_parent().send_lobby_pose([body.position, body.rotation.y, _anim_for(body, speed, _movement.running), speed])
-	for peer in _targets:
-		var remote: CharacterBody3D = _bodies.get(peer)
-		if remote:
-			var t: Array = _targets[peer]
-			remote.position = remote.position.lerp(t[0], 1.0 - exp(-delta * 12.0)) if remote.position.distance_to(t[0]) < 6.0 else t[0]
-			remote.rotation.y = lerp_angle(remote.rotation.y, t[1], 1.0 - exp(-delta * 14.0))
-
-## Moves the local walker; also used by tests to drive it without keyboard input.
-func walk(body: CharacterBody3D, input: Vector3, sprint: bool, delta: float) -> void:
-	if input.length_squared() > 0.04:
-		body.rotation.y = lerp_angle(body.rotation.y, atan2(-input.x, -input.z), 1.0 - exp(-delta * 18.0))
-	_movement.step(body, input, sprint, 0.0, delta)
-	body.move_and_slide()
-	var flat := Vector2(body.position.x, body.position.z)
-	if flat.length() > RADIUS:
-		flat = flat.limit_length(RADIUS)
-		body.position = Vector3(flat.x, body.position.y, flat.y)
-	if body.position.y < -2.0:
-		body.position = _spawn
-		body.reset_physics_interpolation()
-
-func _anim_for(body: CharacterBody3D, speed: float, running: bool) -> int:
-	if not body.is_on_floor() and absf(body.velocity.y) > 0.5:
-		return PlayerModel.A.AIR
-	if speed > 0.45:
-		return PlayerModel.A.RUN if running else PlayerModel.A.WALK
-	return PlayerModel.A.IDLE
+	super._physics_process(delta)
+	if not Net.is_server():
+		return
+	var roster: Array = Net.players.keys()
+	roster.sort()
+	if _departure_roster != roster:
+		_departure_roster = roster
+		_departure_elapsed = 0.0
+	var count: int = _departure_count()
+	if roster.is_empty() or count != roster.size():
+		_departure_elapsed = 0.0
+	elif _departure_elapsed < DEPARTURE_SECONDS:
+		_departure_elapsed += delta
+		if _departure_elapsed >= DEPARTURE_SECONDS:
+			get_parent().start_journey.call_deferred(randi())
+	var status := Vector3i(count, roster.size(), ceili(maxf(0.0, DEPARTURE_SECONDS - _departure_elapsed)))
+	if status != departure_status:
+		show_departure_status(status)
+		get_parent().send_departure_status(seed_value, status)
 
 func _process(delta: float) -> void:
-	var me := Net.my_id()
-	var body: CharacterBody3D = _bodies.get(me)
-	for peer in _bodies:
-		var b: CharacterBody3D = _bodies[peer]
-		if b.has_meta("visual"):
-			var anim: int
-			var speed: float
-			if peer == me:
-				speed = Vector2(b.velocity.x, b.velocity.z).length()
-				anim = _anim_for(b, speed, _movement.running)
-			else:
-				var t: Array = _targets.get(peer, [b.position, b.rotation.y, PlayerModel.A.IDLE, 0.0])
-				anim = t[2]
-				speed = t[3]
-			(b.get_meta("visual") as PlayerModel).animate(anim, 0.0, speed, delta)
-	if body and _camera:
-		var eye := body.get_global_transform_interpolated().origin + Vector3.UP * float(body.get_meta("eye_height", 1.45))
-		var speed_m := Vector2(body.velocity.x, body.velocity.z).length()
-		_camera.follow(eye - Vector3.UP * 0.2, eye, _yaw, _pitch, CAMERA_DISTANCE, false, speed_m, _movement.running, body.is_on_floor(), delta)
-	_update_prompt(body)
-	if _notice_for > 0.0:
-		_notice_for -= delta
-		_notice.modulate.a = clampf(_notice_for, 0.0, 1.0)
+	super._process(delta)
+	if not is_instance_valid(_hud):
+		return
+	var body: CharacterBody3D = _peers.get(Net.my_id())
+	var message: String = ""
+	if is_instance_valid(body) and is_instance_valid(_departure_zone) and departure_status.y > 0 \
+			and body.global_position.distance_squared_to(_departure_zone.global_position) < pow(_departure_notice_radius, 2) \
+			and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var status: Vector3i = departure_status
+		message = "До виїзду %d с   ·   %d/%d на смугах" % [status.z, status.x, status.y] if status.x == status.y \
+			else "%d/%d на смугах   ·   виїзд за %d с після збору" % [status.x, status.y, status.z]
+	_hud.set_activity_status(message)
 
-func _update_prompt(body: CharacterBody3D) -> void:
-	_nearest = ""
-	var best := REACH
-	if body:
-		for spot in _spots:
-			var d := Vector2(body.position.x - spot[1].x, body.position.z - spot[1].z).length()
-			if d < best:
-				best = d
-				_nearest = spot[0]
-	var text := ""
-	for spot in _spots:
-		if spot[0] == _nearest:
-			text = "E  " + spot[2]
-			if _nearest == "tv" and _tv:
-				text = "%s\nE  Наступний канал    R  %s" % [HouseTV.title(_tv.programme()), "Продовжити" if _tv.paused() else "Пауза"]
-			elif _nearest == "door" and not Net.is_server():
-				text = "Вирушити в експедицію може лише хост"
-	_prompt.text = text
-	_prompt.visible = not text.is_empty() and _controls_active()
+func _check_failure() -> void:
+	if _health.crew_wiped():
+		_respawn_crew.call_deferred()
 
-## Opens what the walker stands next to; tests call it with an explicit id.
+func _respawn_crew() -> void:
+	if not _health.crew_wiped() or not Net.is_server():
+		return
+	var slot: int = 0
+	for peer: int in Net.players:
+		if _peers.has(peer):
+			_carry.drop(peer)
+			_inputs.erase(peer)
+			_revive_at(peer, _spawn_position(slot), MAX_HEALTH)
+			slot += 1
+	for key: String in _house_supplies:
+		resources.restock_equipment(key, 1)
+
+func _sync_stock() -> void:
+	var owned: Dictionary = Game.state.get("owned", {})
+	var ids: Array = owned.keys()
+	ids.sort()
+	for id: String in ids:
+		var count: int = TeamRules.quantity(owned[id])
+		if count <= 0 or not ItemDB.is_gear(id):
+			continue
+		if Content.item_behavior(id) == "vehicle":
+			if not jeep and _parking:
+				_mount_vehicle(_parking.global_transform, id)
+			continue
+		var key: String = "house-stock/" + id
+		var previous: int = int(_stocked.get(id, 0))
+		if count > previous and previous > 0:
+			var remaining: int = int(resources.equipment_remaining.get(key, previous))
+			resources.restock_equipment(key, remaining + count - previous)
+		elif previous == 0 and not _gear_slots.is_empty():
+			var index: int = _stocked.size()
+			var socket: Node3D = _gear_slots[index % _gear_slots.size()]
+			var at: Transform3D = socket.global_transform
+			at.origin.y += floorf(float(index) / _gear_slots.size()) * 0.19
+			resources.add_equipment_stack(key, id, at, count)
+		_stocked[id] = count
+
+func _update_roster() -> void:
+	super._update_roster()
+	for peer: int in Net.players:
+		var body: CharacterBody3D = _peers.get(peer)
+		var look: Dictionary = Net.players[peer]["look"]
+		if body == null or body.get_meta("look", {}) == look:
+			continue
+		var visual: PlayerModel = body.get_meta("visual") as PlayerModel if body.has_meta("visual") else null
+		if visual:
+			visual.set_look(look)
+		_calibrate_walker(body, body.get_child(0) as CollisionShape3D, look)
+
+func _spot_in_reach(peer: int, required: String = "") -> Array:
+	var body: CharacterBody3D = _peers.get(peer)
+	if body == null or not walkers.get(peer, false) or rescue.down(peer):
+		return []
+	var nearest: Array = []
+	var best: float = REACH
+	for spot: Array in _spots:
+		if not required.is_empty() and required != spot[0]:
+			continue
+		var at: Vector3 = spot[1]
+		var offset: Vector3 = at - body.position
+		var distance: float = Vector2(offset.x, offset.z).length()
+		if absf(offset.y) > REACH_HEIGHT or distance >= minf(best, spot[3]):
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(body.position + Vector3.UP, at + Vector3.UP, 1)
+		if get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+			best = distance
+			nearest = spot
+	return nearest
+
+func can_flush(peer: int) -> bool:
+	return not _spot_in_reach(peer, "toilet").is_empty()
+
+func _append_place_hints(hints: Array) -> void:
+	var spot: Array = _spot_in_reach(Net.my_id())
+	if not spot.is_empty():
+		for index: int in range(hints.size() - 1, -1, -1):
+			if hints[index][0] == "E":
+				hints.remove_at(index)
+		hints.append(["E", spot[2]])
+		if spot[0] == "tv" and _tv and not held.has(Net.my_id()):
+			hints.append(["R", "Продовжити перегляд" if _tv.paused() else "Призупинити перегляд"])
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var main: Node = get_parent()
+		if event.physical_keycode == KEY_ESCAPE and is_instance_valid(main.panel):
+			main.close_panel()
+			get_viewport().set_input_as_handled()
+			return
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and event.physical_keycode in [KEY_E, KEY_R]:
+			var spot: Array = _spot_in_reach(Net.my_id())
+			if not spot.is_empty():
+				if event.physical_keycode == KEY_E:
+					interact(spot[0])
+					get_viewport().set_input_as_handled()
+					return
+				if spot[0] == "tv" and not held.has(Net.my_id()):
+					main.tv_command("pause")
+					get_viewport().set_input_as_handled()
+					return
+	super._unhandled_input(event)
+
 func interact(id: String) -> void:
-	var main := get_parent()
+	var main: Node = get_parent()
 	match id:
 		"tv":
 			main.tv_command("next")
-		"tv_pause":
-			main.tv_command("pause")
 		"board":
 			main.open_panel(preload("res://src/ui/tasks_board.gd").new())
 		"gear":
@@ -334,180 +445,11 @@ func interact(id: String) -> void:
 			main.open_panel(preload("res://src/ui/shop.gd").new())
 		"wardrobe":
 			main.open_panel(preload("res://src/ui/wardrobe.gd").new())
-		"door":
-			if Net.is_server():
-				main.open_panel(preload("res://src/ui/depart_panel.gd").new())
-			else:
-				_show_notice("Вирушити в експедицію може лише хост.")
+		"toilet":
+			main.flush_lobby_toilet()
 	if is_instance_valid(main.panel):
-		_capture(false)
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
-func _controls_active() -> bool:
-	var main := get_parent()
-	return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not _menu.visible and not (main and is_instance_valid(main.panel))
-
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not _menu.visible:
-		var sensitivity := float(Settings.get_value("mouse_sensitivity"))
-		var invert := -1.0 if Settings.get_value("invert_y") else 1.0
-		_yaw -= event.relative.x * 0.003 * sensitivity
-		_pitch = clampf(_pitch - event.relative.y * 0.0024 * sensitivity * invert, -1.0, 0.45)
-	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not _menu.visible and not is_instance_valid(get_parent().panel):
-		_capture(true)
-	elif event is InputEventKey and event.pressed and not event.echo:
-		var main := get_parent()
-		if event.physical_keycode == KEY_ESCAPE:
-			if is_instance_valid(main.panel):
-				main.close_panel()
-			else:
-				_toggle_menu(not _menu.visible)
-			get_viewport().set_input_as_handled()
-		elif event.physical_keycode == KEY_E and _controls_active() and not _nearest.is_empty():
-			interact(_nearest)
-		elif event.physical_keycode == KEY_R and _controls_active() and _nearest == "tv":
-			interact("tv_pause")
-		elif event.physical_keycode == KEY_SPACE and _controls_active():
-			_movement.queued_jump = 0.1
-
-func _capture(on: bool) -> void:
-	if DisplayServer.get_name() == "headless":
-		return
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
-
-func _on_panel_closed() -> void:
-	if not _menu.visible:
-		_capture(true)
-
-func _toggle_menu(on: bool) -> void:
-	_menu.visible = on
-	_capture(not on)
-
-# ---------------------------------------------------------------- HUD
-func _build_hud() -> void:
-	_hud = CanvasLayer.new()
-	_hud.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	add_child(_hud)
-	var root := Control.new()
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.theme = UIK.theme()
-	_hud.add_child(root)
-	# the channel's balance: big money and subscriber counts on a HUD slab
-	var slab := PanelContainer.new()
-	slab.add_theme_stylebox_override("panel", UIK.shard(UIK.DARK, Color(UIK.IVORY, 0.22), 1.5, 16.0, Vector2(26, 16)))
-	slab.position = Vector2(26, 22)
-	slab.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(slab)
-	var info := UIK.vbox(0)
-	slab.add_child(info)
-	_team = UIK.label("", 22, UIK.MUTED, true)
-	_team.add_theme_font_override("font", UIK.display())
-	info.add_child(_team)
-	var balance := UIK.hbox(36)
-	info.add_child(balance)
-	_money = _counter(balance, "на рахунку", UIK.GOLD)
-	_fans = _counter(balance, "підписників", UIK.IVORY)
-	_roster = UIK.vbox(4)
-	_roster.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_roster.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_roster.offset_right = -26
-	_roster.offset_top = 22
-	root.add_child(_roster)
-	_prompt = _shadowed(UIK.label("", 22, Color.WHITE, true))
-	_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_prompt.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_prompt.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_prompt.offset_bottom = -120
-	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(_prompt)
-	_notice = _shadowed(UIK.label("", 19, Color.WHITE, true))
-	_notice.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_notice.offset_top = 120
-	_notice.custom_minimum_size.x = 760
-	_notice.offset_left = -380
-	_notice.offset_right = 380
-	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(_notice)
-	_build_menu(root)
-
-## A large number with a short caption under it.
-func _counter(row: HBoxContainer, caption: String, tint: Color) -> Label:
-	var column := UIK.vbox(-6)
-	row.add_child(column)
-	var value := UIK.label("", 60, tint, true)
-	value.add_theme_font_override("font", UIK.display())
-	value.add_theme_color_override("font_outline_color", Color(0.04, 0.06, 0.05))
-	value.add_theme_constant_override("outline_size", 8)
-	column.add_child(value)
-	column.add_child(UIK.label(caption, 17, UIK.MUTED, true))
-	return value
-
-func _build_menu(root: Control) -> void:
-	_menu = Control.new()
-	_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_menu.hide()
-	root.add_child(_menu)
-	var dim := ColorRect.new()
-	dim.color = Color(0.05, 0.04, 0.02, 0.45)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_menu.add_child(dim)
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_menu.add_child(center)
-	var card := UIK.card()
-	center.add_child(card)
-	var v := UIK.vbox(12)
-	card.add_child(v)
-	var title := UIK.label("Наша хата", 34, UIK.INK, true)
-	title.add_theme_font_override("font", UIK.display())
-	v.add_child(title)
-	var main := get_parent()
-	v.add_child(UIK.button("Продовжити", func(): _toggle_menu(false), 340))
-	v.add_child(UIK.button("Налаштування", func(): main.open_panel(preload("res://src/ui/settings_panel.gd").new()), 340))
-	if Net.can_invite():
-		v.add_child(UIK.button("Запросити друзів", Callable(main, "invite_friends"), 340))
-	var leave :=UIK.button("Закрити хату (усі вийдуть)" if Net.is_server() else "Вийти в головне меню", func(): main.quit_to_menu(), 340)
-	v.add_child(leave)
-
-func _shadowed(label: Label) -> Label:
-	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
-	label.add_theme_constant_override("shadow_offset_x", 2)
-	label.add_theme_constant_override("shadow_offset_y", 2)
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return label
-
-func _refresh_hud() -> void:
-	if not is_instance_valid(_team):
-		return
-	var s := Game.state
-	_team.text = str(s.get("team", ""))
-	_money.text = UIK.money(int(s.get("money", 0)))
-	_fans.text = str(int(s.get("fans", 0)))
-	for row in _roster.get_children():
-		row.queue_free()
-	for peer in Net.players:
-		var row := UIK.hbox(8)
-		row.alignment = BoxContainer.ALIGNMENT_END
-		var icon := MicIcon.new(18.0, Color("9be37f"), Color(0, 0, 0, 0.85))
-		icon.modulate.a = 1.0 if Voice.is_speaking(peer) else 0.0
-		row.add_child(icon)
-		row.add_child(_shadowed(UIK.label(Net.pname(peer) + (" · хост" if peer == 1 else ""), 17, Color.WHITE)))
-		_roster.add_child(row)
-	for peer in _bodies:
-		var tag: Label3D = _bodies[peer].get_meta("tag")
-		tag.text = Net.pname(peer)
-
-func _on_speaking(peer: int, speaking: bool) -> void:
-	if _bodies.has(peer):
-		var tag: Label3D = _bodies[peer].get_meta("tag")
-		tag.modulate = Color("9be37f") if speaking else Color.WHITE
-	_refresh_hud()
-
-func _show_notice(message: String) -> void:
-	if not is_instance_valid(_notice):
-		return
-	_notice.text = message
-	_notice_for = 9.0
-	_notice.modulate.a = 1.0
+func _resume_view() -> void:
+	if not _hud.menu_open() and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

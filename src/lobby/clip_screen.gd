@@ -6,20 +6,20 @@ class_name ClipScreen extends Node3D
 ## itself (`positional`); the menu diorama shows pictures only and stays silent.
 
 const Clips := preload("res://src/route/expedition_camera.gd")
-const SCREEN_SIZE := Vector2(2.06, 1.15)
+const SCREEN_SIZE: Vector2 = Vector2(2.06, 1.15)
 
-var positional := false
+var positional: bool = false
 var _screen: StandardMaterial3D
 var _screen_texture: ImageTexture
 var _caption: Label3D
 var _speaker: Node
 var _frames: Array = []
-var _index := -1
-var _cursor := -1
-var _time := 0.0
-var _count := 0
+var _index: int = -1
+var _cursor: int = -1
+var _time: float = 0.0
+var _count: int = 0
 
-func _init(sound_from_screen := false) -> void:
+func _init(sound_from_screen: bool = false) -> void:
 	positional = sound_from_screen
 
 func _ready() -> void:
@@ -27,8 +27,8 @@ func _ready() -> void:
 	for x in [-1.03, 1.09]:
 		MK.part(self, MK.box(Vector3(0.20, 0.68, 0.72)), Color("514230"), Vector3(x, 0.30, -0.02))
 	MK.part(self, MK.box(Vector3(2.35, 1.43, 0.34)), Color("242823"), Vector3(0.0, 1.48, 0.0))
-	var picture := MeshInstance3D.new()
-	var quad := QuadMesh.new()
+	var picture: MeshInstance3D = MeshInstance3D.new()
+	var quad: QuadMesh = QuadMesh.new()
 	quad.size = SCREEN_SIZE
 	picture.mesh = quad
 	picture.position = Vector3(0.0, 1.50, 0.18)
@@ -47,13 +47,13 @@ func _ready() -> void:
 	_caption.modulate = Color("e9e2c8")
 	add_child(_caption)
 	if positional:
-		var speaker := AudioStreamPlayer3D.new()
+		var speaker: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
 		speaker.position = Vector3(0.0, 1.5, 0.2)
 		speaker.unit_size = 4.0
 		speaker.max_distance = 30.0
 		_speaker = speaker
 	else:
-		var speaker := AudioStreamPlayer.new()
+		var speaker: AudioStreamPlayer = AudioStreamPlayer.new()
 		speaker.volume_db = -3.0
 		_speaker = speaker
 	_speaker.bus = "SFX"
@@ -116,7 +116,7 @@ func _process(delta: float) -> void:
 	if frame == _cursor:
 		return
 	_cursor = frame
-	var image := Image.new()
+	var image: Image = Image.new()
 	if image.load_jpg_from_buffer(_frames[frame]) == OK:
 		if _screen_texture == null or Vector2i(_screen_texture.get_size()) != image.get_size():
 			_screen_texture = ImageTexture.create_from_image(image)

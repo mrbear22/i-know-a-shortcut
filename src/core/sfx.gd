@@ -2,13 +2,13 @@ extends Node
 ## Plays sounds by ID. Recorded variants come from `sound` definitions in content packs;
 ## the synthesised bank only covers cues without a recording (UI blips, flare, ambience).
 
-const RATE := 22050
-var bank := {}
+const RATE: int = 22050
+var bank: Dictionary = {}
 var _ambient: AudioStreamPlayer
 var _music: AudioStreamPlayer
 
 func _ready() -> void:
-	var rng := RandomNumberGenerator.new()
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 7
 	bank["ook"] = _make(0.42, func(t, d): return _tone(t, 0.0, 0.16, 520, 780) + _tone(t, 0.2, 0.18, 560, 860))
 	bank["screech"] = _make(0.55, func(t, d): return (sin(TAU * (1400 + 900 * t / d) * t) * 0.6 + rng.randf_range(-0.4, 0.4)) * _env(t, d, 0.02, 0.2))
@@ -34,6 +34,7 @@ func _ready() -> void:
 	bank["gps_low"] = _make(0.6, func(t, d): return (sin(TAU * 659 * t) * float(t < 0.22) + sin(TAU * 440 * t) * float(t >= 0.22)) * _env(t, d, 0.004, 0.2) * 0.34)
 	bank["ambient"] = _make_ambient(rng)
 	bank["theme"] = _make_theme()
+	bank["toilet_flush"] = _make_toilet_flush()
 	get_tree().node_added.connect(_add_ui_sounds)
 
 ## Every button, checkbox, tab and dropdown item sounds the same on hover and click, wherever
@@ -69,16 +70,28 @@ func _tone(t: float, start: float, dur: float, f0: float, f1: float) -> float:
 	var lt := t - start
 	if lt < 0.0 or lt > dur:
 		return 0.0
-	var f := lerpf(f0, f1, lt / dur)
+	var f: float = lerpf(f0, f1, lt / dur)
 	return (sin(TAU * f * lt) + 0.3 * sin(TAU * 2.0 * f * lt)) * sin(PI * lt / dur) * 0.6
 
 func _hiss(t: float, d: float, rng: RandomNumberGenerator) -> float:
 	return rng.randf_range(-1, 1) * _env(t, d, 0.08, 0.5) * (0.5 + 0.2 * sin(TAU * 7 * t))
 
-var _lp := 0.0
+var _lp: float = 0.0
 func _splash(t: float, d: float, rng: RandomNumberGenerator) -> float:
 	_lp = lerpf(_lp, rng.randf_range(-1, 1), 0.35)
 	return _lp * exp(-t * 5.0) * 1.4
+
+func _make_toilet_flush() -> AudioStreamWAV:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 312
+	var flow: Array[float] = [0.0, 0.0]
+	return _make(3.35, func(t: float, duration: float) -> float:
+		flow[0] = lerpf(flow[0], rng.randf_range(-1.0, 1.0), 0.24)
+		flow[1] = lerpf(flow[1], flow[0], 0.038)
+		var rush: float = (flow[0] - flow[1]) * _env(t, duration, 0.32, 1.37)
+		var pulse: float = 0.73 + 0.27 * sin(TAU * (5.0 * t - 0.53 * t * t))
+		var gulp: float = _tone(t, 1.38, 0.34, 187.0, 109.0) + _tone(t, 1.81, 0.40, 142.0, 64.0)
+		return _click(t, 0.03, rng) * 0.30 + rush * pulse * 1.52 + gulp * 0.18)
 
 ## A metal click with a short ring, starting at `start` seconds.
 func _click(t: float, start: float, rng: RandomNumberGenerator) -> float:
@@ -88,25 +101,25 @@ func _click(t: float, start: float, rng: RandomNumberGenerator) -> float:
 	return rng.randf_range(-1, 1) * exp(-lt * 400.0) * 0.9 + sin(TAU * 2350.0 * lt) * exp(-lt * 70.0) * 0.35 + sin(TAU * 3900.0 * lt) * exp(-lt * 110.0) * 0.2
 
 func _make(dur: float, fn: Callable) -> AudioStreamWAV:
-	var n := int(dur * RATE)
-	var data := PackedByteArray()
+	var n: int = int(dur * RATE)
+	var data: PackedByteArray = PackedByteArray()
 	data.resize(n * 2)
 	for i in n:
 		var t := float(i) / RATE
-		var v := clampf(float(fn.call(t, dur)), -1.0, 1.0)
+		var v: float = clampf(float(fn.call(t, dur)), -1.0, 1.0)
 		data.encode_s16(i * 2, int(v * 30000))
-	var s := AudioStreamWAV.new()
+	var s: AudioStreamWAV = AudioStreamWAV.new()
 	s.format = AudioStreamWAV.FORMAT_16_BITS
 	s.mix_rate = RATE
 	s.data = data
 	return s
 
 func _make_ambient(rng: RandomNumberGenerator) -> AudioStreamWAV:
-	var dur := 8.0
-	var n := int(dur * RATE)
-	var buf := PackedFloat32Array()
+	var dur: float = 8.0
+	var n: int = int(dur * RATE)
+	var buf: PackedFloat32Array = PackedFloat32Array()
 	buf.resize(n)
-	var lp := 0.0
+	var lp: float = 0.0
 	for i in n:
 		lp = lerpf(lp, rng.randf_range(-1, 1), 0.04)
 		var t := float(i) / RATE
@@ -124,11 +137,11 @@ func _make_ambient(rng: RandomNumberGenerator) -> AudioStreamWAV:
 					break
 				var lt := float(j) / RATE
 				buf[idx] += sin(TAU * (f + 600 * sin(TAU * 12 * lt)) * lt) * sin(PI * lt / cd) * 0.12
-	var data := PackedByteArray()
+	var data: PackedByteArray = PackedByteArray()
 	data.resize(n * 2)
 	for i in n:
 		data.encode_s16(i * 2, int(clampf(buf[i], -1, 1) * 30000))
-	var s := AudioStreamWAV.new()
+	var s: AudioStreamWAV = AudioStreamWAV.new()
 	s.format = AudioStreamWAV.FORMAT_16_BITS
 	s.mix_rate = RATE
 	s.data = data
@@ -139,21 +152,21 @@ func _make_ambient(rng: RandomNumberGenerator) -> AudioStreamWAV:
 func _make_theme() -> AudioStreamWAV:
 	# Slow, "serious documentary" pad: Am - F - C - G
 	var chords := [[220.0, 261.6, 329.6], [174.6, 220.0, 261.6], [130.8, 196.0, 261.6], [196.0, 246.9, 293.7]]
-	var seg := 3.0
-	var n := int(seg * chords.size() * RATE)
-	var data := PackedByteArray()
+	var seg: float = 3.0
+	var n: int = int(seg * chords.size() * RATE)
+	var data: PackedByteArray = PackedByteArray()
 	data.resize(n * 2)
 	for i in n:
 		var t := float(i) / RATE
 		var ci := int(t / seg) % chords.size()
 		var lt := fmod(t, seg)
 		var env := minf(1.0, lt / 0.8) * minf(1.0, (seg - lt) / 0.6 + 0.3)
-		var v := 0.0
+		var v: float = 0.0
 		for f in chords[ci]:
 			v += sin(TAU * f * t) * 0.18 + sin(TAU * f * 2.0 * t) * 0.04
 		v += sin(TAU * chords[ci][0] * 0.5 * t) * 0.12
 		data.encode_s16(i * 2, int(clampf(v * env * 0.7, -1, 1) * 30000))
-	var s := AudioStreamWAV.new()
+	var s: AudioStreamWAV = AudioStreamWAV.new()
 	s.format = AudioStreamWAV.FORMAT_16_BITS
 	s.mix_rate = RATE
 	s.data = data
@@ -172,7 +185,7 @@ func stream(name: String) -> AudioStream:
 	var recorded: AudioStream = route_sample(name)
 	return recorded if recorded else bank.get(name)
 
-func play_at(sname: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, parent: Node = null, reach := 80.0) -> void:
+func play_at(sname: String, pos: Vector3, vol_db: float = 0.0, pitch: float = 1.0, parent: Node = null, reach: float = 80.0) -> void:
 	var sample: AudioStream = stream(sname)
 	if not sample:
 		return
@@ -180,7 +193,7 @@ func play_at(sname: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, parent: N
 		parent = get_node_or_null("/root/Main/World")
 	if parent == null or not parent.is_inside_tree():
 		return
-	var p := AudioStreamPlayer3D.new()
+	var p: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
 	p.stream = sample
 	p.volume_db = vol_db
 	p.pitch_scale = pitch * randf_range(0.93, 1.07)
@@ -192,11 +205,11 @@ func play_at(sname: String, pos: Vector3, vol_db := 0.0, pitch := 1.0, parent: N
 	p.play()
 	p.finished.connect(p.queue_free)
 
-func ui(sname: String, vol_db := -4.0, pitch := 1.0) -> void:
+func ui(sname: String, vol_db: float = -4.0, pitch: float = 1.0) -> void:
 	var sample: AudioStream = stream(sname)
 	if not sample:
 		return
-	var p := AudioStreamPlayer.new()
+	var p: AudioStreamPlayer = AudioStreamPlayer.new()
 	p.stream = sample
 	p.volume_db = vol_db
 	p.pitch_scale = pitch
@@ -232,8 +245,8 @@ func theme(on: bool) -> void:
 ## Background music track for menu/lobby. Loaded straight from the file so it works
 ## without an editor import step. Pass "" to stop.
 var _bgm: AudioStreamPlayer
-var _bgm_name := ""
-const MUSIC := {
+var _bgm_name: String = ""
+const MUSIC: Dictionary = {
 	"lobby": ["res://assets/music/lobby_theme.mp3", -13.0],
 	"journey": ["res://assets/music/Stuart Bogie - Strut Funk.mp3", -26.0],
 }
@@ -248,8 +261,8 @@ func music(track: String) -> void:
 ## A level's tracks (MP3 paths) play one after another, round and round, from the one
 ## `first` picks. With none, the journey theme loops.
 var _playlist: Array = []
-var _playlist_at := 0
-const PLAYLIST_VOLUME := -26.0
+var _playlist_at: int = 0
+const PLAYLIST_VOLUME: float = -26.0
 
 func playlist(tracks: Array, first: int) -> void:
 	if tracks.is_empty():
@@ -297,10 +310,10 @@ func _start_music(key: String, path: String, volume: float, loop: bool) -> void:
 ## Narrator: plays the recorded voice for a line if there is one; text-only lines stay
 ## silent. Subtitles are always shown by the caller.
 var _narr: AudioStreamPlayer
-var _voice_cache := {}
+var _voice_cache: Dictionary = {}
 
 func _voice_stream(text: String) -> AudioStream:
-	var f := NarrationDB.voice_file(text)
+	var f: String = NarrationDB.voice_file(text)
 	if f == "":
 		return null
 	if not _voice_cache.has(f):
@@ -309,7 +322,7 @@ func _voice_stream(text: String) -> AudioStream:
 
 func narrate(text: String) -> void:
 	hush()
-	var st := _voice_stream(text)
+	var st: AudioStream = _voice_stream(text)
 	if st == null:
 		return
 	_narr = AudioStreamPlayer.new()
@@ -324,7 +337,7 @@ func narrate(text: String) -> void:
 func narr_len(text: String) -> float:
 	if text == "":
 		return 0.0
-	var st := _voice_stream(text)
+	var st: AudioStream = _voice_stream(text)
 	if st:
 		return st.get_length()
 	return text.length() * 0.06 + 0.6

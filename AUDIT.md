@@ -31,7 +31,8 @@ If previous reports exist, read the latest report and compare it with the curren
 - re-check every previously Critical/High finding and every previously agreed architectural invariant;
 - scan all major architecture boundaries for newly introduced violations, not only changed files;
 - run relevant existing validators and foundational tests when they can run without repository writes;
-- compare current scores/statuses and identify regressions, improvements and unresolved findings.
+- compare current scores/statuses and identify regressions, improvements and unresolved findings;
+- compare probe G measurements with the previous report and state growth per script.
 A periodic audit must not assume that an old finding remains valid or is fixed. Re-check the evidence in the current repository.
 ### DEEP
 
@@ -92,6 +93,12 @@ E. Add a biome/map module
 F. Install and remove a mod/content pack
 - Trace manifest discovery, dependency resolution, validation, registration, asset resolution, conflicts/overrides and removal.
 - Determine whether built-in content follows the same path as third-party content.
+G. Concentration of responsibility
+- Measure every runtime script (lines, functions, member variables and constants, branch statements) and list the ten largest with these numbers, including untracked files.
+- For each script over 1,000 lines or 60 functions, name every subsystem it owns state or behavior for (for example input, items, combat, vehicles, rescue, networking, camera, HUD). Group by the state it writes, not by function names alone.
+- Determine whether one change in a typical feature (an item, a weapon, an interaction) must edit this script, and cite the lines.
+- Identify branches that dispatch on content IDs, item kinds or behavior strings instead of definitions or capabilities.
+- Track the same scripts across renames and splits. A moved file is the same finding.
 For every probe, list the exact files/assets involved, required code changes, failure risks and test evidence. If a scenario cannot be executed safely, mark it UNVERIFIED and explain what blocks verification.
 5. Search for content-specific hardcoding
 Search systematically for:
@@ -153,7 +160,7 @@ Use the following section names as Markdown level-two headings. Keep the executi
 2. Executive summary — current state, most important risks and whether architecture is trending better or worse.
 3. Project map — actual systems, boundaries and content pipeline discovered.
 4. Compliance matrix — each applicable principle with status, maturity (0–5), confidence, trend, and evidence.
-5. Required architectural probes — results for A–F above.
+5. Required architectural probes — results for A–G above.
 6. Findings — each with severity, evidence, impact, reproduction/verification method and recommended direction.
 7. Regression comparison — resolved, persistent, regressed and newly discovered findings. Do not mark resolved without current evidence.
 8. Prioritized remediation plan — ordered by risk and leverage; distinguish necessary architectural work from optional improvements.
@@ -165,13 +172,14 @@ Severity definitions:
 - MEDIUM: creates recurring friction, inconsistent patterns or avoidable technical debt with bounded impact.
 - LOW: localized maintainability or documentation issue with limited immediate impact.
 Each finding must name the affected principle from the project standard. Recommendations must be specific to the evidence and must not prescribe a rewrite without explaining why.
+A script that owns state for three or more unrelated subsystems is at least HIGH. It must appear in the executive summary as a structural risk with its measurements, and the remediation plan must propose module boundaries, state owners and a split order. Do not reduce it to a side effect of another finding.
 
 ## Completion criteria
 
 The audit is complete only when:
 - the report exists at the required path;
 - all applicable principles have an explicit status;
-- required probes A–F are addressed;
+- required probes A–G are addressed;
 - findings are evidence-backed and separated from unknowns;
 - previous findings are compared when a previous report exists;
 - no source, asset or configuration changes were made.

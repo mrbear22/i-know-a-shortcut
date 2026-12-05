@@ -6,7 +6,7 @@ const SLOT_NAMES := {"body": "Персонаж", "hat": "Капелюх", "banda
 
 const DEFAULT_LOOK := {"body": "man1", "hat": "pith", "bandana": "red", "shirt": "khaki", "pants": "green_shorts", "glasses": "none", "skin": "s0"}
 
-const CONCEPT_LOOKS := [
+const CONCEPT_LOOKS: Array = [
 	{"body":"man1", "hat":"pith", "bandana":"red", "shirt":"khaki", "pants":"green_shorts", "glasses":"none"},
 	{"body":"man5", "hat":"ranger", "bandana":"green", "shirt":"field_safari", "pants":"dark", "glasses":"none"},
 	{"body":"man3", "hat":"pith_goggles", "bandana":"blue", "shirt":"vest", "pants":"green_shorts", "glasses":"none"},

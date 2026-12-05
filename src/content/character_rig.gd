@@ -1,6 +1,7 @@
 class_name CharacterRig extends RefCounted
 ## Logical bones shared by locomotion, grip IK and ragdoll.
 const MAX_MOTION_BYTES: int = 4 * 1024 * 1024
+const DEFAULT_BODY_MASS: float = 70.0
 const REQUIRED: Array[String] = [
 	"hips", "spine", "chest", "head",
 	"upper_arm.L", "forearm.L", "hand.L", "thigh.L", "shin.L", "foot.L",
@@ -9,7 +10,7 @@ const REQUIRED: Array[String] = [
 const ROLES: Array[String] = ["walk", "idle", "hit", "slap", "throw"]
 
 static func valid_body(scene: PackedScene, body: Dictionary, rig: Dictionary) -> bool:
-	if not scene or not _number(body.get("scale"), 0.1, 10.0) or not _number(body.get("yaw"), -360.0, 360.0) or not _number(body.get("capsule_height"), 0.62, 5.0) or not _number(body.get("mass", 70.0), 20.0, 250.0) or not body.get("clavicle") is bool:
+	if not scene or not _number(body.get("scale"), 0.1, 10.0) or not _number(body.get("yaw"), -360.0, 360.0) or not _number(body.get("capsule_height"), 0.62, 5.0) or not _number(body.get("mass", DEFAULT_BODY_MASS), 20.0, 250.0) or not body.get("clavicle") is bool:
 		return false
 	var instance: Node = scene.instantiate()
 	var skeletons: Array[Node] = instance.find_children("*", "Skeleton3D", true, false)
@@ -32,6 +33,9 @@ static func valid_body(scene: PackedScene, body: Dictionary, rig: Dictionary) ->
 		valid = valid and skinned
 	instance.free()
 	return valid
+
+static func body_mass(definition: Dictionary) -> float:
+	return float(definition.get("mass", DEFAULT_BODY_MASS))
 
 static func valid_motion(source: Variant, config: Dictionary) -> bool:
 	var clips: Variant = config.get("clips")

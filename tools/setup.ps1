@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $root = Split-Path $PSScriptRoot -Parent
 $ver = '4.7.2-stable'
+$archiveSha256 = '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
 $dir = Join-Path $PSScriptRoot 'godot'
 $exe = Join-Path $dir "Godot_v${ver}_win64_console.exe"
 if (-not (Test-Path $exe)) {
@@ -11,6 +12,9 @@ if (-not (Test-Path $exe)) {
     Write-Host "Downloading Godot $ver (86 MB)..."
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest $url -OutFile $zip -UseBasicParsing
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $archiveSha256) {
+        throw "The downloaded Godot archive does not match the SHA-256 for $ver"
+    }
     Expand-Archive $zip $dir -Force
     Remove-Item $zip
 }

@@ -1,18 +1,18 @@
 class_name RouteLandmarks extends RefCounted
 ## Per-site dressing. The route plan owns terrain and the resources system owns repairs.
 
-const TIMBER := Color("65513e")
-const WEATHERED := Color("9d8661")
-const STONE := Color("68766b")
-const MOSS := Color("5c753f")
+const TIMBER: Color = Color("65513e")
+const WEATHERED: Color = Color("9d8661")
+const STONE: Color = Color("68766b")
+const MOSS: Color = Color("5c753f")
 
 var _plan: RoutePlan
 var _root: Node3D
 var _site: Dictionary
 var _at: float
 var _ground_sample: Callable
-var _rng := RandomNumberGenerator.new()
-var models := {}
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var models: Dictionary = {}
 const EXPOSED_ROCKS := ["Rock_1","Rock_2","Rock_4","Rock_5","Rock_6","Rock_7"]
 const MOSS_ROCKS := ["Rock_Moss_1","Rock_Moss_3","Rock_Moss_5","Rock_Moss_6","Rock_Moss_7"]
 
@@ -78,12 +78,12 @@ func _waterfall() -> void:
 	_falls_ribbon(lip, 0.0, 2.48, 0.0, 1.2)
 	_falls_ribbon(lip, 1.93, 0.72, -0.48, 0.88)
 	_falls_ribbon(lip, -1.72, 0.59, 0.34, 0.93)
-	var upper := PlaneMesh.new()
+	var upper: PlaneMesh = PlaneMesh.new()
 	upper.size = Vector2(9.7, 4.28)
-	var supply := MeshInstance3D.new()
+	var supply: MeshInstance3D = MeshInstance3D.new()
 	supply.mesh = upper
 	supply.position = lip + Vector3(4.82, 0.012, 0.0)
-	var inlet := ShaderMaterial.new()
+	var inlet: ShaderMaterial = ShaderMaterial.new()
 	inlet.shader = preload("res://src/route/route_water.gdshader")
 	inlet.set_shader_parameter("water_color", Color("449389"))
 	inlet.set_shader_parameter("current", 1.5)
@@ -101,19 +101,19 @@ func _waterfall() -> void:
 	for band in 3:
 		for edge in 8:
 			var z := (float(edge) - 3.5) * 1.49 + _rng.randf_range(-0.33,0.32)
-			var wing := smoothstep(0.48, 2.7, absf(z))
+			var wing: float = smoothstep(0.48, 2.7, absf(z))
 			var x := lip.x + 0.31 + 0.22 * band - wing * (0.84 + (2 - band) * 0.51) + _rng.randf_range(-0.19,0.26)
 			var y := basin_level + band * 1.44 - _rng.randf_range(0.08,0.45)
-			var size := Vector3(_rng.randf_range(1.48,2.24), _rng.randf_range(1.56,2.32), _rng.randf_range(1.56,2.19))
-			var rotation := Vector3(_rng.randf_range(-15,16), _rng.randf_range(-38,34), _rng.randf_range(-16,17))
+			var size: Vector3 = Vector3(_rng.randf_range(1.48,2.24), _rng.randf_range(1.56,2.32), _rng.randf_range(1.56,2.19))
+			var rotation: Vector3 = Vector3(_rng.randf_range(-15,16), _rng.randf_range(-38,34), _rng.randf_range(-16,17))
 			_lay_rock(Vector3(x,y-size.y*0.12,lip.z+z),size,rotation,(edge+band)%4 == 0)
 	_spray(lip + Vector3(-1.53, -RoutePlan.FALLS_HEIGHT + 0.35, 0.0))
 
 func _falls_ribbon(lip: Vector3, z_offset: float, width: float, setback: float, rush: float) -> void:
 	var tool := SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const ROWS := 18
-	const COLUMNS := 14
+	const ROWS: int = 18
+	const COLUMNS: int = 14
 	for row in ROWS + 1:
 		var t := float(row) / ROWS
 		for column in COLUMNS + 1:
@@ -130,9 +130,9 @@ func _falls_ribbon(lip: Vector3, z_offset: float, width: float, setback: float, 
 			for vertex in [i, i + COLUMNS + 2, i + 1, i, i + COLUMNS + 1, i + COLUMNS + 2]:
 				tool.add_index(vertex)
 	tool.generate_normals()
-	var surface := MeshInstance3D.new()
+	var surface: MeshInstance3D = MeshInstance3D.new()
 	surface.mesh = tool.commit()
-	var material := ShaderMaterial.new()
+	var material: ShaderMaterial = ShaderMaterial.new()
 	material.shader = preload("res://src/route/route_falls.gdshader")
 	material.set_shader_parameter("rush", rush)
 	surface.material_override = material
@@ -171,13 +171,13 @@ func _spray(at: Vector3) -> void:
 	texture.fill = GradientTexture2D.FILL_RADIAL
 	texture.fill_from = Vector2(0.5,0.5)
 	texture.fill_to = Vector2(1,0.5)
-	var mote := StandardMaterial3D.new()
+	var mote: StandardMaterial3D = StandardMaterial3D.new()
 	mote.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mote.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mote.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mote.vertex_color_use_as_albedo = true
 	mote.albedo_texture = texture
-	var quad := QuadMesh.new()
+	var quad: QuadMesh = QuadMesh.new()
 	quad.size = Vector2(2.1,1.45)
 	quad.material = mote
 	particles.draw_pass_1 = quad
@@ -190,7 +190,7 @@ func _ravine() -> void:
 			var x: float = side * _rng.randf_range(4.5, 17.0)
 			var s := _at + _rng.randf_range(-4.2, 4.2)
 			_rock(_plan.point(s, x), Vector3(0.75, _rng.randf_range(0.55, 1.65), 0.7), i % 4 == 0)
-	var center := Vector3(_plan.center_x(_at), _plan.grade(_at), -_at)
+	var center: Vector3 = Vector3(_plan.center_x(_at), _plan.grade(_at), -_at)
 	var right := Vector3.RIGHT.rotated(Vector3.UP, _plan.heading(_at))
 	var forward := Vector3.FORWARD.rotated(Vector3.UP, _plan.heading(_at))
 	for end in [-1.0, 1.0]:
@@ -218,7 +218,7 @@ func _rock_pass() -> void:
 			var x: float = side * _rng.randf_range(6.0, 16.8)
 			var base := _plan.point(s, x)
 			var height := _rng.randf_range(1.5, 4.5) if stepped else _rng.randf_range(2.5, 7.2)
-			var size := Vector3(_rng.randf_range(1.1, 2.6), height, _rng.randf_range(1.6, 3.4))
+			var size: Vector3 = Vector3(_rng.randf_range(1.1, 2.6), height, _rng.randf_range(1.6, 3.4))
 			_rock(base, size, i % 4 == 0)
 			if i % 3 == 0:
 				_rock(_plan.point(s + 0.7, x + side * 2.3), size * Vector3(0.65, 0.48, 0.78), true)
@@ -231,7 +231,7 @@ func _ruins() -> void:
 				var block := p + Vector3(row * 0.14 + slot * 0.66 - 1.6, (row + 0.5) * 0.31, (slot % 2) * 0.07)
 				MK.part(_root, MK.box(Vector3(0.61, 0.31, 0.56)), STONE.lightened(_rng.randf_range(-0.12, 0.16)), block)
 		for i in 6:
-			var scatter := Vector3(_rng.randf_range(-2.8, 2.8), 0, _rng.randf_range(-1.6, 2.1))
+			var scatter: Vector3 = Vector3(_rng.randf_range(-2.8, 2.8), 0, _rng.randf_range(-1.6, 2.1))
 			_rock(p + scatter, Vector3(0.48, 0.35, 0.55), i % 2 == 0)
 		_beam(p + Vector3(-1.0, 0.3, 1.4), p + Vector3(1.3, 2.27, 0.25), 0.18, TIMBER)
 
@@ -259,17 +259,17 @@ func _water(half_span: float, half_width: float, offset: float, tint: Color, cur
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var level := _plan.grade(_at) + offset
-	var columns := ceili(half_span * 4.0)
-	var rows := ceili(half_width * 4.0)
-	var samples := PackedVector4Array()
+	var columns: int = ceili(half_span * 4.0)
+	var rows: int = ceili(half_width * 4.0)
+	var samples: PackedVector4Array = PackedVector4Array()
 	for column in range(columns + 1):
-		var x := lerpf(-half_span, half_span, float(column) / columns)
-		var bank := _water_bank(x, half_span, half_width, level, irregularity)
+		var x: float = lerpf(-half_span, half_span, float(column) / columns)
+		var bank: Array[Vector3] = _water_bank(x, half_span, half_width, level, irregularity)
 		for row in range(rows + 1):
 			var at := bank[0].lerp(bank[1], float(row) / rows)
 			samples.append(Vector4(at.x, at.y, at.z, _water_clearance(at)))
 	var stride := rows + 1
-	var has_water := false
+	var has_water: bool = false
 	for column in columns:
 		for row in rows:
 			var a := column * stride + row
@@ -279,13 +279,13 @@ func _water(half_span: float, half_width: float, offset: float, tint: Color, cur
 	if not has_water:
 		return
 	surface.generate_normals()
-	var material := ShaderMaterial.new()
+	var material: ShaderMaterial = ShaderMaterial.new()
 	material.shader = preload("res://src/route/route_water.gdshader")
 	material.set_shader_parameter("water_color", tint)
 	material.set_shader_parameter("current", current)
 	material.set_shader_parameter("foam_strength", foam)
 	surface.set_material(material)
-	var water := MeshInstance3D.new()
+	var water: MeshInstance3D = MeshInstance3D.new()
 	water.mesh = surface.commit()
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_root.add_child(water)
@@ -318,7 +318,7 @@ func _water_bank(x: float, half_span: float, half_width: float, y: float, irregu
 	return [Vector3(world_x, y, center - width), Vector3(world_x, y, center + width)]
 
 func _rock(base: Vector3, size: Vector3, moss: bool) -> void:
-	var rotation := Vector3(_rng.randf_range(-13, 13), _rng.randf_range(0, 360), _rng.randf_range(-15, 15))
+	var rotation: Vector3 = Vector3(_rng.randf_range(-13, 13), _rng.randf_range(0, 360), _rng.randf_range(-15, 15))
 	_lay_rock(base - Vector3.UP * size.y * 0.17, size, rotation, moss)
 
 func _lay_rock(at: Vector3, size: Vector3, rotation: Vector3, moss: bool) -> void:
@@ -341,7 +341,7 @@ func _wood() -> Color:
 	return WEATHERED.lightened(_rng.randi_range(-4, 3) * 0.045)
 
 func _beam(start: Vector3, end: Vector3, width: float, tint: Color) -> void:
-	var beam := MK.part(_root, MK.box(Vector3.ONE), tint, (start + end) * 0.5)
+	var beam: MeshInstance3D = MK.part(_root, MK.box(Vector3.ONE), tint, (start + end) * 0.5)
 	var up := Vector3.RIGHT if absf((end - start).normalized().dot(Vector3.UP)) > 0.98 else Vector3.UP
 	beam.look_at(end, up)
 	beam.scale = Vector3(width, width, start.distance_to(end))

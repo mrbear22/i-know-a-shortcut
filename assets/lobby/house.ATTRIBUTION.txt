@@ -4,7 +4,7 @@ The house (house.glb) is built by tools/blender/export_house.py. It includes par
 https://sketchfab.com/3d-models/gamer-room-d5e880eed7b145729be22abc2d882fb8
 Licensed under Creative Commons Attribution 4.0 International.
 https://creativecommons.org/licenses/by/4.0/
-Changes: only the wardrobe and the mini fridge are used, moved into the house.
+Changes: only the wardrobe is used, moved into the house.
 
 "Stylized Workplace" by SantyFrow
 https://sketchfab.com/3d-models/stylized-workplace-0860a86d4d644b2184e301bab28b5267
@@ -12,3 +12,17 @@ Licensed under Creative Commons Attribution 4.0 International.
 https://creativecommons.org/licenses/by/4.0/
 Changes: the room's floor and walls are removed; the furniture is scaled to metres and
 placed in a corner of the house.
+
+Ultimate Nature Pack and Survival Pack by Quaternius
+https://www.patreon.com/quaternius
+CC0 1.0 Universal https://creativecommons.org/publicdomain/zero/1.0/
+Selected plants and field gear from assets/free are resized and placed in the lobby.
+
+The photo frames display stills from the crew's own recordings at runtime.
+Reference stills in art/lobby/stills are from the project's Expedition - Plan B footage:
+shortcut and river are from Jungle Chaos (5.7 s, 16.6 s);
+jeep is from Jungle Chaos (24.4 s); rescue is from Quirky Jerk Close-ups (13.8 s);
+crew is from Original Scenes (17.8 s).
+
+The owned vehicle is spawned at runtime from the route vehicle assets.
+The limewash color maps reuse the project's terrain brush masks.

@@ -1,0 +1,78 @@
+name: Verify project
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import project
+        run: ./tools/setup.ps1
+      - name: Check the content catalog
+        run: |
+          $engine = (Get-ChildItem tools/godot/*_console.exe).FullName
+          $env:APPDATA = (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'content-profile')).FullName
+          $env:LOCALAPPDATA = $env:APPDATA
+          & $engine --headless --path . res://tests/content_test.tscn
+          if ($LASTEXITCODE -ne 0) { throw 'Content scenario failed' }
+      - name: Check shared campaign state over ENet
+        run: |
+          $engine = (Get-ChildItem tools/godot/*_console.exe).FullName
+          $profiles = (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'team-session')).FullName
+          $processes = @()
+          try {
+            foreach ($role in @('host', 'client')) {
+              $env:APPDATA = (New-Item -ItemType Directory (Join-Path $profiles $role)).FullName
+              $env:LOCALAPPDATA = $env:APPDATA
+              $arguments = @('--headless', '--path', '.', 'res://tests/team_session_test.tscn')
+              if ($role -eq 'client') { $arguments += @('--', '--client') }
+              $processes += Start-Process -FilePath $engine -ArgumentList $arguments -WindowStyle Hidden -PassThru `
+                -RedirectStandardOutput (Join-Path $profiles "$role.out") `
+                -RedirectStandardError (Join-Path $profiles "$role.err")
+              if ($role -eq 'host') { Start-Sleep -Seconds 2 }
+            }
+            foreach ($process in $processes) {
+              if (-not $process.WaitForExit(25000) -or $process.ExitCode -ne 0) { throw 'Team scenario failed' }
+            }
+          } finally {
+            foreach ($process in $processes) {
+              if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+            }
+            Get-ChildItem -LiteralPath $profiles -File | ForEach-Object { Get-Content -LiteralPath $_.FullName }
+          }
+      - name: Export Windows data pack
+        run: |
+          $engine = (Get-ChildItem tools/godot/*_console.exe).FullName
+          $build = (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'windows-pack')).FullName
+          $pack = Join-Path $build 'Shortcut.pck'
+          $log = & $engine --headless --path . --export-pack 'Windows Desktop' $pack 2>&1
+          $exit = $LASTEXITCODE
+          $diagnostics = $log | Select-String 'ERROR|WARNING'
+          $diagnostics | Write-Output
+          if ($exit -ne 0 -or -not (Test-Path -LiteralPath $pack) -or ($diagnostics | Select-String 'ERROR')) {
+            throw 'Pack export failed'
+          }
+      - name: Start the packaged project
+        run: |
+          $engine = (Get-ChildItem tools/godot/*_console.exe).FullName
+          $build = Join-Path $env:RUNNER_TEMP 'windows-pack'
+          $pack = Join-Path $build 'Shortcut.pck'
+          $libs = (New-Item -ItemType Directory -Force (Join-Path $build 'addons/godotsteam/win64')).FullName
+          Copy-Item -Path 'addons/godotsteam/win64/*.dll' -Destination $libs
+          $env:APPDATA = (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'windows-profile')).FullName
+          $env:LOCALAPPDATA = $env:APPDATA
+          $log = & $engine --headless --path $build --main-pack $pack --quit-after 20 2>&1
+          $exit = $LASTEXITCODE
+          $log | Write-Output
+          if ($exit -ne 0 -or ($log | Select-String 'ERROR')) { throw 'Pack startup failed' }

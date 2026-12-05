@@ -4,14 +4,14 @@ extends Node
 
 signal changed
 
-const PATH := "user://profile.json"
-var player_name := ""
+const PATH: String = "user://profile.json"
+var player_name: String = ""
 var _name_from_args: bool = false
 var look := CosmeticDB.DEFAULT_LOOK.duplicate()
 
 func _ready() -> void:
 	if FileAccess.file_exists(PATH):
-		var d := JsonStore.read(PATH)
+		var d: Dictionary = JsonStore.read(PATH)
 		if d is Dictionary:
 			player_name = str(d.get("name", ""))
 			var saved_look = d.get("look", {})
@@ -32,7 +32,7 @@ func use_platform_name(platform_name: String) -> void:
 		player_name = platform_name.strip_edges()
 
 func save() -> void:
-	var error := JsonStore.write(PATH, info())
+	var error: Error = JsonStore.write(PATH, info())
 	if error != OK:
 		push_warning("Profile save failed: " + error_string(error))
 

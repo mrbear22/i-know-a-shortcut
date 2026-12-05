@@ -9,16 +9,14 @@ enum Mode { NONE, SWING, AIM, LOOK }
 ## optional shaft_x, axial and hit_sound; `use: "firearm"` items carry damage, pellets, spread,
 ## cooldown, range, zoom, sound, reload_sound, kick, rounds (magazine size), reload (seconds)
 ## and optional pistol, scope and flare flags.
-## Only building materials may be turned in the hands with the right mouse button.
-const BUILDING := ["plank", "log", "branch", "stone", "crate", "barrel"]
 ## A melee weapon at rest: raised in front, angled slightly to the right.
-const SWING_REST := Vector2(0.05, -0.30)
-const SWING_PITCH := Vector2(-0.58, 0.85)
-const SWING_YAW := Vector2(-0.96, 0.65)
+const SWING_REST: Vector2 = Vector2(0.05, -0.30)
+const SWING_PITCH: Vector2 = Vector2(-0.58, 0.85)
+const SWING_YAW: Vector2 = Vector2(-0.96, 0.65)
 ## Where a shaft held across the body has its middle, in eye space.
-const GUARD_CHEST := Vector3(-0.04, -0.46, -0.38)
+const GUARD_CHEST: Vector3 = Vector3(-0.04, -0.46, -0.38)
 ## Seconds for raising a gun or binoculars to the eyes.
-const RAISE_TIME := 0.32
+const RAISE_TIME: float = 0.32
 
 static func kind(item: RigidBody3D) -> String:
 	return String(item.get_meta("kind", "")) if item else ""
@@ -45,17 +43,17 @@ static func handled(item: RigidBody3D) -> bool:
 	return mode_for(kind(item)) != Mode.NONE
 
 static func can_rotate(item: RigidBody3D, id: String) -> bool:
-	return id.begins_with("jeep/") or kind(item) in BUILDING
+	return id.begins_with("jeep/") or ExpeditionGrip.placeable(item)
 
 static func clamp_swing(swing: Vector2) -> Vector2:
 	return Vector2(clampf(swing.x, SWING_PITCH.x, SWING_PITCH.y), clampf(swing.y, SWING_YAW.x, SWING_YAW.y))
 
 ## The raised weapon uses the same camera-local pose on the host and in first person.
 static func held_pose(player: Transform3D, item: RigidBody3D, height: float, look: Vector2, swing: Vector2, raise: float) -> Transform3D:
-	var item_kind := kind(item)
+	var item_kind: String = kind(item)
 	match mode_for(item_kind):
 		Mode.SWING:
-			var eye := Transform3D(_look_basis(look), player.origin + Vector3.UP * height)
+			var eye: Transform3D = Transform3D(_look_basis(look), player.origin + Vector3.UP * height)
 			var low: Transform3D = melee_carry_pose(player, item, height)
 			return low.interpolate_with(eye * melee_view_pose(item, swing), smoothstep(0.0, 1.0, raise))
 		Mode.AIM:
@@ -67,11 +65,11 @@ static func held_pose(player: Transform3D, item: RigidBody3D, height: float, loo
 ## Carry a short blade at the side. A two-handed shaft crosses the body so the
 ## hands can stay in front of their own shoulders.
 static func melee_carry_pose(player: Transform3D, item: RigidBody3D, height: float) -> Transform3D:
-	var size := ExpeditionGrip.dimensions(item)
+	var size: Vector3 = ExpeditionGrip.dimensions(item)
 	var spec: Dictionary = melee(kind(item))
 	if spec.is_empty():
 		spec = {"grip": 0.08}
-	var grip := Vector3(float(spec.get("shaft_x", 0.0)), 0.0, size.z * 0.5 - float(spec["grip"]))
+	var grip: Vector3 = Vector3(float(spec.get("shaft_x", 0.0)), 0.0, size.z * 0.5 - float(spec["grip"]))
 	var body := player.basis.orthonormalized()
 	# The forearm runs forward and down to a hand in front of the belly; a hammer grip holds
 	# the blade across it, so the point rises forward instead of following the forearm.
@@ -87,9 +85,9 @@ static func melee_carry_pose(player: Transform3D, item: RigidBody3D, height: flo
 
 ## Raised guns and binoculars turn with the head about the neck, which sits this far
 ## below the eye point, so they stay on the face when aiming up or down.
-const NECK_DROP := 0.29
+const NECK_DROP: float = 0.29
 ## How far a shouldered long gun turns the chest to the right, in radians.
-const LONG_GUN_STANCE := 0.45
+const LONG_GUN_STANCE: float = 0.45
 
 static func neck_pivot(player: Transform3D, height: float) -> Vector3:
 	return player.origin + Vector3.UP * (height - NECK_DROP)
@@ -105,7 +103,7 @@ static func melee_view_pose(item: RigidBody3D, swing: Vector2, kick: float = 0.0
 	# One hand raises its blade upright beside the head, the fist above the elbow so the
 	# forearm stands under it; two hands hold the shaft out before the chest.
 	var rest := Vector3(neutral_x, -0.25, -0.54) if two_handed else Vector3(0.30, -0.16, -0.34)
-	var grip_position := Vector3(rest.x + reach_x, clampf(rest.y + lift * 0.43, rest.y - 0.18, 0.13), rest.z + kick * 0.030 + 0.045 * absf(side))
+	var grip_position: Vector3 = Vector3(rest.x + reach_x, clampf(rest.y + lift * 0.43, rest.y - 0.18, 0.13), rest.z + kick * 0.030 + 0.045 * absf(side))
 	var guard_yaw: float = deg_to_rad(float(spec.get("swing_yaw", 0.0)))
 	var yaw: float = guard_yaw - side * 0.75 if two_handed else -side * 1.16 - 0.10
 	var neutral_pitch: float = _neutral_pitch(spec)
@@ -125,7 +123,7 @@ static func melee_view_pose(item: RigidBody3D, swing: Vector2, kick: float = 0.0
 		blade = _orient_cutting_edge(blade, edge, Vector3(side, -0.14 - absf(lift), 0.0))
 	else:
 		blade *= Basis(Vector3.FORWARD, roll)
-	var grip := Vector3(float(spec.get("shaft_x", 0.0)), 0.0, size.z * 0.5 - float(spec["grip"]))
+	var grip: Vector3 = Vector3(float(spec.get("shaft_x", 0.0)), 0.0, size.z * 0.5 - float(spec["grip"]))
 	return Transform3D(blade, grip_position - blade * grip)
 
 ## Where a melee item points for the body's swing, as if it rested a little above level and
@@ -133,7 +131,7 @@ static func melee_view_pose(item: RigidBody3D, swing: Vector2, kick: float = 0.0
 ## ready stance, not a wind-up.
 static func swing_direction(item: RigidBody3D, pose: Transform3D) -> Vector3:
 	var spec: Dictionary = melee(kind(item))
-	var guard := Basis(Vector3.UP, -deg_to_rad(float(spec.get("swing_yaw", 0.0))))
+	var guard: Basis = Basis(Vector3.UP, -deg_to_rad(float(spec.get("swing_yaw", 0.0))))
 	return pose.basis.orthonormalized() * Basis(Vector3.RIGHT, -_neutral_pitch(spec)) * guard * Basis(Vector3.RIGHT, deg_to_rad(20.0)) * Vector3.FORWARD
 
 ## The raised pitch a melee item rests at before the mouse lifts or lowers it.
@@ -162,9 +160,9 @@ static func _look_basis(look: Vector2) -> Basis:
 ## Guns are placed by their rear end (butt or grip heel, +Z in item space) so nothing
 ## behind the hands can sink into the round toy belly or the big head.
 static func gun_pose(player: Transform3D, item: RigidBody3D, height: float, look: Vector2, raise: float) -> Transform3D:
-	var size := ExpeditionGrip.dimensions(item)
+	var size: Vector3 = ExpeditionGrip.dimensions(item)
 	var pistol: bool = firearm(kind(item)).get("pistol", false)
-	var rear := Vector3(0.0, 0.0, size.z * 0.5)
+	var rear: Vector3 = Vector3(0.0, 0.0, size.z * 0.5)
 	var body := player.basis.orthonormalized()
 	var low_basis: Basis
 	var low_rear: Vector3
@@ -176,28 +174,28 @@ static func gun_pose(player: Transform3D, item: RigidBody3D, height: float, look
 		# Low ready: butt beside the right of the chest, muzzle forward-left and down.
 		low_basis = body * Basis(Vector3.UP, 0.26) * Basis(Vector3.RIGHT, -0.22)
 		low_rear = player * Vector3(0.31, height * 0.60, -0.13)
-	var low := Transform3D(low_basis, low_rear - low_basis * rear)
-	var aim := _look_basis(look)
+	var low: Transform3D = Transform3D(low_basis, low_rear - low_basis * rear)
+	var aim: Basis = _look_basis(look)
 	# Raised: the butt rests on the right cheek below the eyes (the toy face is 0.30-0.40 m
 	# in front of the eye point and the eyes about 0.08 m under it); a pistol is held out
 	# past the face.
 	var aim_rear := neck_pivot(player, height) + aim * ((Vector3(0.02, -0.17, -0.50) if pistol else Vector3(0.10, -0.32, -0.24)) + Vector3.UP * NECK_DROP)
-	var aimed := Transform3D(aim, aim_rear - aim * rear)
+	var aimed: Transform3D = Transform3D(aim, aim_rear - aim * rear)
 	return low.interpolate_with(aimed, smoothstep(0.0, 1.0, raise))
 
 static func binocular_pose(player: Transform3D, item: RigidBody3D, height: float, look: Vector2, raise: float) -> Transform3D:
 	var body := player.basis.orthonormalized()
 	# Low in front of the belly, then up to the eyes, close enough that the fists keep
 	# their elbows bent below them.
-	var low := Transform3D(body * Basis(Vector3.RIGHT, -0.35), player * Vector3(0.0, height * 0.64, -0.56))
-	var aim := _look_basis(look)
-	var raised := Transform3D(aim, neck_pivot(player, height) + aim * Vector3(0.0, NECK_DROP - 0.30, -0.36 - ExpeditionGrip.dimensions(item).z * 0.5))
+	var low: Transform3D = Transform3D(body * Basis(Vector3.RIGHT, -0.35), player * Vector3(0.0, height * 0.64, -0.56))
+	var aim: Basis = _look_basis(look)
+	var raised: Transform3D = Transform3D(aim, neck_pivot(player, height) + aim * Vector3(0.0, NECK_DROP - 0.30, -0.36 - ExpeditionGrip.dimensions(item).z * 0.5))
 	return low.interpolate_with(raised, smoothstep(0.0, 1.0, raise))
 
 ## Let the body follow a raised weapon: read the aim from where the item points, so
 ## every client can do it from the replicated item alone. Melee follows at half strength.
 static func pose_body(model: PlayerModel, player: Transform3D, item: RigidBody3D, height: float) -> void:
-	var mode := mode_for(kind(item))
+	var mode: int = mode_for(kind(item))
 	if mode == Mode.NONE:
 		return
 	var rise := item.global_position.y - player.origin.y
@@ -218,20 +216,20 @@ static func pose_body(model: PlayerModel, player: Transform3D, item: RigidBody3D
 ## index finger and thumb, `back` toward the back of the hand. The fingers then close on the
 ## model's real shape.
 static func contacts(item: RigidBody3D, holder: Basis, rendered_pose: Variant = null) -> Dictionary:
-	var item_kind := kind(item)
+	var item_kind: String = kind(item)
 	var half := ExpeditionGrip.dimensions(item) * 0.5
 	var pose: Transform3D = rendered_pose if rendered_pose is Transform3D else item.global_transform
 	var shape: GripField = GripField.of(item.get_node_or_null("Visual") as Node3D, item_kind)
-	var result := {}
+	var result: Dictionary = {}
 	match mode_for(item_kind):
 		Mode.SWING:
 			# A hammer grip: the head or blade leaves the fist past the thumb, the back of the
 			# hand faces outward and the fingers wrap under. A second hand holds further up
 			# the handle the same way, toward the head.
 			var spec: Dictionary = melee(item_kind)
-			var main := Vector3(float(spec.get("shaft_x", 0.0)), 0.0, half.z - float(spec["grip"]))
-			var right_back := Vector3(1.0, 0.25, 0.0)
-			var left_back := Vector3(-0.5, 0.25, -0.85)
+			var main: Vector3 = Vector3(float(spec.get("shaft_x", 0.0)), 0.0, half.z - float(spec["grip"]))
+			var right_back: Vector3 = Vector3(1.0, 0.25, 0.0)
+			var left_back: Vector3 = Vector3(-0.5, 0.25, -0.85)
 			if int(spec["hands"]) == 2:
 				# Both hands meet the shaft from the holder's sides as the head turns.
 				var to_handle: Basis = pose.basis.inverse() * holder
@@ -243,7 +241,7 @@ static func contacts(item: RigidBody3D, holder: Basis, rendered_pose: Variant = 
 				# Short arms slide the support hand down the shaft until it reaches, at most to a
 				# fist's width from the main hand.
 				var slide: float = minf(spacing, 0.20)
-				var support := HandHold.around(pose, shape, main + Vector3.FORWARD * spacing, Vector3.FORWARD, left_back)
+				var support: HandHold = HandHold.around(pose, shape, main + Vector3.FORWARD * spacing, Vector3.FORWARD, left_back)
 				support.slide_to = main + Vector3.FORWARD * slide
 				result[-1] = support.centre()
 		Mode.AIM:
@@ -251,7 +249,7 @@ static func contacts(item: RigidBody3D, holder: Basis, rendered_pose: Variant = 
 				# The firing hand high on the raked grip, thumb up and forward. The support hand
 				# cups it from below and the left: its palm under the butt and the firing hand's
 				# fingers, which stop it, its thumb forward along the frame below the gun.
-				var grip := Vector3(0.0, -half.y * 0.45, half.z - 0.06)
+				var grip: Vector3 = Vector3(0.0, -half.y * 0.45, half.z - 0.06)
 				for side: int in [1, -1]:
 					var hand := HandHold.around(pose, shape, grip, Vector3(0.0, 0.92, -0.38), Vector3.RIGHT) if side > 0 else HandHold.around(pose, shape, grip + Vector3.DOWN * half.y * 0.4, Vector3(0.0, 0.3, -0.95), Vector3(-0.6, -0.8, 0.0))
 					hand.seat = 0.86
@@ -263,7 +261,7 @@ static func contacts(item: RigidBody3D, holder: Basis, rendered_pose: Variant = 
 				var hold := half.z - minf(0.25, half.z * 0.45)
 				var fore_end := half.z - minf(0.62, half.z * 1.1)
 				result[1] = HandHold.around(pose, shape, Vector3(0.0, -half.y * 0.32, hold), Vector3(0.0, 0.85, -0.53), Vector3.RIGHT)
-				var support := HandHold.around(pose, shape, Vector3(0.0, -half.y * 0.2, fore_end), Vector3.FORWARD, Vector3(-0.35, -0.94, 0.0))
+				var support: HandHold = HandHold.around(pose, shape, Vector3(0.0, -half.y * 0.2, fore_end), Vector3.FORWARD, Vector3(-0.35, -0.94, 0.0))
 				support.slide_to = Vector3(0.0, -half.y * 0.2, maxf(fore_end, hold - 0.10))
 				result[-1] = support
 		Mode.LOOK:
@@ -271,8 +269,8 @@ static func contacts(item: RigidBody3D, holder: Basis, rendered_pose: Variant = 
 			# back of the hand faces out, the fingers close over the top and the thumb runs
 			# under the barrel toward the eyepiece.
 			for side: int in [1, -1]:
-				var barrel := Vector3(side * (half.x - half.y), 0.0, half.z * 0.1)
-				var hold := HandHold.around(pose, shape, barrel, Vector3.BACK, Vector3(side, -0.2, 0.0))
+				var barrel: Vector3 = Vector3(side * (half.x - half.y), 0.0, half.z * 0.1)
+				var hold: HandHold = HandHold.around(pose, shape, barrel, Vector3.BACK, Vector3(side, -0.2, 0.0))
 				hold.closure = 0.85
 				result[side] = hold
 	return result

@@ -5,8 +5,8 @@ class_name HouseTV extends Node3D
 ## The origin is the centre of the picture, which faces +Z.
 
 const Clips := preload("res://src/route/expedition_camera.gd")
-const CHANNEL := "channel:"
-const RUN := "run:"
+const CHANNEL: String = "channel:"
+const RUN: String = "run:"
 
 var screen_size: Vector2 = Vector2(1.76, 0.99)
 var _screen: StandardMaterial3D
@@ -140,9 +140,14 @@ func _load(next: String) -> void:
 	_badge.text = title(next) if next.begins_with(RUN) else ""
 	if next.begins_with(CHANNEL):
 		var path: String = str(Content.definition("channel", next.trim_prefix(CHANNEL)).get("video", ""))
-		var stream: VideoStreamTheora = VideoStreamTheora.new()
-		stream.file = path
-		if path.is_empty() or not FileAccess.file_exists(path):
+		var stream: VideoStream
+		if path.begins_with("res://") and ResourceLoader.exists(path, "VideoStream"):
+			stream = load(path) as VideoStream
+		elif path.begins_with("user://") and FileAccess.file_exists(path):
+			var theora: VideoStreamTheora = VideoStreamTheora.new()
+			theora.file = path
+			stream = theora
+		if not stream:
 			_message = "Канал недоступний"
 			return
 		_video.stream = stream

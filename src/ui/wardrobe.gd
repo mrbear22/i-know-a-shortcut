@@ -4,17 +4,17 @@ extends Control
 var preview: PlayerModel
 var vp: SubViewport
 var opts: VBoxContainer
-var spin := 0.0
+var spin: float = 0.0
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var m := UIK.modal("Гардероб", Vector2(1100, 700), "Деякі речі відкриваються з ростом популярності каналу.")
+	var m: Array = UIK.modal("Гардероб", Vector2(1100, 700), "Деякі речі відкриваються з ростом популярності каналу.")
 	add_child(m[0])
 	var v: VBoxContainer = m[1]
-	var h := UIK.hbox(16)
+	var h: HBoxContainer = UIK.hbox(16)
 	h.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(h)
-	var svc := SubViewportContainer.new()
+	var svc: SubViewportContainer = SubViewportContainer.new()
 	svc.custom_minimum_size = Vector2(420, 540)
 	svc.stretch = true
 	vp = SubViewport.new()
@@ -23,17 +23,17 @@ func _ready() -> void:
 	vp.transparent_bg = true
 	svc.add_child(vp)
 	h.add_child(svc)
-	var env := WorldEnvironment.new()
+	var env: WorldEnvironment = WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_CLEAR_COLOR
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color = Color("fff2d6")
 	env.environment.ambient_light_energy = 0.6
 	vp.add_child(env)
-	var sun := DirectionalLight3D.new()
+	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-35, 30, 0)
 	vp.add_child(sun)
-	var cam := Camera3D.new()
+	var cam: Camera3D = Camera3D.new()
 	cam.position = Vector3(0, 1.25, 3.4)
 	cam.fov = 40
 	vp.add_child(cam)
@@ -72,7 +72,7 @@ func _fill() -> void:
 				continue
 			var locked := int(Game.state.get("fans", 0)) < int(d.get("fans", 0))
 			var sel: bool = Profile.look.get(slot, "") == id
-			var b := UIK.button(str(d["name"]) + (" · від %d підп." % int(d["fans"]) if locked else ""), func(): _pick(slot, id))
+			var b: Button = UIK.button(str(d["name"]) + (" · від %d підп." % int(d["fans"]) if locked else ""), func(): _pick(slot, id))
 			b.disabled = locked
 			if sel:
 				UIK.primary(b)

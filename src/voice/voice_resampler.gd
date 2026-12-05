@@ -3,9 +3,9 @@ class_name VoiceResampler extends RefCounted
 ## Downsampling averages each output period (box filter), which also removes most of the
 ## content above the voice band before it can alias. Rates below 16 kHz are held.
 
-var _step := 1.0
-var _phase := 0.0
-var _acc := 0.0
+var _step: float = 1.0
+var _phase: float = 0.0
+var _acc: float = 0.0
 
 func _init(in_rate: float, out_rate := float(VoiceCodec.RATE)) -> void:
 	_step = in_rate / out_rate if in_rate > 0.0 else 1.0
