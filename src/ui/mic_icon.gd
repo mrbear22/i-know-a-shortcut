@@ -1,17 +1,28 @@
 class_name MicIcon extends Control
-## Vector microphone for voice indicators. Drawn rather than an emoji: colour emoji ignore
-## font colour, so a label shadow renders a second full-colour copy of the glyph.
+## Microphone for voice indicators, drawn from the SVG in `assets/ui/` (imported at 8x with
+## mipmaps) so it stays smooth at any size and UI scale. The art is white and tinted here.
+## A drop shadow is a second, dark copy of the same shape (never a font shadow: colour emoji
+## ignore font colour and used to render a doubled glyph).
+
+const ICON := preload("res://assets/ui/microphone.svg")
+const ICON_OFF := preload("res://assets/ui/microphone_off.svg")
+## Width over height of the microphone art (its SVG view box is cropped to the drawing).
+const ASPECT := 17.2 / 21.6
 
 var color := Color.WHITE
 var shadow := Color(0, 0, 0, 0)
-var crossed := false
+var crossed := false:
+	set(value):
+		crossed = value
+		queue_redraw()
 
 func _init(height := 20.0, tint := Color.WHITE, drop_shadow := Color(0, 0, 0, 0)) -> void:
-	custom_minimum_size = Vector2(height * 0.8, height)
+	custom_minimum_size = Vector2(height * ASPECT, height)
 	color = tint
 	shadow = drop_shadow
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 func set_state(tint: Color, is_crossed := false) -> void:
 	color = tint
@@ -19,24 +30,13 @@ func set_state(tint: Color, is_crossed := false) -> void:
 	queue_redraw()
 
 func _draw() -> void:
+	var box: Vector2 = size if size.x > 0.0 and size.y > 0.0 else custom_minimum_size
+	var height: float = minf(box.y, box.x / ASPECT)
+	var fit := Vector2(height * ASPECT, height)
+	var area := Rect2((box - fit) * 0.5, fit)
+	var side: float = height
+	var art: Texture2D = ICON_OFF if crossed else ICON
 	if shadow.a > 0.0:
-		_shape(Vector2(2, 2), shadow)
-	_shape(Vector2.ZERO, color)
-
-func _shape(offset: Vector2, tint: Color) -> void:
-	var h := custom_minimum_size.y
-	var cx := custom_minimum_size.x * 0.5 + offset.x
-	var top := offset.y + h * 0.04
-	var hw := h * 0.17
-	var line := maxf(1.5, h * 0.085)
-	# capsule
-	draw_circle(Vector2(cx, top + hw), hw, tint)
-	draw_rect(Rect2(cx - hw, top + hw, hw * 2.0, h * 0.26), tint)
-	draw_circle(Vector2(cx, top + hw + h * 0.26), hw, tint)
-	# cradle, stem and base
-	var cradle := Vector2(cx, top + h * 0.40)
-	draw_arc(cradle, h * 0.28, 0.0, PI, 16, tint, line, true)
-	draw_line(Vector2(cx, cradle.y + h * 0.28), Vector2(cx, offset.y + h * 0.90), tint, line, true)
-	draw_line(Vector2(cx - h * 0.2, offset.y + h * 0.93), Vector2(cx + h * 0.2, offset.y + h * 0.93), tint, line, true)
-	if crossed:
-		draw_line(Vector2(cx - h * 0.36, offset.y + h * 0.08), Vector2(cx + h * 0.36, offset.y + h * 0.92), tint, line * 1.2, true)
+		var drop: float = maxf(1.0, side * 0.07)
+		draw_texture_rect(art, Rect2(area.position + Vector2(drop, drop), area.size), false, shadow)
+	draw_texture_rect(art, area, false, color)

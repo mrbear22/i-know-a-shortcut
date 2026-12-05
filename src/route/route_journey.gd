@@ -11,6 +11,14 @@ const WALKER_MASS: float = 70.0
 const LEVER_LAUNCH_BOOST: float = 2.4
 const LEVER_LAUNCH_MIN_SPEED: float = 3.0
 const LEVER_LAUNCH_MAX_SPEED: float = 14.0
+## A loose prop hurts a walker only when it closes on them faster than this at the contact, in m/s.
+const PROP_HIT_SPEED: float = 4.0
+## Physics layer of loose course props lying in the world (RouteResources, RouteVehicle parts).
+const LOOSE_PROP_LAYER: int = 2
+## World width of the talking badge above a teammate, in metres.
+const VOICE_MARKER_WIDTH: float = 0.32
+## A prop the walker stood on this recently is still their footing, not something hitting them.
+const FOOTING_GRACE: float = 0.4
 ## How far in front of the middle of the head the first-person camera sits, toward the eyes.
 const FIRST_PERSON_FORWARD: float = 0.18
 const TEST_COMPANION: int = -1
@@ -313,25 +321,7 @@ func _build_hud() -> void:
 		leave.tooltip_text = "Закриває гру для всієї команди."
 	menu.add_child(leave)
 	if DisplayServer.get_name() != "headless":
-		var icon_viewport := SubViewport.new()
-		icon_viewport.size = Vector2i(32, 32)
-		icon_viewport.transparent_bg = true
-		icon_viewport.disable_3d = true
-		icon_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-		add_child(icon_viewport)
-		var badge := Panel.new()
-		badge.position = Vector2(1.0, 1.0)
-		badge.size = Vector2(30.0, 30.0)
-		var background := StyleBoxFlat.new()
-		background.bg_color = Color(0.05, 0.08, 0.06, 0.93)
-		background.set_corner_radius_all(15)
-		badge.add_theme_stylebox_override("panel", background)
-		icon_viewport.add_child(badge)
-		var icon := MicIcon.new(23.0, Color("9be37f"), Color(0.0, 0.0, 0.0, 0.90))
-		icon.position = Vector2(6.0, 4.0)
-		icon.size = icon.custom_minimum_size
-		icon_viewport.add_child(icon)
-		_voice_icon_texture = icon_viewport.get_texture()
+		_voice_icon_texture = preload("res://assets/ui/voice_marker.svg")
 
 func _toggle_pointer() -> void:
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -396,6 +386,9 @@ func _spawn_walker(peer: int, look: Dictionary, at: Vector3) -> void:
 	body.collision_layer = WALKER_LAYER
 	body.collision_mask = 31 | WALKER_LAYER
 	body.floor_snap_length = 0.23
+	# Loose props are footing, not moving platforms: a rock knocked about by a landing must not
+	# hand its speed to whoever steps off it. The jeep's bed and its cargo still carry riders.
+	body.platform_floor_layers = 0xFFFFFFFF ^ LOOSE_PROP_LAYER
 	var shape := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.31
@@ -432,7 +425,9 @@ func _spawn_walker(peer: int, look: Dictionary, at: Vector3) -> void:
 			marker.name = "VoiceMarker"
 			marker.texture = _voice_icon_texture
 			marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			marker.pixel_size = 0.010
+			# the badge spans about 0.32 m whatever resolution its SVG is imported at
+			marker.pixel_size = VOICE_MARKER_WIDTH / float(_voice_icon_texture.get_width())
+			marker.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			marker.hide()
 			tag.add_child(marker)
@@ -2927,6 +2922,7 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 			direction *= 0.55
 	_step_grounded_walk(peer, body, direction, sprint and dragged == null, crouch, delta)
 	var fall_speed := body.velocity.y
+	var approach: Vector3 = body.velocity
 	body.move_and_slide()
 	if _update_submersion(peer, body, delta):
 		return
@@ -2936,15 +2932,19 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 		return
 	if body.is_on_floor():
 		body.set_meta("safe_ground", body.position + Vector3.UP * 0.04)
-	if fall_speed < -9.0 and body.is_on_floor():
-		_hurt(peer,clampf((-fall_speed-8.0)*3.7,6.0,95.0),Vector3(body.velocity.x,0.2,body.velocity.z),fall_speed < -13.0,"fall")
+	# A landing hurts by the speed into the ground it lands on, so running down a slope and
+	# touching down along it is not a fall, while a drop onto flat ground counts in full.
+	var landing: float = -approach.dot(body.get_floor_normal()) if body.is_on_floor() else 0.0
+	if landing > 9.0:
+		_hurt(peer,clampf((landing-8.0)*3.7,6.0,95.0),Vector3(body.velocity.x,0.2,body.velocity.z),landing > 13.0,"fall")
 		return
 	var weighted_support: bool = false
 	for index in body.get_slide_collision_count():
 		var contact: KinematicCollision3D = body.get_slide_collision(index)
 		var item := contact.get_collider() as RigidBody3D
-		if item and not _thrown_props.has(item) and not item.get_meta("wheel", false) and item.linear_velocity.length_squared() > 16.0:
-			_hurt(peer,clampf(item.mass*item.linear_velocity.length()*0.65,4.0,80.0),item.linear_velocity*0.4,item.mass > 5.0)
+		var strike: float = _prop_strike_speed(peer, body, item, contact) if item and not _thrown_props.has(item) and not item.get_meta("wheel", false) else 0.0
+		if strike > PROP_HIT_SPEED:
+			_hurt(peer,clampf(item.mass*strike*0.65,4.0,80.0),item.linear_velocity*0.4,item.mass > 5.0)
 			return
 		if not weighted_support and item and not item.freeze and item.has_meta("grip_dimensions") and contact.get_normal().y >= cos(body.floor_max_angle):
 			var mass: float = float(body.get_meta("mass", WALKER_MASS))
@@ -3066,6 +3066,21 @@ func _held_tool_impacts(carrier: int, item: RigidBody3D, before: Transform3D, de
 				_send_melee_impact(carrier, item, speed)
 			_sound_event(String(blade.get("hit_sound", "wood_hit")) if not blade.is_empty() else "wood_hit",target_end,-15.0)
 			return
+
+## Host: how fast a loose prop drives into a walker at their contact, in m/s (0 or less when it does not).
+## A prop under the feet, or one the walker stood on a moment ago, is footing: landing on a rock
+## or log knocks it about, and that motion must not count as the rock hitting the person on it.
+func _prop_strike_speed(peer: int, body: CharacterBody3D, item: RigidBody3D, contact: KinematicCollision3D) -> float:
+	var normal: Vector3 = contact.get_normal()
+	if normal.y >= cos(body.floor_max_angle):
+		return 0.0
+	var stood: Array = _standing_on.get(item, {}).get(peer, [])
+	if not stood.is_empty() and _physics_clock - float(stood[1]) <= FOOTING_GRACE:
+		return 0.0
+	var at: Vector3 = contact.get_position()
+	# only the prop's own motion counts: running into a resting rock is not the rock hitting you
+	var surface: Vector3 = item.linear_velocity + item.angular_velocity.cross(at - item.global_position)
+	return surface.dot(normal)
 
 ## Host: a landing on one end of a free prop throws whoever stands across its centre, scaled by the
 ## lander's momentum, the stander's mass and the ratio of their distances from the centre.
