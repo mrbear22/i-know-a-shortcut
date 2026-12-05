@@ -8,6 +8,10 @@ The desert canyon level uses `art/route/desert_shortcut.blend`. Run `blender -b 
 
 The winter pass level uses `art/route/winter_shortcut.blend`. Run `blender -b --python-exit-code 1 -P tools/blender/export_winter_shortcut.py` to rebuild it the same way.
 
+The crew's house (the lobby) uses `art/lobby/house.blend`. Run `blender -b --python-exit-code 1 -P tools/blender/export_house.py` to rebuild it and export `assets/lobby/house.glb`. It takes the wardrobe, fridge and workshop corner from the CC BY models in `art/lobby/sources/` (credited in `assets/lobby/house.ATTRIBUTION.txt`).
+
+The built-in TV channels in `content/packs/core/channels/` are camera flights over the levels recorded with Godot's Movie Maker. Run `python tools/video/render_channels.py` to render them again.
+
 Run `blender -b --python-exit-code 1 -P tools/blender/export_phone.py` to rebuild the phone source in `art/items/` and export its GLB and its right-hand socket for filming upright.
 
 Put recorded sound sources in `assets/sounds/guns/` and `assets/sounds/objects/`. Then run `python tools/audio/cut_sounds.py` (requires ffmpeg) to cut them into normalised clips in `assets/sounds/gameplay/`. Register each clip as a `sound` entry in the pack manifest and reimport in Godot.

@@ -5,7 +5,7 @@ const API: int = 1
 const CORE: String = "core"
 const BUILTIN_ROOT: String = "res://content/packs"
 const MOD_ROOT: String = "user://mods"
-const KINDS: Array[String] = ["sound", "item", "contract", "prop", "rig", "body", "level", "moment", "hat", "bandana", "shirt", "pants", "glasses", "skin"]
+const KINDS: Array[String] = ["sound", "item", "contract", "prop", "rig", "body", "level", "channel", "moment", "hat", "bandana", "shirt", "pants", "glasses", "skin"]
 const MELEE_FIELDS: Array[String] = ["damage", "hands", "grip", "support_grip", "shaft_x", "axial", "swing_pitch", "swing_yaw", "cutting_edge", "hit_sound"]
 const FIREARM_FIELDS: Array[String] = ["damage", "pellets", "spread", "cooldown", "range", "zoom", "pistol", "scope", "flare", "sound", "reload_sound", "kick", "rounds", "reload"]
 const MODEL_FIELDS: Array[String] = ["model_layout", "model_scale", "model_length", "model_size", "model_rotation", "hold_position", "hold_rotation"]
@@ -308,6 +308,15 @@ func _validate(kind: String, data: Dictionary, pack_id: String, folder: String, 
 				return "Missing level music %s" % str(track)
 			tracks.append(path)
 		data["music"] = tracks
+		return ""
+	if kind == "channel":
+		if not data.get("name") is String or not _valid_value("", data["name"]):
+			return "Expected a channel name"
+		var video: String = _asset_path(folder, data.get("video"), ["ogv"])
+		if video.is_empty() or not FileAccess.file_exists(video):
+			return "Missing channel video (an Ogg Theora .ogv file beside the manifest)"
+		data["video"] = video
+		data["sha256"] = _file_digest(video)
 		return ""
 	if kind == "rig":
 		if data.has("partner_motion"):
