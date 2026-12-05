@@ -15,6 +15,13 @@ const LEVER_LAUNCH_MAX_SPEED: float = 14.0
 const PROP_HIT_SPEED: float = 4.0
 ## Physics layer of loose course props lying in the world (RouteResources, RouteVehicle parts).
 const LOOSE_PROP_LAYER: int = 2
+## A fall hurts only from this many of the explorer's own heights; shorter drops are harmless.
+const FALL_INJURY_HEIGHTS: float = 3.0
+## Health lost by a fall of exactly FALL_INJURY_HEIGHTS, and for each height fallen beyond it.
+const FALL_DAMAGE_AT_THRESHOLD: float = 20.0
+const FALL_DAMAGE_PER_HEIGHT: float = 16.0
+## A walker moved further than this in one physics step was placed, not falling: restart the measure.
+const FALL_TELEPORT_DISTANCE: float = 2.0
 ## World width of the talking badge above a teammate, in metres.
 const VOICE_MARKER_WIDTH: float = 0.32
 ## A prop the walker stood on this recently is still their footing, not something hitting them.
@@ -394,6 +401,7 @@ func _spawn_walker(peer: int, look: Dictionary, at: Vector3) -> void:
 	capsule.radius = 0.31
 	capsule.height = float(CosmeticDB.get_def("body", look.get("body", "")).get("capsule_height", 1.65))
 	body.set_meta("eye_height", capsule.height - 0.20)
+	body.set_meta("height", capsule.height)
 	body.set_meta("mass", float(CosmeticDB.get_def("body", look.get("body", "")).get("mass", WALKER_MASS)))
 	shape.shape = capsule
 	shape.position.y = capsule.height * 0.5
@@ -2922,8 +2930,8 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 			direction *= 0.55
 	_step_grounded_walk(peer, body, direction, sprint and dragged == null, crouch, delta)
 	var fall_speed := body.velocity.y
-	var approach: Vector3 = body.velocity
 	body.move_and_slide()
+	var drop: float = _landing_drop(body)
 	if _update_submersion(peer, body, delta):
 		return
 	if body.position.y < _recovery_y:
@@ -2932,11 +2940,12 @@ func _walk(peer: int, motion: Vector2, yaw: float, delta: float, sprint := false
 		return
 	if body.is_on_floor():
 		body.set_meta("safe_ground", body.position + Vector3.UP * 0.04)
-	# A landing hurts by the speed into the ground it lands on, so running down a slope and
-	# touching down along it is not a fall, while a drop onto flat ground counts in full.
-	var landing: float = -approach.dot(body.get_floor_normal()) if body.is_on_floor() else 0.0
-	if landing > 9.0:
-		_hurt(peer,clampf((landing-8.0)*3.7,6.0,95.0),Vector3(body.velocity.x,0.2,body.velocity.z),landing > 13.0,"fall")
+	# Only a long drop hurts: from FALL_INJURY_HEIGHTS of the explorer's own height the landing
+	# knocks them down and costs health that grows with every further height fallen.
+	var height: float = float(body.get_meta("height", 1.65))
+	if drop >= height * FALL_INJURY_HEIGHTS:
+		var damage: float = FALL_DAMAGE_AT_THRESHOLD + FALL_DAMAGE_PER_HEIGHT * (drop / height - FALL_INJURY_HEIGHTS)
+		_hurt(peer,minf(damage,MAX_HEALTH),Vector3(body.velocity.x,0.2,body.velocity.z),true,"fall")
 		return
 	var weighted_support: bool = false
 	for index in body.get_slide_collision_count():
@@ -3066,6 +3075,24 @@ func _held_tool_impacts(carrier: int, item: RigidBody3D, before: Transform3D, de
 				_send_melee_impact(carrier, item, speed)
 			_sound_event(String(blade.get("hit_sound", "wood_hit")) if not blade.is_empty() else "wood_hit",target_end,-15.0)
 			return
+
+## Host: how far the walker dropped from the top of the airborne stretch that just ended, measured
+## on the step they land (0 otherwise). A jump counts from its peak. Being placed somewhere
+## (revival, recovery, getting out of the jeep) restarts the measure, and water at least half the
+## explorer's height deep breaks a fall.
+func _landing_drop(body: CharacterBody3D) -> float:
+	var at: Vector3 = body.global_position
+	var last: Vector3 = body.get_meta("fall_last", at)
+	var apex: float = float(body.get_meta("fall_apex", at.y))
+	body.set_meta("fall_last", at)
+	var water: Marker3D = _water_at(at)
+	if at.distance_to(last) > FALL_TELEPORT_DISTANCE or (water and water.global_position.y - at.y >= float(body.get_meta("height", 1.65)) * 0.5):
+		apex = at.y
+	if not body.is_on_floor():
+		body.set_meta("fall_apex", maxf(apex, at.y))
+		return 0.0
+	body.set_meta("fall_apex", at.y)
+	return maxf(0.0, apex - at.y)
 
 ## Host: how fast a loose prop drives into a walker at their contact, in m/s (0 or less when it does not).
 ## A prop under the feet, or one the walker stood on a moment ago, is footing: landing on a rock
